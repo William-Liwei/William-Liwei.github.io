@@ -30,7 +30,7 @@ const ALPINE={
  forestry:[[325,226,124,160,.9],[870,405,165,170,1],[874,658,130,122,.72]],
  mine:[[280,333,115,112,1],[971,358,135,108,.93]],oil:[[835,601,108,132,.84],[451,684,126,90,.78]]
 };
-const CELL=26, LIMIT={modules:108,cells:9200,policies:90,rows:90,log:96,lots:4000,haul:1100};
+const CELL=26, MIN_UTILITY=.22, INPUT_PER_OUTPUT=2, LIMIT={modules:108,cells:9200,policies:90,rows:90,log:96,lots:4000,haul:1100};
 const GOODS=[...new Set(Object.values(TYPES).flatMap(v=>[v.raw,v.product]))];
 const ACTIONS=['extracted','processed','shipped','stored'];
 const num=(v,d=0)=>Number.isFinite(v)?v:d,clamp=(v,a=0,b=1)=>Math.max(a,Math.min(b,v)),int=(v,d=0,a=0,b=1e9)=>Math.floor(clamp(num(v,d),a,b));
@@ -411,7 +411,8 @@ function report(s,city,opts={}){
   const a=candidate.districts[k],b=last.districts[k];
   return [k,b?{...b,policy:a.policy,box:a.box,focus:a.focus,points:a.points,stock:a.stock,maxStock:a.maxStock}:a];
  }));
- return attach({...candidate,districts,local:last.local,total:last.total,byHome:last.byHome,
+ const readiness=Object.fromEntries(f.modules.map(m=>[m.id,{connected:m.connected,utilityReady:m.utility>=MIN_UTILITY,portReady:m.port}]));
+ return attach({...candidate,districts,local:last.local,total:last.total,byHome:last.byHome,readiness,
   modules:[...modules.values()].map(m=>last.modules.find(a=>a.id===m.id&&keep.has(a.districtId))||m)},s);
 }
 function advance(s,city,opts={}){
@@ -445,7 +446,7 @@ function advance(s,city,opts={}){
   const extract=all.filter(x=>x.kind==='extractor'),proc=all.filter(x=>x.kind==='processor'),stores=all.filter(x=>x.kind==='storage');
   function setReason(m){
    if(!m.connected)return 'noRoad';if(!m.staff)return 'noStaff';
-   if(m.utility<.22)return 'utility';
+   if(m.utility<MIN_UTILITY)return 'utility';
    if(m.kind==='extractor'&&!m.port)return 'port';
    return 'operating';
   }
@@ -467,7 +468,7 @@ function advance(s,city,opts={}){
   }
   for(const m of proc){
    if(m.reason!=='operating')continue;
-   const target=Math.max(0,Math.min(m.capacity-total(m.buffer),Math.ceil(2*27*m.staff/m.jobs*m.utility*pol.rate*.66)-(m.buffer[rules.raw]||0)));
+   const target=Math.max(0,Math.min(m.capacity-total(m.buffer),Math.ceil(INPUT_PER_OUTPUT*27*m.staff/m.jobs*m.utility*pol.rate*.66)-(m.buffer[rules.raw]||0)));
    let needed=target;
    const sources=[...extract,...stores].sort((a,b)=>f.route(a,m)-f.route(b,m)||a.id.localeCompare(b.id));
    for(const a of sources){
@@ -475,10 +476,10 @@ function advance(s,city,opts={}){
     if(n>0){move(a,m,rules.raw,n);needed-=n;}
     if(needed<=0)break;
    }
-   const output=Math.min(Math.floor((m.buffer[rules.raw]||0)/2),Math.floor(27*m.staff/m.jobs*m.utility*pol.rate*.66));
+   const output=Math.min(Math.floor((m.buffer[rules.raw]||0)/INPUT_PER_OUTPUT),Math.floor(27*m.staff/m.jobs*m.utility*pol.rate*.66));
    if(!output){m.reason=total(m.buffer)>=m.capacity?'full':'raw';continue;}
-   take(m.buffer,rules.raw,2*output);weight(m.buffer,rules.product,output);
-   weight(d.consumedByGood,rules.raw,2*output);m.processed+=output;
+   take(m.buffer,rules.raw,INPUT_PER_OUTPUT*output);weight(m.buffer,rules.product,output);
+   weight(d.consumedByGood,rules.raw,INPUT_PER_OUTPUT*output);m.processed+=output;
    weight(d.processedByGood,rules.product,output);log(m,'processed',rules.product,output);
   }
   // Storage is a real intermediate buffer, never a new supply. When a
@@ -520,6 +521,29 @@ function advance(s,city,opts={}){
  s.last=snapshot(f,month,local,byHome);
  return report(s);
 }
+function traceChain(state,city,moduleId,opts={}){
+ // Use the settlement graph exactly, but never call bookings, the workforce
+ // finder, inventory movements, finance or month advancement.
+ const source=state.modules.find(q=>q.id===moduleId);
+ if(!source)return null;
+ const f=frame(state,city,opts,int(city.month,1)),m=f.modules.find(q=>q.id===moduleId);
+ if(!m)return null;
+ const rules=TYPES[m.type],zone=f.zones.get(m.districtId);
+ const sources=m.kind==='processor'?f.byArea.get(m.districtId).filter(q=>['extractor','storage'].includes(q.kind)):[];
+ const products=m.kind==='processor'?[rules.product]:m.kind==='storage'?[rules.raw,rules.product]:[rules.raw];
+ const options=(candidates,describe)=>{
+  const checks=candidates.map(q=>{
+   const route=f.route(m,q);
+   return Number.isFinite(route)?{...describe(q),id:q.id,x:q.x,y:q.y,distance:Math.round(route)}:null;
+  }).filter(Boolean).sort((a,b)=>a.distance-b.distance||String(a.id).localeCompare(String(b.id)));
+  return {total:candidates.length,connected:checks.length,rows:checks.slice(0,8)};
+ };
+ return {kind:m.kind,type:m.type,connected:m.connected,feeds:options(sources,q=>({kind:q.kind,stock:num(q.buffer[rules.raw])})),
+  outlets:Object.fromEntries(products.map(g=>[g,options(f.receiver.filter(q=>q.goods.has(g)&&q.free>0),
+   q=>({key:q.kind,label:q.kind==='client'?E.sector(q)?.name||q.id:q.name||q.id,capacity:q.free}))])),
+  recipe:{raw:rules.raw,product:rules.product,ratio:INPUT_PER_OUTPUT,inInventory:num(m.buffer[rules.raw])},
+  resource:{stock:zone.stock,capacity:zone.maxStock,rule:rules.stock||'none'}};
+}
 function preview(s,c,opts={}){
  const copy=normalize(s,s.seed),month=Math.max(copy.lastMonth+1,int(c?.month,1));
  return advance(copy,{...c,month},opts);
@@ -546,5 +570,5 @@ function merge(b,r){
  }
  return {...b,districts,total:totalRow,totals:totalRow,airportBoost:b?.airportBoost||{}};
 }
-return {TYPES,MODULES,POLICIES,REASONS,GOODS,CELL,LIMIT,create,normalize,plan,add,remove,setPolicy,resource,report,advance,tick:advance,preview,merge,freightLots};
+return {TYPES,MODULES,POLICIES,REASONS,GOODS,CELL,LIMIT,create,normalize,plan,add,remove,setPolicy,resource,report,traceChain,advance,tick:advance,preview,merge,freightLots};
 });

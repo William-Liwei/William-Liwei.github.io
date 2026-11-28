@@ -85,7 +85,7 @@
   class CityView {
     constructor(canvas, opt={}) {
       this.canvas=canvas; this.ctx=canvas.getContext('2d',{alpha:false}); this.worldWidth=opt.width||1200;this.worldHeight=opt.height||800;
-      this.width=0;this.height=0;this.dpr=1;
+      this.width=0;this.height=0;this.dpr=1;this.dprCap=2;
       this.camera={x:this.worldWidth/2,y:this.worldHeight/2,zoom:1};
       this.terrain=offscreen(canvas,this.worldWidth,this.worldHeight);
       if(this.terrain) this.paintGround(this.terrain.getContext('2d'),this.worldWidth,this.worldHeight);
@@ -95,7 +95,7 @@
       const rect=this.canvas.getBoundingClientRect?.();
       const w=rect?.width||this.canvas.clientWidth||this.canvas.width||this.worldWidth;
       const h=rect?.height||this.canvas.clientHeight||this.canvas.height||this.worldHeight;
-      const d=cl(typeof devicePixelRatio==='number'?devicePixelRatio:1,1,2);
+      const d=cl(typeof devicePixelRatio==='number'?devicePixelRatio:1,1,this.dprCap);
       if (this.width===w&&this.height===h&&this.dpr===d) return false;
       this.width=w;this.height=h;this.dpr=d;
       this.canvas.width=Math.round(w*d);this.canvas.height=Math.round(h*d);
@@ -1141,11 +1141,15 @@
       for(const [i, g] of array(opts.batchGhosts).entries()){
         const p=array(g.points).map(point).map(p3);
         if(!p.length)continue;
-        if(g.closed&&p.length>2)shape(c,p,'#71baf52c','#aadbff',1.25);
-        else if(p.length>1)line(c,p,'#aadcffc9',Math.max(1.2,(g.width||8)*.19),[4,3]);
+        const focused=!!g.highlighted;
+        if(g.closed&&p.length>2)shape(c,p,focused?'#ffc66f52':'#71baf52c',focused?'#ffe2a2':'#aadbff',focused?2.2:1.25);
+        else if(p.length>1)line(c,p,focused?'#ffe2a2':'#aadcffc9',Math.max(focused?3.8:1.2,(g.width||8)*.19),[4,3]);
         for(const strip of array(g.strips))line(c,strip.map(p3),'#b7ecba',3.1);
+        for(const marker of array(g.impactMarks)){const p=p3(marker);circle(c,p.x,p.y,4.7,'#883445','#ffdcd6',1);}
+        for(const parcel of array(g.parcels))shape(c,parcel.map(p3),'#78c8f64d','#aadbff',.8);
+        for(const path of array(g.paths))if(path.purpose==='service-access')line(c,array(path.points).map(p3),'#b6ded4',1.65,[3,2]);
         const q=p[Math.floor((p.length-1)/2)];
-        circle(c,q.x,q.y,3.6,'#265179','#d3eeff',.8);label(c,String(i+1),q.x,q.y,4.9,'#fff',850);
+        circle(c,q.x,q.y,focused?6:3.6,focused?'#75531b':'#265179',focused?'#ffe2a2':'#d3eeff',.8);label(c,String(i+1),q.x,q.y,focused?7:4.9,'#fff',850);
       }
       if(overlay==='progress')for(const q of array(opts.progressTiles)){
        const b=q.bounds||q.box||q,x=b.x0??b.left??b.x??0,y=b.y0??b.top??b.y??0,r=b.x1??b.right??x+200,k=b.y1??b.bottom??y+200;
@@ -1272,8 +1276,14 @@
           }else{line(c,proposed,col,8.2);line(c,proposed,accent,4,[6,4]);}
         }
         for(const p of [proposed[0],proposed.at(-1)])circle(c,p.x,p.y,3.9,col,accent,1.3);
-        for(const strip of array(preview.strips))line(c,strip.map(p3),'#3d9d70',3.2);
+        for(const strip of array(preview.strips))line(c,strip.map(p3),ok?'#3d9d70':'#ad6254',3.2);
+        for(const parcel of array(preview.parcels))shape(c,parcel.map(p3),ok?'#72d5ac75':'#e6928050',accent,.9);
+        for(const path of array(preview.paths))if(path.purpose==='service-access')line(c,array(path.points).map(p3),accent,1.7,[3,2]);
+        for(const [i,point] of array(preview.marks).entries()){
+          const p=p3(point);circle(c,p.x,p.y,6.4,col,accent,1.2);label(c,String(i+1),p.x,p.y,5.4,accent,850);
+        }
         if(preview.snapped){const p=proposed.at(-1);circle(c,p.x,p.y,7.4,null,accent,1.3);}
+        for(const marker of array(preview.impactMarks)){const p=p3(marker);circle(c,p.x,p.y,5.4,'#883445','#ffe1d8',1.2);label(c,'!',p.x,p.y,7,'#fff5df',850);}
         for(const point of array(preview.junctions)){const p=p3(point);circle(c,p.x,p.y,4.5,'#f9ffe9',accent,1.35);}
         for(const {p:raw} of array(preview.overpasses)){const p=p3(raw);circle(c,p.x,p.y,4.5,'#dfedfc','#366a9a',1.35);
           line(c,[{x:p.x-2.1,y:p.y-.85},{x:p.x+2.1,y:p.y-.85}],'#366a9a',.75);

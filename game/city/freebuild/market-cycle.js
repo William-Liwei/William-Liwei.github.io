@@ -53,8 +53,15 @@ function cycleTotal(v){
 }
 function historyRow(v){
  if(!v||!Number.isFinite(v.month))return null;
+ const productHistory={};
+ for(const k of PRODUCTS){
+  const p=v.productHistory?.[k];
+  if(!p||![p.price,p.demand,p.shortage,p.imports].every(n=>Number.isFinite(n)&&n>=0))continue;
+  const demand=quant(p.demand);
+  productHistory[k]={price:cents(p.price),demand,shortage:Math.min(demand,quant(p.shortage)),imports:Math.min(demand,quant(p.imports))};
+ }
  return {month:gameMonth(v.month),closing:quant(v.closing),spoiled:quant(v.spoiled),shortage:quant(v.shortage),imports:quant(v.imports),
-  affordability:houseRow(v).affordability,spending:cents(v.spending)};
+  affordability:houseRow(v).affordability,spending:cents(v.spending),...(Object.keys(productHistory).length?{productHistory}:{})};
 }
 function create(seed='city-market'){
  return {version:1,seed:String(seed).slice(0,96),lastMonth:0,stock:{},index:starterPrices(),last:null,history:[]};
@@ -205,7 +212,7 @@ function advance(s,city,economySnapshot,opts={}){
  s.stock=stockOnly(Object.fromEntries(STORABLE.map(k=>[k,r.products[k].closing])));
  s.index=acceptPrices(Object.fromEntries(PRODUCTS.map(k=>[k,r.products[k].priceIndex])));
  s.lastMonth=m;s.last=r;
- s.history.push(historyRow({month:m,...r.totals,...r.households}));s.history=s.history.slice(-LIMIT.history);
+ s.history.push(historyRow({month:m,...r.totals,...r.households,productHistory:r.products}));s.history=s.history.slice(-LIMIT.history);
  return report(s);
 }
 function preview(s,city,economySnapshot,opts={}){

@@ -34,3 +34,16 @@ nav a{border-radius:4px}
 :where(a,button,input,select,summary):focus-visible{outline:2px solid #f3d299;outline-offset:3px}
 @media(max-width:570px){.hero{min-height:310px;padding:23px 18px}.hero-index{top:12px;right:12px}.hero::after{right:32px;bottom:20px;width:72px;height:72px}.skyline{inset:22% -9% 0 48%}.hero h1{margin-top:13px}.lobby-head{padding-block:12px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
+.save-slots{display:grid;gap:1rem;grid-template-columns:repeat(2,minmax(0,1fr));margin-block:1rem}
+.save-map{min-width:0;padding:12px;background:#263843;border:1px solid #4c606a;border-radius:7px}
+.save-map h3{margin:0 0 .6rem}
+.save-grid{display:grid;gap:.6rem;grid-template-columns:repeat(2,minmax(0,1fr))}
+.save-card{padding:9px;border-radius:5px;background:#1d2c37;border:1px solid #43525c;min-width:0}
+.save-card[data-status=present]{border-color:#a79067}
+.save-card strong{color:#f7d593}
+.save-card p{margin:.4rem 0;min-height:3em;font-size:.86rem;color:#d9e6e5}
+.save-actions{display:flex;gap:.35rem;flex-wrap:wrap;align-items:center}
+.save-actions a,.save-actions button{font-size:.82rem;padding:5px 8px}
+.save-actions button{color:#f7e2b9}
+@media(max-width:760px){.save-slots{grid-template-columns:1fr}}
+@media(max-width:365px){.save-grid{grid-template-columns:1fr}}

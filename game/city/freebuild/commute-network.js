@@ -306,7 +306,34 @@ function create({network={},transitMetrics,transit,parking,parkingConfig,isLand=
   if(!best)return {ok:false,reason:'站点间无可行线路；P+R 需要已接通的公共场库'};
   return {...best,alternatives:{transit:plain?.seconds??null,pr:parkRoute?.seconds??null}};
  }
- return {lines,transfers,plan,stops:Object.fromEntries([...stops].map(([id,{anchor,...s}])=>[id,{...s,accessible:!!anchor}])),liveBusStops,liveBusTrips};
+ // Use only local platforms included in the active passenger planner. A real
+ // arrival requires an accessible preceding stop, and a connecting service
+ // must continue beyond the boarding stop to another accessible destination.
+ function interchanges(direction){
+  const source=services.get(direction);
+  if(!source)return {direction,stations:[]};
+  const owner=l=>l.physicalId||l.busId||l.metroId||l.id;
+  const local=id=>stops.get(id)?.anchor;
+  const stations=[];
+  let canArrive=false;
+  for(const id of source.stops){
+   if(canArrive&&local(id)){
+    const connections=new Map();
+    for(const link of [{to:id,seconds:0,metres:0},...(transferBy.get(id)||[])]){
+     for(const ride of rides.get(link.to)||[]){
+      const line=services.get(ride.line);
+      if(owner(line)===owner(source)||!local(ride.to))continue;
+      const key=pairKey(ride.line,link.to);
+      connections.set(key,{line:ride.line,physicalId:owner(line),mode:line.mode,board:link.to,towards:ride.to,seconds:link.seconds,metres:link.metres});
+     }
+    }
+    stations.push({id,connections:[...connections.values()].sort((a,b)=>a.seconds-b.seconds||a.line.localeCompare(b.line)||a.board.localeCompare(b.board))});
+   }
+   if(local(id))canArrive=true;
+  }
+  return {direction,stations};
+ }
+ return {lines,transfers,plan,interchanges,stops:Object.fromEntries([...stops].map(([id,{anchor,...s}])=>[id,{...s,accessible:!!anchor}])),liveBusStops,liveBusTrips};
 }
 return {create,busStop,metroStop};
 });

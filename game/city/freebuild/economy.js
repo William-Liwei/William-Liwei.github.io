@@ -94,6 +94,11 @@
   const taxRate=policyTax(raw?.tax)??clamp(global+rule.tax,0,20);
   return {stance,taxRate,rule};
  }
+ function policyFacts(fiscal,id){
+  if(!OWN(SECTORS,id))return null;
+  const {stance,taxRate,rule}=policy(fiscal,id);
+  return {stance,taxRate,customTax:policyTax(policyStore(fiscal)[id]?.tax),demandFactor:rule.market,outputFactor:rule.output};
+ }
  function modifiers(lot,fiscal,snapshot){
   const def=sector(lot);
   if(!def)return {capacity:0,baseTax:0,market:1,taxRate:9,stance:'neutral',sector:null};
@@ -265,5 +270,5 @@
    }
    return {assigned,rebalanced,assignments};
  }
- return {SECTORS,PRODUCTS,DEFAULTS,STANCES,create,restore,byZone,sector,setPolicy,modifiers,evaluate,allocate};
+ return {SECTORS,PRODUCTS,DEFAULTS,STANCES,create,restore,byZone,sector,setPolicy,policyFacts,modifiers,evaluate,allocate};
 });

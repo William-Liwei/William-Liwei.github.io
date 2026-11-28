@@ -9,7 +9,7 @@
     water:{name:'供水管网',caption:'水管',color:'#68c7ee',cost:23,baseCost:65,capacity:500,range:315,maintenance:.19},
     power:{name:'电力线路',caption:'电线',color:'#f6cf71',cost:18,baseCost:55,capacity:520,range:345,maintenance:.14}
   };
-  const EPS=1e-7, MAX_LINES=2400, MAX_POINTS=180, MAX_LINE_LENGTH=3600;
+  const EPS=1e-7, LINK_EPS=2e-6, MAX_LINES=2400, MAX_POINTS=180, MAX_LINE_LENGTH=3600;
   const clamp=(n,a=0,b=1)=>Math.max(a,Math.min(b,n));
   const hasType=t=>Object.hasOwn(TYPES,t);
   const round=n=>Math.round(n*1e6)/1e6;
@@ -129,6 +129,42 @@
     const t=cross(w,v)/den,s=cross(w,u)/den;
     return t>=-EPS&&t<=1+EPS&&s>=-EPS&&s<=1+EPS?[clamp(t),clamp(s)]:null;
   }
+  // Placement exposes geometric ties, never promises supply/capacity.
+  function snapLine(state,type,location,radius=16){
+    const p=point(location);
+    if(!p||!hasType(type)||!validNumber(radius)||radius<=0)return null;
+    let result=null,best=Math.min(radius,60)**2+EPS;
+    for(const line of state?.lines||[]){
+      if(line.type!==type)continue;
+      for(let i=1;i<line.points.length;i++){
+        const a=line.points[i-1],b=line.points[i],len=distance(a,b);if(len<EPS)continue;
+        const q=projected(p,{a,b,len});
+        if(q.sq>=best)continue;
+        best=q.sq;result={...point(q),lineId:line.id};
+      }
+    }
+    return result;
+  }
+  function placementTies(state,type,input){
+    const path=geometry(input),ties=new Map(),other=new Set();
+    if(!path||!hasType(type))return {count:0,other:0,marks:[]};
+    for(const line of state?.lines||[]){
+      for(let i=1;i<line.points.length;i++)for(let j=1;j<path.length;j++){
+        const a={a:path[j-1],b:path[j]},b={a:line.points[i-1],b:line.points[i]};
+        a.len=distance(a.a,a.b);b.len=distance(b.a,b.b);
+        if(b.len<EPS||Math.max(a.a.x,a.b.x)+EPS<Math.min(b.a.x,b.b.x)||Math.max(b.a.x,b.b.x)+EPS<Math.min(a.a.x,a.b.x)||
+          Math.max(a.a.y,a.b.y)+EPS<Math.min(b.a.y,b.b.y)||Math.max(b.a.y,b.b.y)+EPS<Math.min(a.a.y,a.b.y))continue;
+        const hit=crossing(a,b);
+        const shared=hit?[atFraction(a.a,a.b,hit[0])]:[a.a,a.b,b.a,b.b].filter(p=>projected(p,a).sq<LINK_EPS**2&&projected(p,b).sq<LINK_EPS**2);
+        if(!shared.length)continue;
+        if(line.type===type){if(!ties.has(line.id))ties.set(line.id,shared[0]);}
+        else other.add(line.id);
+      }
+    }
+    const seen=new Set(),marks=[];
+    for(const q of ties.values()){const key=Math.round(q.x*1e4)+':'+Math.round(q.y*1e4);if(!seen.has(key)){seen.add(key);marks.push(q);}}
+    return {count:ties.size,other:other.size,marks};
+  }
   const cache=new WeakMap();
   function buildNetwork(state,type,disabled){
     const lines=state.lines.filter(line=>line.type===type&&!disabled.has(line.id));
@@ -143,11 +179,11 @@
     }
     for(let i=0;i<seg.length;i++)for(let j=i+1;j<seg.length;j++){
       const a=seg[i],b=seg[j];
-      if(a.maxX+EPS<b.minX||b.maxX+EPS<a.minX||a.maxY+EPS<b.minY||b.maxY+EPS<a.minY)continue;
+      if(a.maxX+LINK_EPS<b.minX||b.maxX+LINK_EPS<a.minX||a.maxY+LINK_EPS<b.minY||b.maxY+LINK_EPS<a.minY)continue;
       const hit=crossing(a,b);
       if(hit){a.split.push(hit[0]);b.split.push(hit[1]);continue;}
-      for(const p of [a.a,a.b]){const q=projected(p,b);if(q.sq<EPS*EPS)b.split.push(q.t);}
-      for(const p of [b.a,b.b]){const q=projected(p,a);if(q.sq<EPS*EPS)a.split.push(q.t);}
+      for(const p of [a.a,a.b]){const q=projected(p,b);if(q.sq<LINK_EPS*LINK_EPS)b.split.push(q.t);}
+      for(const p of [b.a,b.b]){const q=projected(p,a);if(q.sq<LINK_EPS*LINK_EPS)a.split.push(q.t);}
     }
     const nodes=[],edges=[],coords=new Map();
     function node(p){
@@ -363,5 +399,5 @@
       return Math.min(...targets.map(x=>segmentDistance(model,x)));
     }));
   }
-  return {create,restore,quote,add,remove,bootstrap,isManaged,setManaged,evaluate,connections,routeDistance,at,TYPES};
+  return {create,restore,quote,add,remove,bootstrap,isManaged,setManaged,evaluate,connections,routeDistance,at,snapLine,placementTies,TYPES};
 });

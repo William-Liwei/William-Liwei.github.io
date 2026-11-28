@@ -287,6 +287,7 @@
     if(!Object.hasOwn(SERVICES,type)||!finite(percent))return false;
     state.budgets[type]=Math.round(clamp(percent,0,150));return true;
   }
+  const GROWTH_START=Object.freeze({1:0,2:4,3:9}), GROWTH_OCCUPANCY=.71, GROWTH_START_OCCUPANCY=.45;
   const lotCap=(v,level=v.level)=>Math.round(ZONES[v.type].cap*[0,1,1.66,2.45][Math.max(0,Math.min(3,level))]);
   function acceptsService(type,zone){
     if(type==='library')return zone==='residential'||zone==='office';
@@ -317,6 +318,22 @@
     }
     for(const f of models)if(f.type===type)capacityTotals.used+=loads.get(f.id)||0;
     return assigned;
+  }
+  function directTax(lot,score,sector,tax){
+    const def=ZONES[lot.type];
+    if(!def)return 0;
+    const rate=finite(sector?.taxRate)?clamp(sector.taxRate,0,25):finite(tax)?clamp(tax,0,20):9;
+    const activity=1+(lot.type==='industrial'?.12*score.logistics:lot.type==='commercial'?.08*score.plaza+.035*score.logistics:0);
+    return lot.occupants*(sector?.baseTax||def.tax)*(rate/9)*activity;
+  }
+  function quoteDirectTax(state,lotScores,options={}){
+    let amount=0;
+    for(const lot of state.lots){
+      const score=lotScores?.[lot.id];
+      if(!score)return null;
+      amount+=directTax(lot,score,options.sectorFor?.(lot),options.tax);
+    }
+    return Math.round(amount);
   }
   function evaluate(state,roads,extra={}){
     const opt=optionsFor(state,extra),graph=network(roads),lotScores={},total={population:0,jobs:0,occupiedJobs:0,income:0,expense:0,net:0,coveredLots:0,developedLots:0};
@@ -373,14 +390,13 @@
       const def=ZONES[lot.type], sector=typeof opt.sectorFor==='function'?opt.sectorFor(lot):null;
       const capAt=t=>t?Math.max(1,Math.round(lotCap(lot,t)*((sector?.capacity||def.cap)/def.cap))):0;
       const max=density(lot.density);
-      const tier=!full?0:quality*100>=def.levels[2]&&max===3&&state.month>=9?3:quality*100>=def.levels[1]&&max>=2&&state.month>=4?2:1;
+      const tier=!full?0:quality*100>=def.levels[2]&&max===3&&state.month>=GROWTH_START[3]?3:quality*100>=def.levels[1]&&max>=2&&state.month>=GROWTH_START[2]?2:1;
       const balance=lot.type==='residential'?clamp(.74+jobsPotential/Math.max(84,workers)*.14,.74,1.02):clamp(.53+workers/Math.max(100,jobsPotential)*.48,.53,1);
       const raw=qDemand[lot.type];
       const baselineMarket=finite(raw)?clamp(raw>1?raw/100:raw,.1,1.15):1;
       const boost=lot.type==='office'?.19*m.library:lot.type==='commercial'?.26*m.plaza+.07*m.logistics:lot.type==='industrial'?.32*m.logistics:0;
       const market=clamp(baselineMarket*(1+boost)*(sector?.market||1)*(lot.type==='office'?1+.22*(big.education||0):1),.1,1.7);
       const taxRate=finite(sector?.taxRate)?clamp(sector.taxRate,0,25):finite(opt.tax)?clamp(opt.tax,0,20):9;
-      const present=finite(sector?.taxRate)||finite(opt.tax)?taxRate/9:1;
       const taxEffect=clamp(1-(taxRate-9)*.024,.72,1.16);
       m.quality=quality;m.tier=tier;m.capacity=capAt(tier);
       m.market=market;m.pollution=pollution;m.rawPollution=rawPollution;m.truckNoise=truckNoise;
@@ -391,13 +407,34 @@
       if(lot.level>0)total.developedLots++;
       if(lot.type==='residential')total.population+=lot.occupants;else total.jobs+=capAt(lot.level);
       if(lot.type!=='residential')total.occupiedJobs+=lot.occupants;
-      const activity=1+(lot.type==='industrial'?.12*m.logistics:lot.type==='commercial'?.08*m.plaza+.035*m.logistics:0);
-      total.income+=lot.occupants*(sector?.baseTax||def.tax)*present*activity;
+      total.income+=directTax(lot,m,sector,opt.tax);
     }
     total.population=Math.round(total.population);total.jobs=Math.round(total.jobs);total.occupiedJobs=Math.round(total.occupiedJobs);
     total.income=Math.round(total.income);total.expense=Math.round(total.expense);total.net=total.income-total.expense;
     for(const m of Object.values(capacities)){m.coverage=count?m.coverage/count:0;m.used=Math.round(m.used);m.monthly=Math.round(m.monthly);}
     return {lots:lotScores,services:capacities,totals:total,month:state.month,graph,models,options:opt};
+  }
+  function growthGates(state,lot,score,extra={}){
+    const def=ZONES[lot.type];if(!def||!score)return null;
+    const opt=optionsFor(state,extra),level=lot.level,max=density(lot.density),next=level<3?level+1:null;
+    const gates=[];
+    if(score.roadId==null)gates.push('road');
+    if(opt.requireUtilities){
+      if(score.water<.25)gates.push('water');
+      if(score.power<.25)gates.push('power');
+    }
+    if(level<1&&typeof opt.canDevelop==='function'&&opt.canDevelop(lot)===false)gates.push('ground');
+    const limit=next===null||next>max;
+    if(limit&&!gates.length)gates.push('cap');
+    const neededAge=!limit?GROWTH_START[next]:null,quality=!limit&&next>1?def.levels[next-1]:null;
+    const occupancy=!limit&&next>1?lotCap(lot,level)*GROWTH_OCCUPANCY:!limit?GROWTH_START_OCCUPANCY:null;
+    if(!limit){
+      if(state.month<neededAge)gates.push('age');
+      if(quality!==null&&score.quality*100<quality)gates.push('quality');
+      if(lot.occupants<=occupancy)gates.push('occupancy');
+    }
+    return {level,max,next,gates,ready:gates.length===0,age:state.month,neededAge,quality,score:score.quality*100,occupancy,current:lot.occupants,
+      target:level<1&&gates.includes('ground')?0:score.target,water:score.water,power:score.power,road:score.roadId};
   }
   function serviceAt(metrics,type,p){
     const opt=metrics?.options;if(!opt||!point(p)||!allow(point(p),opt))return 0;
@@ -423,10 +460,10 @@
       const adjustment=lot.type==='residential'&&typeof extra.residentialAdjustment==='function'?extra.residentialAdjustment(lot,prior,base,{target,capacity:Math.min(s.capacity,cap)}):0;
       lot.occupants=clamp(base+(finite(adjustment)?adjustment:0),0,cap);
       if(lot.type==='residential'&&lot.occupants!==base)extra.onResidentialAdjustment?.(lot.id,lot.occupants-base,prior,base,lot.occupants);
-      if(lot.occupants>.45){
+      if(lot.occupants>GROWTH_START_OCCUPANCY){
         lot.vacantMonths=0;
         if(!lot.level)lot.level=1;
-        if(s.tier>lot.level&&lot.occupants>lotCap(lot,lot.level)*.71)lot.level++;
+        if(s.tier>lot.level&&lot.occupants>lotCap(lot,lot.level)*GROWTH_OCCUPANCY)lot.level++;
         if(s.tier>0&&s.tier<lot.level&&lot.occupants<lotCap(lot,lot.level-1)*.63)lot.level--;
       }else{
         lot.vacantMonths++;
@@ -462,5 +499,5 @@
     }
     return true;
   }
-  return {create,addZone,zoneFrontage,addService,remove,setBudget,evaluate,tick,network,projectRoad,serviceAt,inPolygon,drawBuilding,ZONES,SERVICES,DEFAULTS};
+  return {create,addZone,zoneFrontage,addService,remove,setBudget,evaluate,quoteDirectTax,acceptsService,growthGates,tick,network,projectRoad,serviceAt,inPolygon,drawBuilding,ZONES,SERVICES,DEFAULTS};
 });

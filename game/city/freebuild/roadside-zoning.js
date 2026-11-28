@@ -231,5 +231,10 @@ function conflicts(lots,roadPoints,opts={}){
  const developed=entries.filter(e=>e.developed),vacant=entries.filter(e=>!e.developed);
  return {entries,developed,vacant,count:entries.length,developedCount:developed.length,vacantCount:vacant.length,ids:entries.map(e=>e.id)};
 }
-return {isFrontage,snap,route,region,conflicts};
+function wideningContacts(lots,roadPoints,oldWidth,newWidth,{grade=4.7}={}){
+ if(!finite(oldWidth)||!finite(newWidth)||newWidth<=oldWidth+EPS)return [];
+ const prior=new Set(conflicts(lots,roadPoints,{clearance:oldWidth/2+.25,grade}).ids);
+ return conflicts(lots,roadPoints,{clearance:newWidth/2+.25,grade}).entries.filter(x=>!prior.has(x.id));
+}
+return {isFrontage,snap,route,region,conflicts,wideningContacts};
 });

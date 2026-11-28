@@ -312,9 +312,22 @@ function applyResearch(s,v,opts={}){
  s.history.push({kind:'research',id:v.id,month:int(opts?.month,s.lastMonth),cost:v.cost});s.history=s.history.slice(-64);
  return true;
 }
-function evidence(city,month,{network,civicMetrics}={}){
- if(month<2)return new Set();
- const ready=new Set(),lots=arr(city.civic?.lots),net=network||city.network||{};
+// Dependency walk uses the same catalog as the quote; shared ancestors are paid only once.
+function researchRoute(s,k,opts={}){
+ if(!s||!own(TECH,k))return null;
+ const bank=available(s,opts),seen=new Set(s.unlocked),steps=[];
+ let total=0;
+ function add(id){
+  if(seen.has(id))return;
+  seen.add(id);const item=TECH[id];
+  for(const parent of item.requires)add(parent);
+  total+=item.cost;steps.push({id,cost:item.cost,cumulative:total,remaining:Math.max(0,total-bank)});
+ }
+ add(k);
+ return {id:k,done:s.unlocked.includes(k),bank,total,shortfall:Math.max(0,total-bank),steps,next:steps[0]?planResearch(s,steps[0].id,opts):null};
+}
+function milestoneEvidence(city,month,{network,civicMetrics}={}){
+ const lots=arr(city.civic?.lots),net=network||city.network||{};
  const population=lots.filter(l=>l?.type==='residential'&&num(l.level)>0).reduce((n,l)=>n+Math.max(0,int(l.occupants)),0);
  const roads=arr(net.edges).filter(e=>e?.kind==='road').reduce((n,e)=>{
   const geometry=arr(e.pts);
@@ -322,28 +335,33 @@ function evidence(city,month,{network,civicMetrics}={}){
   let metres=0;for(let i=1;i<geometry.length;i++)metres+=dist(geometry[i-1],geometry[i]);
   return n+metres;
  },0);
- if(population>=18&&roads>=120)ready.add('settlement');
  const publicTypes=new Set(arr(city.civic?.services).filter(v=>pvalid(v)).map(v=>v.type));
  const supplied=civicMetrics?.lots?lots.reduce((n,l)=>{
   const m=civicMetrics.lots[l.id];
   return n+(l.type==='residential'&&l.level>0&&m?.roadId&&m.water>=.25&&m.power>=.25?int(l.occupants):0);
- },0):0;
- if(supplied>=18||(!civicMetrics&&population>=18&&publicTypes.has('water')&&publicTypes.has('power')))ready.add('service');
+ },0):null;
  const employers=lots.filter(l=>l?.type!=='residential'&&num(l.level)>0&&num(l.occupants)>0).length;
- const labor=city.labor?.last;
- if(employers>=3&&labor?.month===month&&num(labor.totals?.employed)>=15)ready.add('commerce');
- const edu=city.education?.last;
- if(edu?.month===month&&num(edu.students?.enrolled)>=10)ready.add('education');
- if(arr(net.buses).some(v=>v&&!v.broken&&new Set(arr(v.stops)).size>=2&&arr(v.path).length>=2))ready.add('transit');
- return ready;
+ const labor=city.labor?.last,edu=city.education?.last;
+ const employed=labor?.month===month?num(labor.totals?.employed):null;
+ const enrolled=edu?.month===month?num(edu.students?.enrolled):null;
+ const routes=arr(net.buses).filter(v=>v&&!v.broken&&new Set(arr(v.stops)).size>=2&&arr(v.path).length>=2);
+ const rows={
+  settlement:{ready:population>=18&&roads>=120,tests:[['普通道路米数',roads,120],['住户人数',population,18]]},
+  service:{ready:supplied>=18||(!civicMetrics&&population>=18&&publicTypes.has('water')&&publicTypes.has('power')),tests:[['已同时接通合格水电的居民',supplied,18]]},
+  commerce:{ready:employers>=3&&employed>=15,tests:[['营业地块',employers,3],['当月实际匹配员工',employed,15]]},
+  education:{ready:enrolled>=10,tests:[['当月实际在读学生',enrolled,10]]},
+  transit:{ready:routes.length>0,tests:[['有至少两站的可用公交环线',routes.length,1]]}
+ };
+ for(const row of Object.values(rows))row.ready=month>=2&&row.ready;
+ return rows;
 }
 function advance(s,city,observed){
  const month=int(city?.month,1,1);
  if(month<=s.lastMonth)return {...report(s,{points:city.social?.points}),awarded:[],noOp:true};
  s.lastMonth=month;
- const possible=evidence(city,month,observed),awarded=[];
+ const possible=milestoneEvidence(city,month,observed),awarded=[];
  for(const k of MILEIDS){
-  if(!possible.has(k)||s.claimed.includes(k))continue;
+  if(!possible[k].ready||s.claimed.includes(k))continue;
   s.claimed.push(k);awarded.push({id:k,...MILESTONES[k]});
   s.history.push({kind:'milestone',id:k,month,cost:0});
  }
@@ -352,5 +370,5 @@ function advance(s,city,observed){
  s.history=s.history.slice(-64);
  return {...report(s,{points:city.social?.points}),awarded};
 }
-return {TILE,COLS,ROWS,WIDTH,HEIGHT,TECH,FEATURES,MILESTONES,BRANCHES,START,create,normalize,tileAt,tiles,planLand,applyLand,checkConstruction,checkFeature,effects,advance,report,planResearch,applyResearch};
+return {TILE,COLS,ROWS,WIDTH,HEIGHT,TECH,FEATURES,MILESTONES,BRANCHES,START,create,normalize,tileAt,tiles,planLand,applyLand,checkConstruction,checkFeature,effects,advance,report,milestoneEvidence,researchRoute,planResearch,applyResearch};
 });

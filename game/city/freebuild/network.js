@@ -211,8 +211,44 @@ function busLoop(g,stops){
 }
 function rebuildBuses(city){const g=graph(city,'bus');for(const b of city.buses){const r=busLoop(g,b.stops);b.path=r||[];b.broken=!r;}return city.buses;}
 function bus(city,stops){if(stops.length<2||new Set(stops).size!==stops.length)return {ok:false,reason:'至少两个不同的车站'};let b={id:'B'+city.next++,stops:[...stops]};city.buses.push(b);rebuildBuses(city);if(b.broken){city.buses.pop();return {ok:false,reason:'受单行、转向限制或断路影响，线路无法闭合'}}return {ok:true,id:b.id}}
+function reviseBus(city,id,stops){
+ const line=city.buses.find(b=>b.id===id);
+ if(!line)return {ok:false,reason:'找不到原有公交线路'};
+ if(!Array.isArray(stops)||stops.length<2||stops.length>40||new Set(stops).size!==stops.length)return {ok:false,reason:'请选择 2–40 个不同道路站点'};
+ const nodes=new Set(city.nodes.map(n=>n.id));
+ if(stops.some(p=>!nodes.has(p)))return {ok:false,reason:'站点不再存在，请移除或换站'};
+ const path=busLoop(graph(city,'bus'),stops);
+ if(!path?.length)return {ok:false,reason:'新站序无法形成可运行的闭环；检查断路、单行方向或路口转向。'};
+ const prior=[...line.stops];
+ Object.assign(line,{stops:[...stops],path,broken:false});
+ return {ok:true,id,prior,path,cost:0};
+}
 function remove(city,id){city.edges=city.edges.filter(e=>e.id!==id);city.turns=normalizedTurns(city);rebuildBuses(city)}
-function upgrade(city,id,o){let e=city.edges.find(x=>x.id===id);if(!e)return {ok:false,reason:'未找到道路'};let p=options(o);if(p.kind!==e.kind)return {ok:false,reason:'普通道路与高速需要重建接驳，不能直接互换'};let cost=Math.round(e.len*(7+4*Math.max(0,p.lanes-e.lanes)+(p.bus&&!e.bus?5:0)));if(city.cash<cost)return {ok:false,reason:'市库不足',cost};city.cash-=cost;Object.assign(e,p);if(o.flip&&e.oneway){[e.a,e.b]=[e.b,e.a];e.pts=[...e.pts].reverse();}city.turns=normalizedTurns(city);rebuildBuses(city);return {ok:true,cost}}
+function quoteUpgrade(city,id,o={}){
+ const edge=city.edges.find(x=>x.id===id);
+ if(!edge)return {ok:false,reason:'未找到道路'};
+ const profile=options(o);
+ if(profile.kind!==(edge.kind||'road'))return {ok:false,reason:'道路类型不同，普通道路、高速和匝道不能直接互换'};
+ if(profile.bus&&!crossSection(profile).busOffsets.length)return {ok:false,reason:'这个断面没有能独立保留的公交车道'};
+ const flip=!!(o.flip&&profile.oneway);
+ const width=crossSection(profile).width,oldWidth=crossSection(edge).width;
+ if(!flip&&profile.lanes===edge.lanes&&profile.speed===edge.speed&&profile.oneway===!!edge.oneway&&profile.bus===!!edge.bus){
+  return {ok:false,reason:'车道、限速、单行和公交设置均未变化',cost:0,unchanged:true,profile,width,oldWidth};
+ }
+ const cost=Math.round(edge.len*(7+4*Math.max(0,profile.lanes-edge.lanes)+(profile.bus&&!edge.bus?5:0)));
+ const out={ok:city.cash>=cost,cost,profile,flip,width,oldWidth};
+ if(!out.ok)out.reason='市库不足 · 需要 ¥'+new Intl.NumberFormat('zh-CN').format(cost);
+ return out;
+}
+function upgrade(city,id,o){
+ const quote=quoteUpgrade(city,id,o);
+ if(!quote.ok)return quote;
+ const edge=city.edges.find(e=>e.id===id);
+ city.cash-=quote.cost;Object.assign(edge,quote.profile);
+ if(quote.flip){[edge.a,edge.b]=[edge.b,edge.a];edge.pts=[...edge.pts].reverse();}
+ city.turns=normalizedTurns(city);rebuildBuses(city);
+ return quote;
+}
 function splitAt(city,p){
  const q=snap({nodes:city.nodes,edges:city.edges.filter(e=>e.kind==='road')},p,3,true);
  if(q?.node)return q.z>=-3?q.node:null;
@@ -232,5 +268,5 @@ function splitAt(city,p){
  rebuildBuses(city);return id;
 }
 const mapRoads=city=>city.edges.map(e=>({...e,points:e.pts}));
-return {create,river,water,dist,clamp,mix,sample,snap,plan,check,add,graph,path,pathsFrom,bus,rebuildBuses,remove,upgrade,splitAt,mapRoads,profiles,capacity,length,crossSection,approaches,enters,exits,normalizedTurns,turnAllowed,setTurns}
+return {create,river,water,dist,clamp,mix,sample,snap,plan,check,add,graph,path,pathsFrom,bus,reviseBus,rebuildBuses,remove,quoteUpgrade,upgrade,splitAt,mapRoads,profiles,capacity,length,crossSection,approaches,enters,exits,normalizedTurns,turnAllowed,setTurns}
 });

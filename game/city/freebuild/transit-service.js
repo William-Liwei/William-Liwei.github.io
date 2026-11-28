@@ -83,8 +83,33 @@ function create(raw={},options={}){
    if(!busDefs.has(l.busId))busDefs.set(l.busId,[]);
    busDefs.get(l.busId).push({...l});
  }
+ // Keep paused physical services visible without allocating a vehicle or carrying passengers.
+ // Only probe a bounded number of directed legs after the network has already rejected a loop.
+ let inboundBusNodes;
+ function busDiagnosis(b){
+  const stops=Array.isArray(b.stops)?b.stops:[];
+  const cityPoint=id=>{const p=nodes.get(id);return p&&xy(p)?{x:p.x,y:p.y}:null;};
+  const marker=(id,number)=>({node:id,number,point:cityPoint(id)});
+  if(!inboundBusNodes)inboundBusNodes=new Set(Object.values(busGraph).flatMap(arcs=>arcs.map(x=>x.to)));
+  const isolated=stops.findIndex(id=>!busGraph[id]?.length||!inboundBusNodes.has(id));
+  if(isolated>=0)return {code:'isolated_stop',from:marker(stops[isolated],isolated+1),
+   reason:'第 '+(isolated+1)+' 站缺少可进出的公交道路；检查拆除、道路闭锁或单行方向。'};
+  if(b.broken&&stops.length>1){
+   const legs=Array.from({length:Math.min(11,stops.length-1)},(_,i)=>[i,i+1]);legs.push([stops.length-1,0]);
+   for(const [from,to] of legs)if(!N.path(busGraph,stops[from],stops[to])?.length)
+    return {code:'blocked_leg',from:marker(stops[from],from+1),to:marker(stops[to],to+1),
+     reason:(to===0?'回程未接通：':'站间未接通：')+'第 '+(from+1)+' 站 → 第 '+(to+1)+' 站。检查单行方向、转向规则或断路。'};
+  }
+  return {code:b.broken?'broken_loop':'no_service_path',from:stops.length?marker(stops[0],1):null,
+   reason:b.broken?'无法形成合法的闭环。检查连续转向、单行方向或断路。':'当前找不到可排班的站间路径。检查站点和道路后再开行。'};
+ }
  for(const b of net.buses.slice(0,70)){
-  if(!str(b?.id)||b.broken||!busDefs.has(b.id))continue;
+  if(!str(b?.id))continue;
+  if(b.broken||!busDefs.has(b.id)){
+   const issue=busDiagnosis(b);
+   physical.set(b.id,{id:b.id,mode:'bus',valid:false,reason:issue.reason,issue,depots:[],definitions:[],legacy:false});
+   continue;
+  }
   const depots=busDepots.filter(x=>b.stops?.some(s=>busGraph[s]?.length&&N.path(busGraph,x.node,s)!==null&&N.path(busGraph,s,x.node)!==null)).map(x=>x.id);
   physical.set(b.id,{id:b.id,mode:'bus',valid:true,depots,definitions:busDefs.get(b.id),legacy:!depots.length});
  }
@@ -140,7 +165,7 @@ function create(raw={},options={}){
    const rideSeconds=p.definitions.reduce((l,r)=>l+r.ride.reduce((a,b)=>a+b,0),0)/v.speed;
    const cycle=Math.max(12,rideSeconds+p.definitions.length*m.layover);
    const design={...normalized,requested:cfg,id:p.id,mode:p.mode,valid:p.valid,reason:p.reason||'',capacity:v.seats,monthly:0,fleet:0,cycle,headway:null,currentFare:normalized.fare,
-      garage:!!p.depots.length,depots:p.depots.length,garageCapacity:p.depots.reduce((s,id)=>s+(pool.get(id)||0),0),vehicleName:v.name,designHeadway:normalized.headway,usesLiveRoad:p.mode==='bus'};
+      issue:p.issue||null,garage:!!p.depots.length,depots:p.depots.length,garageCapacity:p.depots.reduce((s,id)=>s+(pool.get(id)||0),0),vehicleName:v.name,designHeadway:normalized.headway,usesLiveRoad:p.mode==='bus'};
    const take=()=>{
     if(!p.depots.length)return (p.legacy||p.mode==='ferry')&&!design.fleet?(design.fleet++,true):false;
     const id=p.depots.find(i=>(used.get(i)||0)<pool.get(i));if(!id)return false;
@@ -486,11 +511,57 @@ function create(raw={},options={}){
   return {...cash,fleetExpense,income,expense,net:income-expense};
  }
  function settle(){const v=period();Object.assign(cash,money());return v;}
+ // The live queue and vehicle records are directional. Do not merge the up and down platforms
+ // just because they share a physical stop, nor count a future trip as people already approaching.
+ const queueStage=(r)=>r.start>now?'scheduled':r.ready>now?'approaching':'waiting';
+ function lineActivity(physicalId){
+  const line=linesById.get(physicalId),model=physical.get(physicalId);
+  if(!line||!model)return null;
+  const dirs=new Map();
+  const railSources=new Map((model.model?.points||[]).map(p=>[model.mode+':'+p.id,p]));
+  for(const route of routes.values()){
+   if(route.physicalId!==physicalId)continue;
+   const stops=route.stops.map((id,i)=>{
+    const local=stopLocations.get(id),source=railSources.get(id),external=Boolean(source?.external||route.externalStops?.includes(id));
+    const point=!external&&xy(local)?{x:local.x,y:local.y}:null;
+    return {id,name:source?.name||(route.busId?'站点 '+(route.rawStops?.[i]||id):id),external,point,
+     board:i<route.stops.length-1,waiting:0,approaching:0,scheduled:0};
+   });
+   dirs.set(route.id,{id:route.id,stops,vehicles:0,occupied:0,seats:0,observedHeadway:route.headway});
+  }
+  const stopsByRoute=new Map([...dirs.values()].map(dir=>[dir.id,new Map(dir.stops.map(s=>[s.id,s]))]));
+  for(const r of riders.values()){
+   if(r.on||r.index>=r.legs.length)continue;
+   const leg=r.legs[r.index],stop=stopsByRoute.get(leg.line)?.get(leg.from);
+   if(stop)stop[queueStage(r)]+=r.party;
+  }
+  for(const v of vehicles.values()){
+   const dir=dirs.get(v.line);if(!dir)continue;
+   dir.vehicles++;dir.seats+=v.capacity;
+   for(const id of v.on){const r=riders.get(id);if(r?.on===v.id)dir.occupied+=r.party;}
+  }
+  return {id:physicalId,valid:line.valid,directions:[...dirs.values()]};
+ }
+ function pressure(physicalId){
+  const l=linesById.get(physicalId),status=lineCounters.get(physicalId);if(!l)return null;
+  const paths=new Set([...routes.values()].filter(q=>q.physicalId===physicalId).map(q=>q.id));
+  let waiting=0,over=0,oldest=null;
+  if(l.valid)for(const r of riders.values()){
+   if(r.on||r.index>=r.legs.length||queueStage(r)!=='waiting')continue;
+   const leg=r.legs[r.index];if(!paths.has(leg.line))continue;
+   const server=routes.get(leg.line),age=Math.max(0,now-r.ready);
+   waiting+=r.party;over+=age>server.headway?r.party:0;
+   const from=server.stops.indexOf(leg.from),to=server.stops.indexOf(leg.to);
+   if(!oldest||oldest.age<age)oldest={age,stop:leg.from,direction:leg.line,number:from+1,destination:to+1,headway:server.headway,point:stopLocations.has(leg.from)?{x:stopLocations.get(leg.from).x,y:stopLocations.get(leg.from).y}:null};
+  }
+  return {valid:l.valid,waiting,over,oldest,denied:status?.denied||0,abandoned:status?.abandoned||0,departures:status?.departures||0};
+ }
  function report(){
   const waiting=Object.create(null),pending=Object.create(null),active=Object.create(null),queueByStop=[];
   for(const r of riders.values())if(!r.on&&r.index<r.legs.length){
    const leg=r.legs[r.index],id=routes.get(leg.line)?.physicalId;if(!id)continue;
-   const b=r.ready<=now?waiting:pending;b[id]=(b[id]||0)+r.party;
+   const stage=queueStage(r);if(stage==='scheduled')continue;
+   const b=stage==='waiting'?waiting:pending;b[id]=(b[id]||0)+r.party;
   }
   for(const [k,ids] of queuedAt){
    const count=[...ids].reduce((s,id)=>{const r=riders.get(id);return s+(r&&r.ready<=now?r.party:0);},0);
@@ -506,7 +577,7 @@ function create(raw={},options={}){
    if(c.stage==='idle')return c;const j=taxiJobs.get(c.job);return {...c,trip:{ride:{from:c.trip.ride.from,to:c.trip.ride.to}},wait:j?.wait,fare:j?.fare};
   })});
  }
- return {setLine,report,lines:()=>[...routes.values()],submit,visit,step,snapshot,resetLive,addTaxiDepot,removeTaxiDepot,requestTaxi,agents,settle,now:()=>now};
+ return {setLine,report,lineActivity,pressure,lines:()=>[...routes.values()],submit,visit,step,snapshot,resetLive,addTaxiDepot,removeTaxiDepot,requestTaxi,agents,settle,now:()=>now};
 }
 return {MODES,TAXI_DEPOT,create,normalize,sanitize};
 });

@@ -244,7 +244,11 @@ function linePath(state,line,opts,setup){
  if(!m||!Array.isArray(line.stops)||line.stops.length<2||line.stops.length>12)return bad('线路至少需要两站，最多 12 站');
  const points=line.stops.map(id=>setup.byStation.get(id));if(points.some(s=>!s||s.type!==m.station||s.external&&s.mode!==line.mode))return bad('路线包含不相容的站点或外联端口');
  if(points.every(s=>s.external))return bad('线路至少需要一座本地设施');
- if(points.some(s=>!s.external&&!stationAccess(s,opts)))return bad('有站点未接入道路');
+ const unlinked=points.find(s=>!s.external&&!stationAccess(s,opts));
+ if(unlinked){
+  const why=opts.roadEvidence?.(unlinked,FACILITIES[unlinked.type]?.radius||12)?.reason;
+  return bad('有站点未接入道路'+(why?'：'+unlinked.id+' · '+why:''));
+ }
  if(points.some(s=>opts.closedStations?.includes?.(s.id)))return bad('有站点暂停开放');
  let segments=[],depots=0;
  if(m.track){
@@ -289,6 +293,15 @@ function makeSetup(state,o){
   rails[mode]=joinGraph(tracks,attachments);
  }
  const result={gates:g,byStation,rails,depots,waterPaths:new Map()};setups.set(state,{finger,width:o.width,height:o.height,water:o.water,waterPath:o.waterPath,result});return result;
+}
+// Blueprint diagnostics use structural feasibility, without assigning any demand or costs.
+function describeLines(state,options={}){
+ if(!state?.lines?.length)return [];
+ const o=opt(options),setup=makeSetup(state,o);
+ return state.lines.map(l=>{
+  const v=linePath(state,l,o,setup);
+  return {id:l.id,mode:l.mode,valid:v.valid,reason:v.reason,length:v.valid?len(v.path):null};
+ });
 }
 function addLine(state,data,options={}){
  if(state.lines.length>=capLimits.lines)return fail('线路达到上限');
@@ -447,5 +460,5 @@ function agents(metrics,timeMs){
  }
  return out;
 }
-return {MODES,FACILITIES,create,normalize,addStation,addTrack,addLine,remove,gates,stopOptions,waterRoute,evaluate,agents};
+return {MODES,FACILITIES,create,normalize,describeLines,addStation,addTrack,addLine,remove,gates,stopOptions,waterRoute,evaluate,agents};
 });
