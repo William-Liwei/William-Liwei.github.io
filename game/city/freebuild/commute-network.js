@@ -200,7 +200,8 @@ function create({network={},transitMetrics,transit,parking,parkingConfig,isLand=
  const rides=new Map(),services=new Map(lines.map(l=>[l.id,l]));
  for(const l of lines){
   for(let i=0;i<l.stops.length-1;i++){
-   let t=0;
+   if(l.noBoard?.includes(l.stops[i]))continue;
+   let t=-(l.holds?.[i]||0);
    for(let j=i+1;j<l.stops.length;j++){
     t+=l.ride[j-1];
     if(!rides.has(l.stops[i]))rides.set(l.stops[i],[]);
@@ -222,7 +223,7 @@ function create({network={},transitMetrics,transit,parking,parkingConfig,isLand=
   }
  }
  const parkConf=parkingConfig?.configs?parkingConfig:P.build(net,parking||P.normalize());
- const parkSites=(parkConf.configs||[]).filter(s=>s&&s.type!=='curb'&&s.spots>0).map(s=>{
+ const parkSites=(parkConf.configs||[]).filter(s=>s&&s.type!=='curb'&&(s.transferSpots??s.spots)>0).map(s=>{
   const anchor=a.anchor(s),node=a.nodeAt.get(s.node);
   return anchor&&node?{...s,anchor}:null;
  }).filter(Boolean);
@@ -279,16 +280,17 @@ function create({network={},transitMetrics,transit,parking,parkingConfig,isLand=
   return best;
  }
  function plan({from,to,allowParking=true,prefer='fastest',maxTransfers=defaultTransfers, maxWalk:override,
-                parkingFeeLimit=10}={}){
+                parkingFeeLimit=10,boardAt=null,alightAt=null}={}){
   const start=a.anchor(from),end=a.anchor(to);
   if(!start||!end)return {ok:false,reason:'出发地或目的地没有可达普通道路'};
   if(!lines.length)return {ok:false,reason:'没有可用的公共交通线路'};
   const cap=num(override,walkMax,30,400),maxLegs=1+Math.trunc(num(maxTransfers,2,0,3));
-  const exits=entries(end,cap);if(!exits.size)return {ok:false,reason:'目的地没有可走到的公共交通站'};
-  const starts=[...entries(start,cap)].map(([stop,w])=>({stop,seconds:w.metres/speed,path:w.path}));
+  const exits=entries(end,cap);if(alightAt)for(const id of exits.keys())if(id!==alightAt)exits.delete(id);
+  if(!exits.size)return {ok:false,reason:'目的地没有可走到的公共交通站'};
+  const starts=[...entries(start,cap)].filter(([id])=>!boardAt||id===boardAt).map(([stop,w])=>({stop,seconds:w.metres/speed,path:w.path}));
   const plain=findSchedule(starts,exits,maxLegs);
   let parkRoute=null;
-  if(allowParking&&parkSites.length){
+  if(allowParking&&!boardAt&&!alightAt&&parkSites.length){
    // We only examine affordable facilities accessible by a legal directed
    // car route; the actual vehicle will re-check vacancy and gate delay.
    const pr=[];
@@ -329,7 +331,7 @@ function create({network={},transitMetrics,transit,parking,parkingConfig,isLand=
     }
     stations.push({id,connections:[...connections.values()].sort((a,b)=>a.seconds-b.seconds||a.line.localeCompare(b.line)||a.board.localeCompare(b.board))});
    }
-   if(local(id))canArrive=true;
+   if(local(id)&&!source.noBoard?.includes(id))canArrive=true;
   }
   return {direction,stations};
  }

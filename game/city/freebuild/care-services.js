@@ -1,8 +1,8 @@
 /* Fictional shared city operations, not real-world emergency or medical guidance. */
 (function(root,factory){
- const api=factory(typeof module==='object'?require('./network.js'):root.Network,typeof module==='object'?require('./active-travel.js'):root.ActiveTravel);
+ const api=factory(typeof module==='object'?require('./network.js'):root.Network,typeof module==='object'?require('./active-travel.js'):root.ActiveTravel,typeof module==='object'?require('./civic-incidents.js'):root.CivicIncidents);
  if(typeof module==='object')module.exports=api;else root.CareServices=api;
-})(globalThis,function(N,A){
+})(globalThis,function(N,A,I){
 'use strict';
 const TYPES={
  fire:{name:'消防救援站',icon:'消',color:'#ff9069',cost:14600,monthly:790,capacity:4,width:25,depth:19,stock:6,restock:2,minReady:3},
@@ -17,6 +17,12 @@ const REASONS={
  covered:'本月已完成社区探访'
 };
 const LIMIT={sites:96,legacy:120,referrals:160,patients:768,visits:768,logs:112,seen:768,maxWait:6,lots:4000};
+const OUTREACH=Object.freeze({
+ rotate:{name:'轮换覆盖',slots:1,benefit:.24},
+ risk:{name:'高风险优先',slots:1,benefit:.24},
+ intensive:{name:'高风险强化走访',slots:2,benefit:.48}
+});
+const modeOf=v=>Object.hasOwn(OUTREACH,v)?v:'rotate';
 const ACTIONS=['referred','admitted','discharged','expired','skipped','response','restock','outreach'];
 const stockKind=k=>k==='fire'||k==='clinic';
 const own=(o,k)=>Object.hasOwn(o,k),num=(v,d=0)=>Number.isFinite(v)?v:d,clamp=(v,a=0,b=1)=>Math.max(a,Math.min(b,v)),
@@ -29,7 +35,7 @@ const zero=()=>({referred:0,admitted:0,discharged:0,expired:0,skipped:0,response
 const objCount=(v)=>Object.fromEntries(Object.keys(zero()).map(k=>[k,int(v?.[k])]));
 const list=(v)=>Array.isArray(v)?v:[];
 function create(seed='city-care'){
- return {version:1,seed:String(seed).slice(0,96),next:1,lastMonth:0,sites:[],referrals:[],patients:[],assignments:[],seen:[],log:[],totals:zero(),last:null};
+ return {version:1,seed:String(seed).slice(0,96),next:1,lastMonth:0,sites:[],referrals:[],patients:[],assignments:[],outreachMode:'rotate',outreachHistory:[],seen:[],log:[],totals:zero(),last:null};
 }
 function site(v){
  if(!valid(v)||!own(TYPES,v.type)||!sid(id(v.id)))return null;
@@ -49,7 +55,18 @@ function patient(v){
 }
 function assignment(v){
  if(!valid(v)||!id(v.lotId)||!sid(id(v.site)))return null;
- return {lotId:id(v.lotId),x:v.x,y:v.y,site:id(v.site),month:int(v.month,1,1),distance:int(v.distance,0,0,800)};
+ return {lotId:id(v.lotId),x:v.x,y:v.y,site:id(v.site),month:int(v.month,1,1),distance:int(v.distance,0,0,800),mode:modeOf(v.mode)};
+}
+function outreachReceipt(v){
+ if(!Number.isFinite(v?.month)||v.month<1||!own(OUTREACH,v.mode))return null;
+ const slots=int(v.slots,0,0,LIMIT.sites*TYPES.community.capacity),cost=OUTREACH[v.mode].slots;
+ const enrolled=int(v.enrolled,0,0,Math.min(LIMIT.visits,Math.floor(slots/cost))),eligible=int(v.eligible,0,enrolled,LIMIT.lots);
+ const baselineRisk=clamp(num(v.baselineRisk));
+ return {month:int(v.month),mode:v.mode,eligible,enrolled,slots,spent:enrolled*cost,baselineRisk,protectedRisk:clamp(num(v.protectedRisk),0,baselineRisk)};
+}
+function setOutreachMode(state,mode){
+ if(!state||!own(OUTREACH,mode))return false;
+ state.outreachMode=mode;return true;
 }
 function row(v){
  if(!v||!ACTIONS.includes(v.action))return null;
@@ -72,6 +89,10 @@ function normalize(raw,seed='city-care'){
   sites.set(a.id,a);s.sites.push(a);s.next=Math.max(s.next,+a.id.slice(4)+1);
  }
  s.next=Math.max(s.next,int(raw.next,1,1,99999999));s.lastMonth=int(raw.lastMonth);
+ s.outreachMode=modeOf(raw.outreachMode);
+ const receipts=new Map();
+ for(const v of list(raw.outreachHistory).slice(-12).map(outreachReceipt).filter(Boolean))if(v.month<=s.lastMonth)receipts.set(v.month,v);
+ s.outreachHistory=[...receipts.values()].sort((a,b)=>a.month-b.month);
  for(const v of list(raw.patients).slice(0,LIMIT.patients)){
   const a=patient(v),max=a&&legacyId(a.hospital)?12:TYPES.hospital.capacity;
   if(!a||seen.has(a.id)||lotUsed.has(a.lotId)||(!legacyId(a.hospital)&&sites.get(a.hospital)?.type!=='hospital')||(occupancy.get(a.hospital)||0)>=max)continue;
@@ -286,14 +307,18 @@ function layout(state,city,opts){
  for(const s of legacy)push(s,true);
  return {result,bySource,roads,walk,water};
 }
-function outreach(state,city,frame,month){
+// Same residential illness score as the incident model, using the sealed
+// assessment inputs. The actual incident roll happens on the following month.
+function outreach(state,city,frame,month,metrics,mode=modeOf(state.outreachMode)){
  const centers=frame.result.filter(f=>f.type==='community'&&f.capacity>0);
- if(!centers.length)return [];
+ const specMode=OUTREACH[mode],snapshot=metrics?.lots||metrics?.byLot||Object.create(null);
+ const empty={month,mode,eligible:0,enrolled:0,slots:centers.reduce((sum,f)=>sum+f.capacity,0),spent:0,baselineRisk:0,protectedRisk:0};
+ if(!centers.length)return {appointments:[],receipt:empty};
  const spec=TYPES.community,graph=frame.walk,water=frame.water,old=new Set(state.assignments.map(a=>a.lotId));
- const lots=[],seen=new Set(),anchored=new Map(),done=new Set(),out=[];
+ const lots=[],seen=new Set(),anchored=new Map(),done=new Set(),eligible=new Set(),out=[];
  for(const l of list(city.civic?.lots)){
   const k=id(l?.id);if(!k||seen.has(k)||l.type!=='residential'||!valid(l)||num(l.occupants)<1||num(l.level)<1)continue;
-  seen.add(k);lots.push({...l,id:k});if(lots.length>=LIMIT.lots)break;
+  seen.add(k);lots.push({...l,id:k,risk:I.illnessRisk(l,snapshot[k])});if(lots.length>=LIMIT.lots)break;
  }
  // Sort global candidates to give a household one appointment, favor an
  // unserved catchment and shorter walks, then allocate finite center capacity.
@@ -308,17 +333,32 @@ function outreach(state,city,frame,month){
     distance=Math.min(distance,m+metres(edge.a,q)+(tree.get(edge.ka)??Infinity),m+metres(edge.b,q)+(tree.get(edge.kb)??Infinity));
     for(const a of f.anchors)if(edge.key===a.l.key)distance=Math.min(distance,m+a.m+metres(q,a.q));
    }
-   if(distance<=spec.range)choices.push({f,l,distance,seen:old.has(l.id)});
+   if(distance<=spec.range){choices.push({f,l,distance,seen:old.has(l.id)});eligible.add(l.id);}
   }
  }
- choices.sort((a,b)=>Number(a.seen)-Number(b.seen)||a.distance-b.distance||a.f.id.localeCompare(b.f.id)||a.l.id.localeCompare(b.l.id));
+ choices.sort((a,b)=>(mode==='rotate'?0:b.l.risk-a.l.risk)||Number(a.seen)-Number(b.seen)||a.distance-b.distance||a.f.id.localeCompare(b.f.id)||a.l.id.localeCompare(b.l.id));
  for(const {f,l,distance} of choices){
-  if(f.used>=f.capacity||done.has(l.id))continue;
-  const v=assignment({lotId:l.id,x:l.x,y:l.y,site:f.id,distance,month});
-  if(v){out.push(v);f.used++;done.add(l.id);}
+  if(f.used+specMode.slots>f.capacity||done.has(l.id))continue;
+  const v=assignment({lotId:l.id,x:l.x,y:l.y,site:f.id,distance,month,mode});
+  if(v){out.push(v);f.used+=specMode.slots;done.add(l.id);}
   if(out.length>=LIMIT.visits)break;
  }
- return out;
+ const receipt={...empty,eligible:eligible.size,enrolled:out.length,spent:out.length*specMode.slots};
+ for(const l of lots)if(eligible.has(l.id)){
+  receipt.baselineRisk+=l.risk/eligible.size;
+  receipt.protectedRisk+=(done.has(l.id)?I.illnessRisk(l,snapshot[l.id],specMode.benefit):l.risk)/eligible.size;
+ }
+ return {appointments:out,receipt:outreachReceipt(receipt)};
+}
+function compareOutreach(state,city,mode,opts={}){
+ if(!own(OUTREACH,mode))return null;
+ const month=Math.max(state.lastMonth,int(city?.month,0))+1,baseline=modeOf(state.outreachMode);
+ const frame=layout(state,city,opts);
+ const run=k=>outreach(state,city,{...frame,result:frame.result.map(f=>({...f}))},month,opts.metrics,k);
+ const before=run(baseline),after=baseline===mode?before:run(mode);
+ const a=new Map(before.appointments.map(v=>[v.lotId,v])),b=new Map(after.appointments.map(v=>[v.lotId,v]));
+ return {before:before.receipt,after:after.receipt,changed:[...b.values()].filter(v=>!a.has(v.lotId)).map(v=>({...v,action:'added'})).concat(
+  [...a.values()].filter(v=>!b.has(v.lotId)).map(v=>({...v,action:'removed'})))};
 }
 function riskMetrics(state,metrics,city){
  if(!state?.assignments?.length)return metrics;
@@ -328,8 +368,8 @@ function riskMetrics(state,metrics,city){
   const l=actual?.get(q.lotId);
   if(actual&&(!l||N.dist(l,q)>2))continue;
   const m=source[q.lotId]||{};
-  const clinic=clamp(num(m.clinic,.30)),park=clamp(num(m.park,.30));
-  lots[q.lotId]={...m,clinic:clinic+(1-clinic)*.24,park:park+(1-park)*.18};
+  const clinic=clamp(num(m.clinic,.30)),park=clamp(num(m.park,.30)),benefit=OUTREACH[modeOf(q.mode)].benefit;
+  lots[q.lotId]={...m,clinic:clinic+(1-clinic)*benefit,park:park+(1-park)*.18};
  }
  return {...metrics,lots,...(metrics?.byLot?{byLot:lots}:{})};
 }
@@ -360,7 +400,7 @@ function report(state,city,opts={}){
   const p=old.get(s.id);
   return summary({...s,used:s.type==='hospital'?s.used:p?.used||0,deployed:p?.deployed||0,restocked:p?.restocked||0,lastCapacity:p?.lastCapacity||0});
  }):state.last?.sites||state.sites.map(summary).filter(Boolean);
- return {month:state.lastMonth,sites,referrals:state.referrals,patients:state.patients,assignments:state.assignments,log:state.log,totals:state.totals,
+ return {month:state.lastMonth,sites,referrals:state.referrals,patients:state.patients,assignments:state.assignments,outreachMode:modeOf(state.outreachMode),outreachHistory:state.outreachHistory,log:state.log,totals:state.totals,
   last:state.last,maintenance:maintenance(state)};
 }
 function advance(state,city,opts={}){
@@ -430,9 +470,13 @@ function advance(state,city,opts={}){
   if(state.referrals.length>=LIMIT.referrals){append(r,'skipped','queueFull',r.provider);continue;}
   activeLots.add(r.lotId);state.referrals.push(r);append(r,'referred','new',r.provider);
  }
- const assignments=outreach(state,city,layoutBefore,month);
+ const {appointments:assignments,receipt}=outreach(state,city,layoutBefore,month,opts.metrics);
  state.assignments=assignments;
- for(const f of layoutBefore.result)if(f.type==='community'&&f.used)append(f,'outreach','covered',f.id,f.used);
+ const byCenter=new Map();
+ for(const v of assignments)byCenter.set(v.site,(byCenter.get(v.site)||0)+1);
+ for(const f of layoutBefore.result)if(f.type==='community'&&byCenter.has(f.id))append(f,'outreach','covered',f.id,byCenter.get(f.id));
+ const pastOutreach=state.outreachHistory||[];
+ if(receipt.slots||pastOutreach.length)state.outreachHistory=[...pastOutreach,receipt].slice(-12);
  last.waiting=state.referrals.length;last.occupied=state.patients.length;last.covered=assignments.length;
  last.sites=layoutBefore.result.map(summary).filter(Boolean);
  state.log=state.log.slice(-LIMIT.logs);state.seen=state.seen.slice(-LIMIT.seen);
@@ -440,5 +484,5 @@ function advance(state,city,opts={}){
  for(const k of Object.keys(state.totals))state.totals[k]+=last[k];
  return report(state);
 }
-return {TYPES,REASONS,LIMIT,create,normalize,plan,add,remove,setFunding,responders,riskMetrics,maintenance,report,advance,tick:advance};
+return {TYPES,REASONS,LIMIT,OUTREACH,compareOutreach,setOutreachMode,create,normalize,plan,add,remove,setFunding,responders,riskMetrics,maintenance,report,advance,tick:advance};
 });

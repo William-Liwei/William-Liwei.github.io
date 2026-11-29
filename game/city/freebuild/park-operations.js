@@ -4,12 +4,12 @@
  if(typeof module==='object')module.exports=api;else root.ParkOperations=api;
 })(globalThis,function(P){
 'use strict';
-function compare(city,id,budget,fee,options,baseline){
+function compare(city,id,budget,fee,options,baseline,admissions){
  if(!Number.isInteger(budget)||budget<0||budget>125||!Number.isInteger(fee)||fee<0||fee>20)return null;
  const current=baseline||P.evaluate(city.parks,city,options),before=current.districts[id];
  if(!before)return null;
  const trial=structuredClone(city.parks);
- if(!P.setBudget(trial,id,budget)||!P.setFee(trial,id,fee))return null;
+ if(!P.setBudget(trial,id,budget)||!P.setFee(trial,id,fee)||admissions!==undefined&&!P.setAdmission(trial,id,admissions))return null;
  const proposed=P.evaluate(trial,city,options),after=proposed.districts[id];
  return after?{before,after,cityBefore:current.totals,cityAfter:proposed.totals}:null;
 }

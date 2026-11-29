@@ -23,6 +23,8 @@ const REASONS={
  noWorkers:'没有余量且符合学历要求的本地研发人员',researched:'完成本月研究'
 };
 const LIMIT={sites:104,memorials:400,waiting:600,stays:1800,seen:1000,log:116,lots:4000,people:360};
+const FAMILY_CAPS=Object.freeze([0,4,8,12]);
+const familyCap=v=>FAMILY_CAPS.includes(v)?v:0;
 const careTypes=['family','elder'],memTypes=['cemetery','crematorium'];
 const confirmedActions=new Set(['waiting','responding','resolved','expired','escalated']);
 const actions=['registered','buried','cremated','requested','admitted','completed','left','overflow','research'];
@@ -34,7 +36,23 @@ const funding=x=>int(x,100,0,100),rule=x=>own(POLICIES,x)?x:'balanced';
 const tally=()=>({registered:0,buried:0,cremated:0,requested:0,admitted:0,completed:0,left:0,overflow:0,research:0});
 const logs=v=>Object.fromEntries(Object.keys(tally()).map(k=>[k,int(v?.[k])]));
 function create(seed='city-social-care'){
- return {version:1,seed:String(seed).slice(0,96),next:1,lastMonth:0,policy:'balanced',sites:[],memorials:[],requests:[],stays:[],seen:[],points:0,log:[],totals:tally(),last:null};
+ return {version:1,seed:String(seed).slice(0,96),next:1,lastMonth:0,policy:'balanced',familyCap:0,familyHistory:[],sites:[],memorials:[],requests:[],stays:[],seen:[],points:0,log:[],totals:tally(),last:null};
+}
+function setFamilyCap(state,cap){
+ if(!state||!FAMILY_CAPS.includes(cap))return false;
+ state.familyCap=cap;return true;
+}
+function bridgeRow(v){
+ if(!valid(v)||!id(v.lotId)||!sid(id(v.site)))return null;
+ const supported=int(v.supported,0,0,12),activated=int(v.activated,0,0,supported);
+ if(!supported)return null;
+ return {lotId:id(v.lotId),site:id(v.site),x:v.x,y:v.y,supported,activated,hired:int(v.hired,0,0,activated)};
+}
+function bridgeReceipt(v){
+ if(!Number.isFinite(v?.month)||v.month<1||!FAMILY_CAPS.includes(v.cap))return null;
+ const ready=int(v.ready,0,0,LIMIT.stays),supported=int(v.supported,0,0,Math.min(ready,v.cap)),activated=int(v.activated,0,0,supported);
+ return {month:int(v.month),cap:v.cap,ready,supported,activated,hired:int(v.hired,0,0,activated),
+  sites:int(v.sites,0,0,LIMIT.sites),details:arr(v.details).slice(0,12).map(bridgeRow).filter(Boolean)};
 }
 function site(v){
  if(!valid(v)||!sid(id(v.id))||!own(TYPES,v.type))return null;
@@ -83,7 +101,11 @@ function normalize(raw,seed='city-social-care'){
  const s=create(typeof raw?.seed==='string'?raw.seed:seed);
  if(!raw||typeof raw!=='object')return s;
  s.lastMonth=int(raw.lastMonth);
- s.policy=rule(raw.policy);s.points=int(raw.points);s.totals=logs(raw.totals);
+ s.policy=rule(raw.policy);s.familyCap=familyCap(raw.familyCap);
+ const receipts=new Map();
+ for(const v of arr(raw.familyHistory).slice(-12).map(bridgeReceipt).filter(Boolean))if(v.month<=s.lastMonth)receipts.set(v.month,v);
+ s.familyHistory=[...receipts.values()].sort((a,b)=>a.month-b.month);
+ s.points=int(raw.points);s.totals=logs(raw.totals);
  const sites=new Map(),mem=new Set(),usedSlots=new Set(),beds=new Map();
  for(const v of arr(raw.sites).slice(0,LIMIT.sites)){
   const a=site(v);if(!a||sites.has(a.id))continue;
@@ -303,6 +325,65 @@ function layout(state,city,opts){
  }
  return {located,road,people};
 }
+// Participation next month is limited to existing family episodes that
+// still occupy a funded seat. The support and workplace journeys are separate
+// tests; this does not predict a combined three-stop itinerary.
+function familyPlan(state,city,month,opts={},cap=familyCap(state.familyCap)){
+ const based={month:int(month,1,1),cap:familyCap(cap),ready:0,supported:0,activated:0,hired:0,sites:0,details:[],order:[],byHome:Object.create(null),slotsByHome:Object.create(null)};
+ if(!state.stays.some(v=>v.type==='family'&&v.release>based.month))return based;
+ const assets=state.sites.filter(v=>v.type==='family'&&v.funding>0);
+ if(!assets.length)return based;
+ const f=layout({...state,sites:assets},city,opts),sites=new Map(f.located.filter(v=>v.capacity>0).map(v=>[v.id,v]));
+ const homes=new Map(arr(city.civic?.lots).slice(0,LIMIT.lots).filter(l=>valid(l)&&l.type==='residential'&&l.level>0&&l.occupants>0).map(l=>[id(l.id),l]));
+ const perSite=new Map(),reachableSites=new Set(),group=new Map();
+ const candidates=state.stays.filter(v=>v.type==='family'&&v.entered<based.month&&v.release>based.month)
+   .sort((a,b)=>a.entered-b.entered||a.lotId.localeCompare(b.lotId)||a.slot-b.slot);
+ for(const v of candidates){
+  const site=sites.get(v.site),home=homes.get(v.lotId),n=perSite.get(v.site)||0;
+  if(!site||!home||n>=site.capacity||v.slot>=int(home.occupants,0,0,LIMIT.people)||cohort(state,home,v.slot)!=='family'||N.dist(home,v)>2||!Number.isFinite(f.people(site,home)))continue;
+  perSite.set(v.site,n+1);reachableSites.add(v.site);based.ready++;
+  if(based.supported>=based.cap)continue;
+  based.supported++;based.byHome[v.lotId]=(based.byHome[v.lotId]||0)+1;
+  (based.slotsByHome[v.lotId]??=[]).push(v.slot);
+  const k=JSON.stringify([v.lotId,v.site]),row=group.get(k)||{lotId:v.lotId,site:v.site,x:v.x,y:v.y,supported:0,activated:0,hired:0};
+  row.supported++;group.set(k,row);based.order.push({lotId:row.lotId,site:row.site,x:row.x,y:row.y});
+ }
+ based.details=[...group.values()];based.sites=reachableSites.size;return based;
+}
+function familyCompare(state,city,cap,opts={}){
+ if(!FAMILY_CAPS.includes(cap))return null;
+ const month=Math.max(int(city?.month),state.lastMonth)+1,original=familyCap(state.familyCap);
+ // Allocate the exact same finite seats in the same order; only cap differs.
+ const assessed=familyPlan(state,city,month,opts,Math.max(original,cap));
+ const split=limit=>{
+  const details=[];let remaining=limit;
+  // Build from the per-seat order, not grouped order, when a cap differs.
+  for(const v of assessed.order){
+   if(remaining===0)break;
+   details.push(v);remaining--;
+  }
+  return {month,cap:limit,ready:assessed.ready,sites:assessed.sites,supported:Math.min(limit,assessed.ready),details};
+ };
+ return {current:split(original),proposed:split(cap)};
+}
+function recordFamily(state,plan,labor){
+ if(!plan||labor?.month!==plan.month||plan.month<=((state.familyHistory||[]).at(-1)?.month||0))return;
+ const frames=state.familyHistory||[];
+ if(!plan.cap&&!frames.length)return;
+ const byHome=new Map();
+ for(const row of plan.details)if(!byHome.has(row.lotId)){
+  const v=labor.byHome?.[row.lotId];
+  const activated=int(v?.familyActivated,0,0,plan.byHome[row.lotId]),hired=int(v?.familyJobs,0,0,activated);
+  byHome.set(row.lotId,{activated,hired});
+ }
+ const evidence={...plan,activated:0,hired:0,details:plan.details.map(row=>{
+  const v=byHome.get(row.lotId),activated=Math.min(v.activated,row.supported),hired=Math.min(v.hired,activated);
+  v.activated-=activated;v.hired-=hired;
+  return {...row,activated,hired};
+ })};
+ for(const row of evidence.details){evidence.activated+=row.activated;evidence.hired+=row.hired;}
+ state.familyHistory=[...frames,bridgeReceipt(evidence)].slice(-12);
+}
 function households(city,opts,month){
  const labor=opts.labor||city.labor?.last,industry=opts.industry||city.industry?.last;
  const industryReady=!(city.industry?.modules?.length)||industry?.month===month;
@@ -321,7 +402,9 @@ function households(city,opts,month){
   const education=city.education?.households?.[k]?.groups;
   const adults=h?int(h.adults,0,0,pop):Array.isArray(education)?
    Math.min(pop,education.filter(v=>v?.stage==='adult').reduce((n,v)=>n+int(v.n,0,0,pop),0)):Math.floor(pop*.68);
-  const nonworking=h?Math.max(0,adults-int(h.workers,0,0,adults)):Math.floor(adults*.46);
+  // A support-enabled caregiver still occupies their existing family episode.
+  // Keep baseline support eligibility from ejecting the slot that enabled work.
+  const nonworking=h?Math.max(0,adults-int(h.workers,0,0,adults)+int(h.familyActivated,0,0,h.workers)):Math.floor(adults*.46);
   const paid=workersByHome.get(k)||{vocational:0,university:0};
   const spare={vocational:0,university:0};
   let pool=h&&industryReady?Math.max(0,int(h.unemployed,0,0,adults)-int(industry?.month===month?industry?.byHome?.[k]:0,0,0,adults)):0;
@@ -367,7 +450,7 @@ function report(s,city,opts={}){
    staff:prev?.staff,points:prev?.points,processed:prev?.processed,reason:!f.connected?'noRoad':prev?.reason||'new'});
  }):s.last?.sites||s.sites.map(siteStats).filter(Boolean);
  return {month:s.lastMonth,sites,memorials:s.memorials,requests:s.requests,stays:s.stays,points:s.points,policy:s.policy,maintenance:maintenance(s),
-  totals:s.totals,last:s.last,log:s.log,benefitsByLot:s.last?.benefitsByLot||{},researchByHome:s.last?.researchByHome||{}};
+  totals:s.totals,last:s.last,log:s.log,familyCap:familyCap(s.familyCap),familyHistory:s.familyHistory||[],benefitsByLot:s.last?.benefitsByLot||{},researchByHome:s.last?.researchByHome||{}};
 }
 function riskMetrics(s,metrics,city){
  const effect=s?.last?.benefitsByLot;
@@ -494,5 +577,5 @@ function preview(s,city,opts={}){
  const copy=normalize(s,s.seed),month=Math.max(copy.lastMonth+1,int(city?.month,1));
  return advance(copy,{...city,month},opts);
 }
-return {TYPES,POLICIES,REASONS,LIMIT,create,normalize,plan,add,remove,setFunding,setPolicy,maintenance,report,riskMetrics,advance,tick:advance,preview};
+return {TYPES,POLICIES,REASONS,LIMIT,FAMILY_CAPS,setFamilyCap,familyPlan,familyCompare,recordFamily,create,normalize,plan,add,remove,setFunding,setPolicy,maintenance,report,riskMetrics,advance,tick:advance,preview};
 });

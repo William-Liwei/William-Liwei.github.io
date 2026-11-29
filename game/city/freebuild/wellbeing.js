@@ -7,7 +7,7 @@
 const COMPONENTS={
  employment:{name:'就业稳定',description:'本地申请和真实匹配岗位，包含未填补的求职需求',weight:.25,color:'#a9c680'},
  commute:{name:'通勤便利',description:'已匹配工作往返的距离与方式，加上因无可用通勤路径而未匹配的居民',weight:.19,color:'#88c3dc'},
- housing:{name:'住房负担',description:'以真实已领工资、参考住房支出与消费篮子估算，不从市库扣租金',weight:.18,color:'#e8bc87'},
+ housing:{name:'住房负担',description:'以已领工资、参考住房支出和消费篮子估算，使用核准的住房补助；租金本身不从市库扣除',weight:.18,color:'#e8bc87'},
  environment:{name:'环境质量',description:'地块环境污染与交通噪声',weight:.13,color:'#72c6a1'},
  amenities:{name:'设施与便利',description:'当地水电、教育、医疗、社区与公园的实际覆盖',weight:.16,color:'#a8a4e7'},
  safety:{name:'社区安全',description:'应急保障与已记录的真实本地事件冲击',weight:.09,color:'#eba699'}
@@ -38,7 +38,12 @@ function cleanMigration(v){
  return {exitResidents:int(v?.exitResidents,0,0,8),exitHouseholds:int(v?.exitHouseholds,0,0,8),
   inResidents:int(v?.inResidents,0,0,5),inHouseholds:int(v?.inHouseholds,0,0,5),reason:own(REASONS,v?.reason)?v.reason:'stable'};
 }
-function details(v){return Object.fromEntries(detailKeys.map(k=>[k,nonneg(v?.[k])]));}
+function details(v){
+ const out=Object.fromEntries(detailKeys.map(k=>[k,nonneg(v?.[k])]));
+ const help=nonneg(v?.rentSupportPerResident);
+ if(help){out.rentSupportPerResident=help;out.rentAfterSupport=nonneg(v?.rentAfterSupport,out.rentPerResident-help);}
+ return out;
+}
 function lotRow(k,v){
  if(!valid(v)||!id(k))return null;
  const moves=cleanMigration(v.migration);
@@ -114,7 +119,7 @@ function provider(opts,city){
  const assigned=commuteByHome(laborExact?(labor.assignments||city.labor?.assignments):[],city),spikes=shocks(opts.incidents||city.civicEvents,month);
  const getPrice=(k)=>num(price?.products?.[k]?.[price?.month===month?'previousPrice':'price'],num(price?.prices?.[k],E.PRODUCTS[k].value));
  const basket=clamp(.76*getPrice('groceries')+.23*getPrice('meals')+.12*getPrice('repair'),9,85);
- return {month,labor,industry,social,metrics,laborExact,industryExact,socialExact,assigned,spikes,basket,commute:opts.commute};
+ return {month,labor,industry,social,metrics,laborExact,industryExact,socialExact,assigned,spikes,basket,commute:opts.commute,rentSupport:opts.rentSupport};
 }
 function familyOf(l){
  const def=E.sector(l);
@@ -138,8 +143,9 @@ function assess(s,city,l,source){
  const rent=(RENT[housing.name]||24)*[1,1,1.12,1.29][int(l.level,1,1,3)]*(.87+.27*clamp(num(m?.quality,.54)));
  // The constant keeps essential spending from making zero-wage neighborhoods a
  // mathematical divide-by-zero; it is not wages, a payment or bank credit.
- const dollars=Math.max(8,per+22),burden=(rent+source.basket)/dollars;
- const housingScore=h?clamp(106-104*Math.max(0,rent/dollars-.24)-31*Math.max(0,source.basket/dollars-.23),12,98):62;
+ const support=population&&Object.hasOwn(source.rentSupport||{},key)?clamp(num(source.rentSupport[key].paid)/population,0,rent):0;
+ const effectiveRent=rent-support,dollars=Math.max(8,per+22),burden=(effectiveRent+source.basket)/dollars;
+ const housingScore=h?clamp(106-104*Math.max(0,effectiveRent/dollars-.24)-31*Math.max(0,source.basket/dollars-.23),12,98):62;
  const pollution=clamp(num(m?.pollution)),noise=clamp(num(m?.truckNoise));
  const environment=m?clamp(96-66*pollution-26*noise,10,98):70;
  const w=m?clamp(num(m.water)):0,power=m?clamp(num(m.power)):0,utility=Math.min(w,power);
@@ -171,7 +177,7 @@ function assess(s,city,l,source){
  const main=barrier?'commute':gap[0]?.k||'stable';
  const out={id:key,x:l.x,y:l.y,population,households,capacity,satisfaction,happiness,wellbeing:happiness,shock,
   badMonths,goodMonths,components,details:{workers:seeking,employed,unreachable:unserved,commuteMinutes,monthlyPayroll:payroll,
-   payrollPerResident:per,rentPerResident:rent,basketPerResident:source.basket,burden,pollution,noise,utilities:utility,
+   payrollPerResident:per,rentPerResident:rent,rentSupportPerResident:support,rentAfterSupport:effectiveRent,basketPerResident:source.basket,burden,pollution,noise,utilities:utility,
    amenityCoverage:amenitiesMix,incidentShock:current,baselineTarget,availability:Math.max(0,baselineTarget-population)},
   reasons,reason:main,migration:noMove(),familySize:housing.size,observed};
  const harsh=happiness<=49&&badMonths>=LIMIT.poorMonths;

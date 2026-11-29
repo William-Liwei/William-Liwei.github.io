@@ -204,19 +204,28 @@
   }
   function zoneLots(state,type,d,points,place,net,opt){
     const {lotPitch}=opt, inserted=[];
+    const skip=(reason,p)=>opt.skipCandidate?.(reason,p);
     for(const p of place){
-      if(state.lots.length+inserted.length>=MAX_LOTS||inserted.length>=MAX_NEW_LOTS)break;
-      if(!allow(p,opt))continue;
+      if(state.lots.length+inserted.length>=MAX_LOTS||inserted.length>=MAX_NEW_LOTS){
+        if(!opt.skipCandidate)break;
+        skip('limit',p);continue;
+      }
+      if(!allow(p,opt)){skip('land',p);continue;}
       const entry=projectRoad(net,p);
-      if(entry&&entry.distance<opt.roadSetback+3)continue;
-      if(opt.requireFrontage&&(!entry||entry.distance>opt.maxAccess))continue;
-      if(state.services.some(v=>dist(v,p)<lotPitch*.7)||state.lots.some(v=>dist(v,p)<lotPitch*.78)||inserted.some(v=>dist(v,p)<lotPitch*.78))continue;
+      if(entry&&entry.distance<opt.roadSetback+3){skip('road',p);continue;}
+      if(opt.requireFrontage&&(!entry||entry.distance>opt.maxAccess||
+         opt.checkFrontageParcel&&p.frontageAnchor&&dist(p,p.frontageAnchor)>opt.maxAccess)){skip('access',p);continue;}
+      if(state.services.some(v=>dist(v,p)<lotPitch*.7)){skip('site',p);continue;}
+      if(state.lots.some(v=>dist(v,p)<lotPitch*.78)||inserted.some(v=>dist(v,p)<lotPitch*.78)){skip('lot',p);continue;}
       const n=hash([state.seed,type,Math.round(p.x*10),Math.round(p.y*10)].join('/'));
-      const angle=entry?.angle??p.angle??0;
+      const angle=(opt.checkFrontageParcel?p.angle:entry?.angle)??entry?.angle??p.angle??0;
       const width=lotPitch*(.46+n*.12),depth=lotPitch*(.42+(1-n)*.11),u=Math.cos(angle),v=Math.sin(angle);
       const footprint=[[-width/2,-depth/2],[width/2,-depth/2],[width/2,depth/2],[-width/2,depth/2]]
         .map(([x,y])=>({x:p.x+x*u-y*v,y:p.y+x*v+y*u}));
-      if(footprint.some(c=>!allow(c,opt)||(!opt.frontageZone&&!inPolygon(c,points)))||opt.checkParcel?.(footprint)===false)continue;
+      if(footprint.some(c=>!allow(c,opt)||(!opt.frontageZone&&!inPolygon(c,points)))){skip('land',p);continue;}
+      const conflict=opt.checkFrontageParcel?.({...p,angle,width,depth},footprint,p.frontageAnchor);
+      if(conflict){skip(conflict,p);continue;}
+      if(opt.checkParcel?.(footprint)===false){skip('terrain',p);continue;}
       inserted.push({id:null,zoneId:null,type,density:d,x:p.x,y:p.y,angle,width,depth,level:0,occupants:0,vacantMonths:0,...(opt.requireFrontage&&p.frontageAnchor?{frontageAnchor:p.frontageAnchor}:{})});
     }
     if(!inserted.length)return bad('没有可用地块；请拉大分区、远离路面或换一块空地。');
@@ -257,13 +266,55 @@
       for(;cursor<length;cursor+=pitch)for(const sign of sides){
         const center=mix(a,b,cursor/length),v=vector(a,b,sign);
         for(let offset=Math.max(opt.roadSetback+pitch*.33,pitch*.63);offset<extent;offset+=pitch)
-          if(place.length<MAX_NEW_LOTS*4)place.push({...add(center,v,offset),frontageAnchor:{x:center.x,y:center.y,z:center.z||0}});
+          if(place.length<MAX_NEW_LOTS*4)place.push({...add(center,v,offset),angle:Math.atan2(b.y-a.y,b.x-a.x),frontageAnchor:{x:center.x,y:center.y,z:center.z||0}});
       }
       cursor-=length;
     }
     // Store the reference centerline. Multiple candidate rows follow actual segment
     // normals, rather than a fragile self-crossing polygon around sharp turns.
     return zoneLots(state,data.type,density(data.density),points,place,graph,{...opt,frontageZone:true});
+  }
+  // Restrict revisions to previously planned, unbuilt roadside lots. Quote
+  // and commit operate on identical cadastral geometry and never move a lot.
+  function quoteRezoning(state,{a,b,type,density:targetDensity},canBuild=()=>true){
+    a=point(a);b=point(b);
+    if(!a||!b||Math.abs(a.x-b.x)<3||Math.abs(a.y-b.y)<3||
+       !Object.hasOwn(ZONES,type)||!Number.isInteger(targetDensity)||targetDensity<1||targetDensity>3)
+      return bad('请选取有宽度和高度的区域，并指定有效用地与密度。');
+    const x0=Math.min(a.x,b.x),x1=Math.max(a.x,b.x),y0=Math.min(a.y,b.y),y1=Math.max(a.y,b.y);
+    const zones=new Map(state.zones.map(z=>[z.id,z])),lots=[],protectedLots=[];
+    const skipped={developed:0,unchanged:0,unavailable:0,title:0};let uses=0;
+    for(const lot of state.lots){
+      if(!finite(lot.x)||!finite(lot.y)||lot.x<x0||lot.x>x1||lot.y<y0||lot.y>y1)continue;
+      if(lot.level!==0||lot.occupants!==0){skipped.developed++;protectedLots.push(lot);continue;}
+      const access=lot.frontageAnchor&&zones.get(lot.zoneId)?.frontage&&canBuild(lot);
+      if(access!==true){skipped[access==='title'?'title':'unavailable']++;protectedLots.push(lot);continue;}
+      if(lot.type===type&&lot.density===targetDensity){skipped.unchanged++;continue;}
+      uses+=Number(lot.type!==type);
+      lots.push(lot);
+    }
+    return {ok:lots.length>0,reason:lots.length?'':'框内没有可调整的未开发临街地块。',
+      target:{type,density:targetDensity},lots,protectedLots,skipped,uses,cost:uses*ZONES[type].cost};
+  }
+  function applyRezoning(state,data,canBuild){
+    const quote=quoteRezoning(state,data,canBuild);
+    if(!quote.ok)return quote;
+    if(!Number.isSafeInteger(state.nextId)||state.nextId<1||state.nextId>Number.MAX_SAFE_INTEGER-2*MAX_LOTS)
+      return bad('此存档的分区编号无法分配；未改动任何地块。');
+    const byId=new Map(quote.lots.map(l=>[l.id,l])),newZones=new Map(),prior=new Map(state.zones.map(z=>[z.id,z]));
+    const removedFrom=new Set(quote.lots.map(l=>l.zoneId));
+    state.lots=state.lots.map(l=>{
+      if(!byId.has(l.id))return l;
+      if(!newZones.has(l.zoneId)){
+        const old=prior.get(l.zoneId);let id=next(state,'z');
+        while(prior.has(id))id=next(state,'z');
+        newZones.set(l.zoneId,{...old,id,...quote.target});
+      }
+      return {...l,...quote.target,zoneId:newZones.get(l.zoneId).id};
+    });
+    const stillUsed=new Set(state.lots.map(l=>l.zoneId));
+    state.zones=state.zones.filter(z=>!removedFrom.has(z.id)||stillUsed.has(z.id)).concat([...newZones.values()]);
+    return quote;
   }
   function addService(state,data,roads,extra={}) {
     if(!Object.hasOwn(SERVICES,data?.type))return bad('未知设施类型。');
@@ -376,8 +427,9 @@
         }
       }
       const big=typeof opt.districtFor==='function'?opt.districtFor(lot)||{}:{};pollution+=(big.pollution||0)*.75;
-      const rawPollution=pollution;
-      pollution*=1-.62*m.waste;
+      const soil=Number.isFinite(big.soil)?Math.max(0,big.soil):0;
+      const rawPollution=pollution+soil;
+      pollution=(1-.62*m.waste)*pollution+soil;
       const truckNoise=lot.type==='residential'?clamp(depots.reduce((sum,d)=>sum+clamp(1-dist(d,lot)/72)*Math.min(1,d.budget),0)):0;
       const publicCulture=(lot.type==='office'?11:8)*m.library+(lot.type==='commercial'?8:5)*m.plaza;
       const denseWaste=lot.density>1&&lot.type!=='industrial'?5*m.waste:0;
@@ -399,7 +451,7 @@
       const taxRate=finite(sector?.taxRate)?clamp(sector.taxRate,0,25):finite(opt.tax)?clamp(opt.tax,0,20):9;
       const taxEffect=clamp(1-(taxRate-9)*.024,.72,1.16);
       m.quality=quality;m.tier=tier;m.capacity=capAt(tier);
-      m.market=market;m.pollution=pollution;m.rawPollution=rawPollution;m.truckNoise=truckNoise;
+      m.market=market;m.soil=soil;m.pollution=pollution;m.rawPollution=rawPollution;m.truckNoise=truckNoise;
       m.target=full?m.capacity*clamp((.43+quality*.59)*balance*market*taxEffect*(.75+Math.max(utility,opt.requireUtilities?0:.65)*.25)):0;
       m.reason=!access?'没有临街道路':opt.requireUtilities&&utility<.25?(m.power<.25?'供电不足':'供水不足'):risk>.42?'地块面临较高洪水风险':pollution>.55?'工业污染压低地价':truckNoise>.48?'物流车辆噪声压低住宅吸引力':quality<.61&&lot.density>1?'公共服务不足，暂不能升密':market<.45?'此类用地需求偏弱':'道路与市政服务可用';
       lotScores[lot.id]=m;
@@ -499,5 +551,5 @@
     }
     return true;
   }
-  return {create,addZone,zoneFrontage,addService,remove,setBudget,evaluate,quoteDirectTax,acceptsService,growthGates,tick,network,projectRoad,serviceAt,inPolygon,drawBuilding,ZONES,SERVICES,DEFAULTS};
+  return {create,addZone,zoneFrontage,quoteRezoning,applyRezoning,addService,remove,setBudget,evaluate,quoteDirectTax,acceptsService,growthGates,tick,network,projectRoad,serviceAt,inPolygon,drawBuilding,ZONES,SERVICES,DEFAULTS};
 });

@@ -21,6 +21,19 @@ const FACILITIES={
  police:{kind:'police',units:5,reach:340},
  clinic:{kind:'clinic',units:5,reach:290}
 };
+const RULES=Object.freeze({severity:'严重度优先',deadline:'临期优先',quick:'短任务优先'});
+const serviceNames=Object.freeze({fire:'消防',police:'治安',clinic:'医疗与协调'});
+const defaultRules=()=>({fire:'severity',police:'severity',clinic:'severity'});
+function rules(raw){
+ const out=defaultRules();
+ for(const k of Object.keys(out))if(Object.hasOwn(RULES,raw?.[k]))out[k]=raw[k];
+ return out;
+}
+function setRule(state,kind,rule){
+ if(!state||!Object.hasOwn(FACILITIES,kind)||!Object.hasOwn(RULES,rule))return false;
+ state.rules={...rules(state.rules),[kind]:rule};
+ return true;
+}
 const clamp=(v,a=0,b=1)=>Math.max(a,Math.min(b,v)),num=(v,n=0)=>Number.isFinite(v)?v:n;
 const int=(v,n=0,lo=0,hi=1e9)=>Math.round(clamp(num(v,n),lo,hi));
 const has=(obj,key)=>Object.hasOwn(obj,key);
@@ -31,7 +44,7 @@ const hash=t=>{let h=2166136261;for(const c of String(t))h=Math.imul(h^c.charCod
 const zero=()=>({spawned:0,resolved:0,expired:0,cancelled:0,cost:0,displaced:0,deaths:0,damage:0});
 const emptyImpact=()=>({displaced:0,deaths:0,damage:0});
 function create(seed='civic-incident'){
- return {version:1,seed:String(seed).slice(0,96),next:1,lastMonth:0,active:[],log:[],totals:zero(),last:null};
+ return {version:1,seed:String(seed).slice(0,96),next:1,lastMonth:0,rules:defaultRules(),active:[],log:[],totals:zero(),last:null};
 }
 function event(input){
  const t=input?.type;if(!has(TYPES,t)||!/^I[1-9][0-9]{0,9}$/.test(input?.id||'')||!validSite(input)||!str(input?.lotId))return null;
@@ -65,11 +78,12 @@ function normalize(raw,seed='civic-incident'){
  s.log=(Array.isArray(raw.log)?raw.log:[]).slice(-MAX_LOG).map(record).filter(Boolean);
  for(const e of s.log)s.next=Math.max(s.next,+e.id.slice(1)+1);
  s.lastMonth=int(raw.lastMonth);
+ s.rules=rules(raw.rules);
  s.next=Math.max(s.next,int(raw.next,1,1,1e9));
  for(const k of Object.keys(s.totals))s.totals[k]=int(raw.totals?.[k]);
  if(raw.last&&typeof raw.last==='object'){
   const fields=['cost','spawned','resolved','expired','cancelled'];
-  s.last={month:int(raw.last.month,0,0,s.lastMonth),...Object.fromEntries(fields.map(k=>[k,int(raw.last[k])])),
+  s.last={month:int(raw.last.month,0,0,s.lastMonth),rules:Object.keys(FACILITIES).every(k=>Object.hasOwn(RULES,raw.last.rules?.[k]))?rules(raw.last.rules):null,...Object.fromEntries(fields.map(k=>[k,int(raw.last[k])])),
    impact:Object.fromEntries(Object.keys(emptyImpact()).map(k=>[k,int(raw.last.impact?.[k])])),
    facilities:(Array.isArray(raw.last.facilities)?raw.last.facilities:[]).slice(0,600).map(facility).filter(Boolean)};
  }
@@ -94,6 +108,11 @@ function enqueue(state,{type,lot,month=state.lastMonth+1,severity=1,recorded=fal
 function prioritize(state,id,on=true){
  const e=state?.active?.find(x=>x.id===id);if(!e)return false;e.priority=Boolean(on);return true;
 }
+function illnessRisk(lot,m={},benefit=0){
+ if(lot?.type!=='residential'||num(lot.occupants)<=0)return 0;
+ const f=(k,d)=>clamp(num(m?.[k],d));
+ return clamp(.04+.095*(int(lot.level,1,1,3)-1)+.18*(1-f('water',.66))+.18*(1-f('waste',.3))+.23*(1-f('clinic',.30))*(1-clamp(benefit))+.09*Math.min(1,int(lot.occupants,0,0,220)/70));
+}
 function forecast(state,city,options={}){
  const source=options.metrics?.lots||options.metrics?.byLot||{},risks=[],riskByLot=Object.create(null);
  const totals=Object.fromEntries(KEYS.map(k=>[k,0])),any=Object.fromEntries(KEYS.map(k=>[k,0]));
@@ -103,11 +122,11 @@ function forecast(state,city,options={}){
   const high=int(lot.level,1,1,3)-1,people=int(lot.occupants,0,0,220),dense=Math.min(1,people/70);
   const industrial=lot.type==='industrial'?1:0,commercial=lot.type==='commercial'?1:0;
   const f=(k,defaultValue)=>clamp(num(m[k],defaultValue));
-  const care=f('clinic',.30),fire=f('fire',.28),police=f('police',.27),water=f('water',.66),power=f('power',.65),waste=f('waste',.3),park=f('park',.3);
+  const care=f('clinic',.30),fire=f('fire',.28),police=f('police',.27),water=f('water',.66),power=f('power',.65),park=f('park',.3);
   const r={
    fire:clamp(.035+.075*high+.20*industrial+.12*(1-water)+.10*(1-power)+.24*(1-fire)+.07*dense),
    crime:clamp(.034+.062*high+.14*commercial+.04*industrial+.25*(1-police)+.05*(1-park)+.085*dense),
-   illness:person?clamp(.04+.095*high+.18*(1-water)+.18*(1-waste)+.23*(1-care)+.09*dense):0,
+   illness:illnessRisk(lot,m),
    death:person?clamp(.005+.006*high+.021*dense+.023*(1-care)):0
   };
   for(const k of KEYS){totals[k]+=r[k];if(r[k]>0)any[k]++;}
@@ -239,7 +258,7 @@ function report(state){
  const last=state.last;
  return {month:state.lastMonth, active:state.active, log:state.log, totals:{...state.totals}, facilities:last?.facilities||[],
   impact:{...(last?.impact||emptyImpact())}, cost:last?.cost||0,spawned:last?.spawned||0,resolved:last?.resolved||0,expired:last?.expired||0,
-  cancelled:last?.cancelled||0, counts:Object.fromEntries(KEYS.map(type=>[type,state.active.filter(e=>e.type===type).length]))};
+  cancelled:last?.cancelled||0, rules:rules(state.rules),lastRules:last?.rules||null, counts:Object.fromEntries(KEYS.map(type=>[type,state.active.filter(e=>e.type===type).length]))};
 }
 function subtractPerson(lot){
  if(lot.type!=='residential'||num(lot.occupants)<1)return 0;
@@ -268,12 +287,24 @@ function advance(state,city,options={}){
  const lots=new Map((city?.civic?.lots||[]).filter(developed).map(x=>[String(x.id),x]));
  const pending=[...state.active]; // Newly reported incidents are visible for a month before requests compete.
  const removed=new Set(),severe=[];
- const result={month,cost:0,spawned:0,resolved:0,expired:0,cancelled:0,impact:emptyImpact(),facilities:[]};
+ const applied=rules(state.rules);
+ const result={month,rules:applied,cost:0,spawned:0,resolved:0,expired:0,cancelled:0,impact:emptyImpact(),facilities:[]};
  function account(effect){
   result.cost+=effect.cost;
   for(const k of Object.keys(effect.impact))result.impact[k]+=effect.impact[k];
  }
- pending.sort((a,b)=>Number(b.priority)-Number(a.priority)||b.severity-a.severity||a.started-b.started||Number(a.id.slice(1))-Number(b.id.slice(1)));
+ const compareSeverity=(a,b)=>Number(b.priority)-Number(a.priority)||b.severity-a.severity||a.started-b.started||Number(a.id.slice(1))-Number(b.id.slice(1));
+ pending.sort(compareSeverity);
+ // Reorder only within a service's baseline slots. Applying a rule in one
+ // service must not move which service owns a baseline queue slot.
+ for(const [kind,rule] of Object.entries(applied)){
+  if(rule==='severity')continue;
+  const slots=pending.map((e,i)=>TYPES[e.type].service===kind?i:-1).filter(i=>i>=0);
+  const eligible=slots.map(i=>pending[i]);
+  const delta=rule==='deadline'?(a,b)=>(a.started+TYPES[a.type].deadline)-(b.started+TYPES[b.type].deadline):(a,b)=>a.remaining-b.remaining;
+  eligible.sort((a,b)=>Number(b.priority)-Number(a.priority)||delta(a,b)||compareSeverity(a,b));
+  slots.forEach((i,j)=>pending[i]=eligible[j]);
+ }
  for(const e of pending){
   if(e.started>=month)continue;
   const lot=lots.get(e.lotId);
@@ -325,5 +356,26 @@ function advance(state,city,options={}){
  state.last=result;
  return report(state);
 }
-return {TYPES,REASONS,create,normalize,forecast,advance,tick:advance,report,enqueue,prioritize};
+function compareRules(state,city,kind,rule,options={}){
+ if(!Object.hasOwn(FACILITIES,kind)||!Object.hasOwn(RULES,rule))return null;
+ const month=monthOf(city)+1,current=rules(state.rules)[kind];
+ const before=normalize(state),after=normalize(state);
+ setRule(after,kind,rule);
+ function settle(from){
+  // The live city and in-progress blueprints are never edited. Other future
+  // processes are out of scope: compare both rules on the same fixed inputs.
+  const trial={...city,month,civic:{...city.civic,lots:(city.civic?.lots||[]).map(l=>({...l}))}};
+  const r=advance(from,trial,{...options,spawn:false});
+  const rows=r.log.filter(x=>x.month===month&&TYPES[x.type].service===kind&&x.action!=='reported');
+  const count=action=>rows.filter(x=>x.action===action).length;
+  return {rows,cost:rows.reduce((sum,x)=>sum+x.cost,0),resolved:count('resolved'),expired:count('expired'),responding:count('responding')};
+ }
+ const original=settle(before),proposed=settle(after),existing=new Map(original.rows.map(x=>[x.id,x]));
+ return {month,current,rule,original,proposed,changed:proposed.rows.flatMap(x=>{
+  const y=existing.get(x.id);
+  if(!y||x.action===y.action&&x.provider===y.provider&&x.reason===y.reason&&x.cost===y.cost)return [];
+  return [{id:x.id,lotId:x.lotId,x:x.x,y:x.y,type:x.type,before:y?.action||'',after:x.action,beforeProvider:y?.provider||'',afterProvider:x.provider,beforeReason:y?.reason||'',afterReason:x.reason}];
+ })};
+}
+return {TYPES,REASONS,RULES,serviceNames,create,normalize,illnessRisk,forecast,advance,tick:advance,report,enqueue,prioritize,setRule,compareRules};
 });

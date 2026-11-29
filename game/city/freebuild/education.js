@@ -11,6 +11,11 @@ const TYPES={
  university:{name:'大学',icon:'大',color:'#d6b7f1',capacity:56,range:680,duration:6,cost:36000,monthly:1720,width:36,depth:26}
 };
 const keys=Object.keys(TYPES),grades=['none',...keys],MAX_SITES=100,MAX_LOTS=4000,MAX_LOG=64,MAX_RES=500;
+const ADMISSION=Object.freeze({
+ wait:Object.freeze({name:'久候优先',detail:'有学位竞争时先按已等待月份排序，再比最短实际步行距离。'}),
+ access:Object.freeze({name:'通学选择少者优先',detail:'先安排可步行到且有运营学位的学校更少的家庭，再比等待月份。'}),
+ near:Object.freeze({name:'步行距离优先',detail:'先安排离可达学校步行更近的家庭，再比等待月份。'})
+});
 const WAIT_REASONS={capacity:'学位已满',unreachable:'没有可走通的通学路',noSchool:'尚无该阶段学校',closed:'学校未营业或没有经费'};
 const has=(o,k)=>Object.hasOwn(o,k),num=(v,d=0)=>Number.isFinite(v)?v:d;
 const clamp=(v,a=0,b=1)=>Math.max(a,Math.min(b,v)),int=(v,d=0,a=0,b=1e9)=>Math.round(clamp(num(v,d),a,b));
@@ -30,7 +35,7 @@ function hash(x){
  return (h>>>0)/4294967296;
 }
 function create(seed='city-school'){
- return {version:1,seed:String(seed).slice(0,90),next:1,lastMonth:0,sites:[],households:dict(),graduatesTotal:counts(),log:[],last:null};
+ return {version:1,seed:String(seed).slice(0,90),next:1,lastMonth:0,admissionPolicy:{},sites:[],households:dict(),graduatesTotal:counts(),log:[],last:null};
 }
 function site(raw){
  const p=pt(raw);
@@ -53,6 +58,28 @@ function row(raw){
 function clippedDict(raw,base,cap=MAX_LOTS*MAX_RES){
  return Object.fromEntries(Object.keys(base).map(k=>[k,int(raw?.[k],0,0,cap)]));
 }
+const admissionMode=mode=>typeof mode==='string'&&has(ADMISSION,mode)?mode:'wait';
+function admissionFor(state,type){return admissionMode(state?.admissionPolicy?.[type]);}
+function setAdmission(state,type,mode){
+ if(!has(TYPES,type)||typeof mode!=='string'||!has(ADMISSION,mode))return false;
+ const saved=state.admissionPolicy||(state.admissionPolicy={});
+ if(mode==='wait')delete saved[type];else saved[type]=mode;
+ return true;
+}
+function hydrateAdmissions(raw){
+ if(!raw||typeof raw!=='object')return null;
+ const rows={};
+ for(const stage of keys){
+  const q=raw[stage];
+  if(!q||typeof q!=='object'||typeof q.mode!=='string'||!has(ADMISSION,q.mode))return null;
+  const bottlenecks=(Array.isArray(q.bottlenecks)?q.bottlenecks:[]).slice(0,8).flatMap(v=>{
+   const p=pt(v),key=id(v?.lotId),count=int(v?.count,0,0,MAX_RES);
+   return key&&isGood(p)&&count?[{lotId:key,x:p.x,y:p.y,count}]:[];
+  });
+  rows[stage]={mode:q.mode,returning:int(q.returning,0,0,MAX_LOTS*MAX_RES),assigned:int(q.assigned,0,0,MAX_LOTS*MAX_RES),bottlenecks};
+ }
+ return rows;
+}
 function hydrateLast(raw,month){
  if(!raw||typeof raw!=='object')return null;
  const byType=types(),byLot=dict();
@@ -73,12 +100,14 @@ function hydrateLast(raw,month){
   return [{id:id(v.id),type:v.type,x:p.x,y:p.y,capacity,funding:funding(v.funding),enrolled:int(v.enrolled,0,0,capacity),
    monthly:int(v.monthly),connected:Boolean(v.connected),legacy:Boolean(v.legacy)}];
  });
+ const admissions=hydrateAdmissions(raw.admissions);
  return {month,population:int(raw.population),students:clippedDict(raw.students,students()),byType,sites,byLot,maintenance:int(raw.maintenance),
-  graduates:clippedDict(raw.graduates,counts())};
+  graduates:clippedDict(raw.graduates,counts()),...(admissions?{admissions}:{})};
 }
 function normalize(raw,seed='city-school'){
  const out=create(typeof raw?.seed==='string'?raw.seed:seed);
  if(!raw||typeof raw!=='object')return out;
+ for(const stage of keys)setAdmission(out,stage,admissionMode(raw.admissionPolicy?.[stage]));
  const seen=new Set();
  for(const v of (Array.isArray(raw.sites)?raw.sites:[]).slice(0,MAX_SITES)){
   const s=site(v);if(!s||seen.has(s.id))continue;seen.add(s.id);out.sites.push(s);out.next=Math.max(out.next,+s.id.slice(3)+1);
@@ -312,7 +341,8 @@ function advance(state,city,opts={}){
  if(month<=state.lastMonth)return {...report(state),noOp:true};
  const entries=balance(state,city),network=opts.network||city.network||{edges:[],nodes:[]},active=opts.activeTravel||city.activeTravel||A.create();
  const {all,choices}=campuses(state,city,network,active,opts),summaries=types(),byLot=dict(),monthStats=students(),graduates=counts(),jobs=[];
- const distinctByType=new Map();
+ const distinctByType=new Map(),capacityByStage=Object.fromEntries(keys.map(k=>[k,new Map()]));
+ const admissions=Object.fromEntries(keys.map(k=>[k,{mode:admissionFor(state,k),returning:0,assigned:0,bottlenecks:[]}]));
  for(const s of all){const q=summaries[s.type];q.capacity+=s.capacity;q.sites++;}
  for(const l of entries){
   l.next=[];
@@ -323,18 +353,33 @@ function advance(state,city,opts={}){
    jobs.push({l,g,row,info,target});
   }
  }
- // Returning students keep their places when possible, then give queued
- // cohorts priority by waiting months; distance breaks ties deterministically.
- jobs.sort((a,b)=>Number(Boolean(b.target))-Number(Boolean(a.target))||b.g.wait-a.g.wait||
-  (a.info.options[0]?.d??Infinity)-(b.info.options[0]?.d??Infinity)||a.l.id.localeCompare(b.l.id)||a.g.stage.localeCompare(b.g.stage));
- for(const {l,g,row,info,target} of jobs){
+ // Reserve each funded, reachable campus's own returners before processing
+ // transfers from other campuses. A capacity cut can still displace students.
+ const held=new Map(),distance=j=>j.info.options[0]?.d??Infinity;
+ const anchored=(a,b)=>a.l.id.localeCompare(b.l.id)||a.g.stage.localeCompare(b.g.stage);
+ const wait=(a,b)=>b.g.wait-a.g.wait||distance(a)-distance(b)||anchored(a,b);
+ for(const j of jobs.filter(x=>x.target).sort(wait)){
+  const s=j.target.s,n=Math.min(j.g.n,s.capacity-(held.get(s.id)||0));
+  j.reserved=n;
+  if(n)held.set(s.id,(held.get(s.id)||0)+n);
+ }
+ jobs.sort((a,b)=>{
+  if(a.g.stage!==b.g.stage)return a.g.stage.localeCompare(b.g.stage);
+  const mode=admissions[a.g.stage].mode;
+  if(mode==='access')return a.info.options.length-b.info.options.length||wait(a,b);
+  if(mode==='near')return distance(a)-distance(b)||b.g.wait-a.g.wait||anchored(a,b);
+  return Number(Boolean(b.target))-Number(Boolean(a.target))||wait(a,b);
+ });
+ for(const {l,g,row,info,target,reserved} of jobs){
   const stage=g.stage,q=summaries[stage];let left=g.n;
   const d=distinctByType.get(stage)||new Map();distinctByType.set(stage,d);
   q.demand+=g.n;monthStats.demand+=g.n;row.students.demand+=g.n;
   const candidates=target?[target,...info.options.filter(s=>s!==target)]:info.options;
+  if(reserved)held.set(target.s.id,held.get(target.s.id)-reserved);
   for(const {s,d:distance} of candidates){
    if(!left)break;
-   const n=Math.min(left,s.capacity-s.enrolled);if(n<=0)continue;
+   const n=Math.min(left,s.capacity-s.enrolled-(held.get(s.id)||0));if(n<=0)continue;
+   admissions[stage][g.school===s.id?'returning':'assigned']+=n;
    left-=n;s.enrolled+=n;q.enrolled+=n;monthStats.enrolled+=n;row.enrolled+=n;row.students.enrolled+=n;
    if(stage==='university')opts.campus?.observe({siteId:s.id,lotId:l.id,count:n,graduated:g.credit+1>=TYPES[stage].duration?n:0,distance});
    if(g.school!==s.id&&g.wait>0)append(state,month,'joined',stage,n,l.id,s.id);
@@ -350,6 +395,10 @@ function advance(state,city,opts={}){
    q.waiting+=left;monthStats.waiting+=left;row.waiting+=left;row.students.waiting+=left;
    const reason=info.options.length?'capacity':info.reason;
    q.waitingReasons[reason]+=left;row.waitingReasons[reason]+=left;
+   if(reason==='capacity'){
+    const sites=capacityByStage[stage],old=sites.get(l.id);
+    sites.set(l.id,{lotId:l.id,x:l.x,y:l.y,count:left+(old?.count||0)});
+   }
    l.next.push({...g,n:left,school:'',wait:Math.min(200,g.wait+1)});
   }
  }
@@ -361,13 +410,27 @@ function advance(state,city,opts={}){
   for(const g of l.h.groups)o.credentials[g.grade]+=g.n;
   o.education=l.pop?grades.reduce((n,k)=>n+o.credentials[k]*weights[k],0)/l.pop:0;
  }
+ for(const stage of keys)admissions[stage].bottlenecks=[...capacityByStage[stage].values()]
+  .sort((a,b)=>b.count-a.count||a.lotId.localeCompare(b.lotId)).slice(0,8);
  state.lastMonth=month;
- state.last={month,population,students:monthStats,byType:summaries,sites:all,byLot,maintenance:maintenance(state),graduates};
+ state.last={month,population,students:monthStats,byType:summaries,sites:all,byLot,maintenance:maintenance(state),graduates,admissions};
  return report(state);
+}
+// Returns read-only doors and spare seats after normal vocational enrolment.
+function workshopAccess(state,city,opts={}){
+ const paid=state.last;if(!paid||(opts.workshopMonth&&paid.month!==opts.workshopMonth))return null;
+ const occupied=new Map(paid.sites.filter(v=>v.type==='vocational').map(v=>[v.id,v.enrolled]));
+ if(!occupied.size)return null;
+ const sites=state.sites.filter(v=>v.type==='vocational'&&occupied.has(v.id)&&v.funding>0);
+ if(!sites.length)return null;
+ const network=opts.network||city.network||{edges:[],nodes:[]},active=opts.activeTravel||city.activeTravel||A.create();
+ const frame=campuses({...state,sites},{...city,civic:{...city.civic,services:[]}},network,active,opts);
+ const available=new Map(frame.all.map(v=>[v.id,Math.min(4,Math.max(0,v.capacity-(occupied.get(v.id)||0)))]).filter(([,n])=>n));
+ return {available,route:lot=>frame.choices(lot,'vocational').options.filter(v=>available.has(v.s.id)).map(v=>({id:v.s.id,distance:v.d}))};
 }
 function preview(state,city,opts={}){
  const s=normalize(state,state.seed),month=Math.max(int(city?.month,1,1),s.lastMonth+1);
  return advance(s,{...city,month},opts);
 }
-return {TYPES,WAIT_REASONS,create,normalize,plan,add,remove,setFunding,maintenance,advance,tick:advance,report,preview};
+return {TYPES,WAIT_REASONS,ADMISSION,admissionFor,setAdmission,create,normalize,plan,add,remove,setFunding,maintenance,advance,tick:advance,report,workshopAccess,preview};
 });

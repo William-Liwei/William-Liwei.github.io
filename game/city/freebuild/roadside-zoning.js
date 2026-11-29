@@ -59,6 +59,7 @@ function snapped(map,p,opts={}){
  return winner;
 }
 const snap=(network,p,opts={})=>snapped(compile(network,opts),p,opts);
+function anchorMatcher(network,opts={}){const map=compile(network,opts);return p=>!!snapped(map,p,opts); }
 function piece(m,a,b){
  const start=Math.min(a,b),end=Math.max(a,b),p=[at(m,start)];
  for(let i=Math.floor(start)+1;i<end-EPS;i++)if(!same(p.at(-1),m.e.pts[i]))p.push(pt(m.e.pts[i]));
@@ -236,5 +237,5 @@ function wideningContacts(lots,roadPoints,oldWidth,newWidth,{grade=4.7}={}){
  const prior=new Set(conflicts(lots,roadPoints,{clearance:oldWidth/2+.25,grade}).ids);
  return conflicts(lots,roadPoints,{clearance:newWidth/2+.25,grade}).entries.filter(x=>!prior.has(x.id));
 }
-return {isFrontage,snap,route,region,conflicts,wideningContacts};
+return {isFrontage,snap,anchorMatcher,route,region,conflicts,wideningContacts};
 });

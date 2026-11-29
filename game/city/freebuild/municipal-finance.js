@@ -11,8 +11,9 @@ const PRODUCTS={
 };
 const LEGACY={name:'原版借款',rateBps:120,principal:1250};
 const LIMIT={activeLoans:3,modernLoans:2,debt:90000,reserve:2000000,history:72,balance:1e9};
+const BACKSTOP_MAX=20000;
 const REASONS={overdue:'已有逾期，先清理欠款才能新增借款',term:'在贷数量或产品上限已达到',
- cash:'可用现金不足',noAutoReserve:'储备金不会自动划转',arrears:'本月未付金额转入逾期，不计复利',
+ cash:'可用现金不足',noAutoReserve:'余下逾期未由准备金补足；没有授权或超出保护限额',arrears:'本月未付金额转入逾期，不计复利',
  pressure:'营运结余不足以覆盖下期偿还',negative:'偿还后可用现金为负',next:'有待下月开始偿还的借款'};
 const events=['opened','repaid','deposit','withdraw','monthly'];
 const num=(n,d=0)=>Number.isFinite(n)?n:d,clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
@@ -34,7 +35,7 @@ function legacyLoan(amount,month){
 function create(options={}){
  if(Number.isFinite(options))options={legacyDebt:options};
  const l=legacyLoan(options.legacyDebt,calendar(options.month));
- return {version:1,revision:0,next:l?2:1,month:0,reserve:0,loans:l?[l]:[],last:null,history:[]};
+ return {version:1,revision:0,next:l?2:1,month:0,reserve:0,backstop:null,loans:l?[l]:[],last:null,history:[]};
 }
 function loan(v){
  if(!v||!lid(v.id)||v.product!=='legacy'&&!own(PRODUCTS,v.product))return null;
@@ -52,7 +53,7 @@ function loan(v){
 }
 function historyRow(v){
  if(!v||!events.includes(v.kind))return null;
- return {kind:v.kind,month:calendar(v.month),loan:lid(v.loan)?v.loan:'',amount:positive(v.amount),cashDelta:money(v.cashDelta),overdue:positive(v.overdue)};
+ return {kind:v.kind,month:calendar(v.month),loan:lid(v.loan)?v.loan:'',amount:positive(v.amount),cashDelta:money(v.cashDelta),overdue:positive(v.overdue),reserveDrawn:positive(v.reserveDrawn),backstopApplied:v.backstopApplied===true};
 }
 function lineRow(v){
  if(!v||!lid(v.id)||v.product!=='legacy'&&!own(PRODUCTS,v.product))return null;
@@ -61,16 +62,22 @@ function lineRow(v){
   ...Object.fromEntries(fields.map(k=>[k,positive(v[k])])),nextDue:calendar(v.nextDue)};
 }
 const severitySet=['stable','watch','critical'];
+function backstopPlan(v){
+ if(!Number.isSafeInteger(v?.month)||v.month<1||!Number.isSafeInteger(v?.cap)||v.cap<1||v.cap>BACKSTOP_MAX||
+  !Number.isSafeInteger(v?.floor)||v.floor<0||v.floor>LIMIT.reserve)return null;
+ return {month:v.month,cap:v.cap,floor:v.floor};
+}
 function cycle(v){
- const fields=['reserve','debt','exposure','principalDue','interestDue','due','principal','interest','paid','waived','overdue','overdueMonths'];
+ const fields=['reserve','debt','exposure','principalDue','interestDue','due','principal','interest','paid','waived','overdue','overdueMonths','reserveDrawn'];
  return {month:calendar(v?.month),cash:money(v?.cash),operatingNet:money(v?.operatingNet),cashDelta:money(v?.cashDelta),projectedCash:money(v?.projectedCash),net:money(v?.net),
   ...Object.fromEntries(fields.map(k=>[k,positive(v?.[k])])),
-  severity:severitySet.includes(v?.severity)?v.severity:'stable',reasons:arr(v?.reasons).filter(x=>own(REASONS,x)).slice(0,8),
+  backstopApplied:v?.backstopApplied===true,backstop:backstopPlan(v?.backstop),severity:severitySet.includes(v?.severity)?v.severity:'stable',reasons:arr(v?.reasons).filter(x=>own(REASONS,x)).slice(0,8),
   loans:arr(v?.loans).slice(0,LIMIT.activeLoans).map(lineRow).filter(Boolean)};
 }
 function normalize(raw,opts={}){
  if(!raw||raw.version!==1)return create(opts);
  const s=create();s.revision=whole(raw.revision);s.month=whole(raw.month);s.reserve=positive(raw.reserve,0,LIMIT.reserve);
+ const candidate=backstopPlan(raw.backstop);if(candidate&&candidate.month>s.month)s.backstop=candidate;
  const used=new Set(),kinds=new Set();let amount=0,modern=0;
  for(const v of arr(raw.loans).slice(0,LIMIT.activeLoans)){
   const a=loan(v);
@@ -92,7 +99,7 @@ function totals(s){
  const interest=s.loans.reduce((n,v)=>n+v.overdueInterest,0);
  return {debt,exposure:debt+interest,overdue};
 }
-function report(s){return {loans:s.loans.map(describe),reserve:s.reserve,...totals(s),revision:s.revision,month:s.month,last:s.last,history:s.history};}
+function report(s){return {loans:s.loans.map(describe),reserve:s.reserve,...totals(s),revision:s.revision,month:s.month,last:s.last,history:s.history,backstop:s.backstop};}
 function fail(reason,extras={}){return {ok:false,reason,...extras};}
 function sign(...p){
  let h=2166136261;
@@ -192,6 +199,25 @@ function applyReserve(s,v,opts={}){
  s.reserve=q.reserve;push(s,{kind:q.action,month:q.month,amount:q.amount,cashDelta:q.cashDelta});
  return {ok:true,cashDelta:q.cashDelta,reserve:s.reserve};
 }
+function quoteBackstop(s,city,cap,floor,opts={}){
+ if(!s||!Number.isSafeInteger(cap)||cap<0||cap>BACKSTOP_MAX||!Number.isSafeInteger(floor)||floor<0||floor>LIMIT.reserve)
+  return fail('请检查一次调用上限与保护余额。');
+ const month=calendar(city?.month)+1;
+ if(month<=s.month||!Number.isFinite(opts.cash)||!Number.isFinite(opts.operatingNet))return fail('缺少当前市库或营运结余。');
+ const plan=cap?{month,cap,floor}:null,p=plan||{month,cap:0,floor:0},input={...opts,month};
+ const existing=s.backstop?frame(s,city,input).view:frame({...s,backstop:null},city,input).view;
+ const proposed=frame({...s,backstop:plan},city,input).view;
+ return {ok:true,...p,existing,proposed,revision:s.revision,signature:sign('backstop',s.revision,month,p.cap,p.floor,opts.cash,opts.operatingNet)};
+}
+function applyBackstop(s,v,city,opts={}){
+ if(!v?.ok||s.revision!==v.revision)return fail('备用授权已变化，请重新比较。');
+ const q=quoteBackstop(s,city,v.cap,v.floor,opts);
+ if(!q.ok||q.signature!==v.signature)return fail('备用授权条件已变化，请重新比较。');
+ const existing=s.backstop;
+ if(existing?.month===q.month&&existing.cap===q.cap&&existing.floor===q.floor||!existing&&!q.cap)return {ok:true,changed:false};
+ s.backstop=q.cap?{month:q.month,cap:q.cap,floor:q.floor}:null;s.revision++;
+ return {ok:true,changed:true};
+}
 function interestCap(original){return Math.max(180,Math.ceil(original*.12));}
 function frame(s,city,opts={}){
  const month=calendar(opts.month??city?.month??Math.max(1,s.month+1)),cash=money(opts.cash,num(city?.network?.cash)),operatingNet=money(opts.operatingNet);
@@ -212,12 +238,15 @@ function frame(s,city,opts={}){
  for(const r of records)if(r.live&&r.old){
   r.principal=r.principalDue;r.interest=r.interestDue;available-=r.principal+r.interest;
  }
- for(const r of records)if(r.live&&!r.old){
-  r.interest=Math.min(r.interestDue,Math.max(0,available));available-=r.interest;
- }
- for(const r of records)if(r.live&&!r.old){
-  r.principal=Math.min(r.principalDue,Math.max(0,available));available-=r.principal;
- }
+ const backstop=s.backstop?.month===month?backstopPlan(s.backstop):null;
+ const modern=records.filter(r=>r.live&&!r.old),modernDue=modern.reduce((n,r)=>n+r.due,0),regularCash=Math.max(0,available);
+ const reserveDrawn=backstop?Math.min(backstop.cap,Math.max(0,s.reserve-backstop.floor),Math.max(0,modernDue-regularCash)):0;
+ let debtBudget=regularCash+reserveDrawn;
+ for(const r of modern){r.interest=Math.min(r.interestDue,debtBudget);debtBudget-=r.interest;}
+ for(const r of modern){r.principal=Math.min(r.principalDue,debtBudget);debtBudget-=r.principal;}
+ // The draw pays modern debt only. It is never permitted to offset an
+ // operating deficit, or legacy debt before the ordinary repayments.
+ available-=regularCash-debtBudget;
  for(const r of records){
   const l=r.l;
   if(r.live){
@@ -233,7 +262,7 @@ function frame(s,city,opts={}){
   r.overdue=l.overduePrincipal+l.overdueInterest;r.overdueMonths=l.overdueMonths;r.paid=r.principal+r.interest;r.nextDue=l.nextDue;
   r.id=l.id;r.product=l.product;
  }
- const summary={month,cash,operatingNet,reserve:s.reserve,projectedCash:available,net:available-cash,cashDelta:0,
+ const summary={month,cash,operatingNet,reserve:s.reserve-reserveDrawn,reserveDrawn,backstop,backstopApplied:!!backstop,projectedCash:available,net:available-cash,cashDelta:0,
   debt:0,exposure:0,principalDue:0,interestDue:0,due:0,principal:0,interest:0,paid:0,overdue:0,overdueMonths:0,
   waived:0,reasons:[],loans:records.map(lineRow)};
  for(const r of records){
@@ -241,7 +270,7 @@ function frame(s,city,opts={}){
   summary.overdueMonths=Math.max(summary.overdueMonths,r.overdueMonths);
   for(const k of ['principalDue','interestDue','due','principal','interest','paid','waived','overdue'])summary[k]+=r[k];
  }
- summary.cashDelta=-summary.paid;
+ summary.cashDelta=reserveDrawn-summary.paid;
  if(summary.overdue>0)summary.reasons.push('arrears');
  if(summary.overdue>0&&s.reserve>0)summary.reasons.push('noAutoReserve');
  if(summary.due>Math.max(0,operatingNet))summary.reasons.push('pressure');
@@ -259,15 +288,16 @@ function advance(s,city,opts={}){
  const month=calendar(opts.month??city?.month??Math.max(1,s.month+1));
  if(month<=s.month){
   const booked=s.last||forecast(s,city,opts);
-  return {...booked,cashDelta:0,paid:0,principal:0,interest:0,net:booked.operatingNet,noOp:true};
+  return {...booked,cashDelta:0,paid:0,principal:0,interest:0,reserveDrawn:0,net:booked.operatingNet,noOp:true};
  }
  const {view,next}=frame(s,city,{...opts,month});
  const old=totals(s).overdue;
- s.loans=next;s.month=month;s.last=view;
- if(view.due||view.overdue||old){
-  push(s,{kind:'monthly',month,amount:view.paid,cashDelta:view.cashDelta,overdue:view.overdue});
+ s.loans=next;s.month=month;s.last=view;s.reserve=view.reserve;
+ if(s.backstop?.month<=month)s.backstop=null;
+ if(view.due||view.overdue||old||view.backstopApplied){
+  push(s,{kind:'monthly',month,amount:view.paid,cashDelta:view.cashDelta,overdue:view.overdue,reserveDrawn:view.reserveDrawn,backstopApplied:view.backstopApplied});
  }else s.revision++;
  return view;
 }
-return {PRODUCTS,LEGACY,LIMIT,REASONS,create,normalize,report,quoteLoan,applyLoan,quoteRepay,applyRepay,quoteReserve,applyReserve,forecast,advance,tick:advance};
+return {PRODUCTS,LEGACY,LIMIT,REASONS,BACKSTOP_MAX,create,normalize,report,quoteLoan,applyLoan,quoteRepay,applyRepay,quoteReserve,applyReserve,quoteBackstop,applyBackstop,forecast,advance,tick:advance};
 });

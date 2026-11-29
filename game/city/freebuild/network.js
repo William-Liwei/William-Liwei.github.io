@@ -41,18 +41,30 @@ function permits(newKind,oldKind,newEnd,oldEnd){
  if(newKind==='ramp')return newEnd;
  return newKind==='highway'&&oldKind==='ramp'&&oldEnd;
 }
-function parallelOverlap(a,b,c,d){
- const l=dist(a,b),m=dist(c,d);if(l<1e-5||m<1e-5)return false;
+const crossingRules=Object.freeze({same:1.3,stack:6});
+function parallelContact(a,b,c,d,focus=null){
+ const l=dist(a,b),m=dist(c,d);if(l<1e-5||m<1e-5)return null;
  const dx=(b.x-a.x)/l,dy=(b.y-a.y)/l,ex=(d.x-c.x)/m,ey=(d.y-c.y)/m;
- if(Math.abs(dx*ey-dy*ex)>.003)return false;
- const u=(c.x-a.x)*dx+(c.y-a.y)*dy,v=(d.x-a.x)*dx+(d.y-a.y)*dy;
- const lo=Math.max(0,Math.min(u,v)),hi=Math.min(l,Math.max(u,v));
- if(hi-lo<.2)return false;
- for(const x of [.15,.5,.85]){
-  const p=mix(a,b,(lo+(hi-lo)*x)/l),q=nearest(c,d,p);
-  if(dist(p,q)>.92||Math.abs(p.z-q.z)>1.3)return false;
+ if(Math.abs(dx*ey-dy*ex)>.003)return null;
+ const dot=q=>(q.x-a.x)*dx+(q.y-a.y)*dy;
+ const u=dot(c),v=dot(d),lo=Math.max(0,Math.min(u,v)),hi=Math.min(l,Math.max(u,v));
+ if(hi-lo<.2)return null;
+ const at=x=>{const p=mix(a,b,x/l),q=nearest(c,d,p);return {p,q,delta:p.z-q.z};};
+ const left=at(lo),right=at(hi);
+ if(dist(left.p,left.q)>.92||dist(right.p,right.q)>.92)return null;
+ const lowest=left.delta*right.delta<0?lo+(hi-lo)*(-left.delta)/(right.delta-left.delta):
+  Math.abs(left.delta)<=Math.abs(right.delta)?lo:hi;
+ const tight=at(lowest),cut=focus?at(clamp(dot(focus),lo,hi)):tight;
+ return {...cut,minGap:Math.abs(tight.delta),span:hi-lo};
+}
+function crossingContact(a,b,c,d,focus=null){
+ const hit=intersect(a,b,c,d);
+ if(hit){
+  const p=mix(a,b,hit[0]),q=mix(c,d,hit[1]),gap=Math.abs(p.z-q.z);
+  return {kind:'cross',p,q,gap,minGap:gap};
  }
- return true;
+ const parallel=parallelContact(a,b,c,d,focus);
+ return parallel?{kind:'stack',...parallel,gap:Math.abs(parallel.delta)}:null;
 }
 function check(city,pts,o,starts=[]){let p=options(o),l=length(pts);if(l<22)return {ok:false,reason:'路段至少要有 22 米'};if(dist(pts[0],pts.at(-1))<1.4)return {ok:false,reason:'起点和终点须分开；环路请分段建设'};for(let i=0;i<pts.length;i++){let a=pts[i];if(![a.x,a.y,a.z].every(Number.isFinite)||a.x<2||a.x>1198||a.y<2||a.y>798||Math.abs(a.z)>70)return {ok:false,reason:'超出地图或高度限制'};if(globalThis.CityMaps?.current().ridge?.(a)>.67&&a.z>-12)return {ok:false,reason:'保护山脊需从地下穿越（不浅于 −12 m）'};if(water(a)&&a.z<10&&a.z>-12)return {ok:false,reason:'河道需要至少 +10 m 桥高或 −12 m 隧道深度'};if(i&&Math.abs(pts[i-1].z-a.z)>dist(pts[i-1],a)*.23+.02)return {ok:false,reason:'纵坡过陡，拉长坡道或降低高差'};}
 for(let i=1;i<pts.length;i++)for(let j=i+2;j<pts.length;j++){let q=intersect(pts[i-1],pts[i],pts[j-1],pts[j]);if(q&&dist(pts[i-1],pts[j])>.01)return {ok:false,reason:'该曲线与自己相交'};}
@@ -65,9 +77,17 @@ let hits=[],overpasses=[];for(let e of city.edges){
  for(let i=1;i<pts.length;i++){
  for(let j=1;j<e.pts.length;j++){
   let a=pts[i-1],b=pts[i],c=e.pts[j-1],d=e.pts[j],r=intersect(a,b,c,d);
-  if(!r){if(parallelOverlap(a,b,c,d))return {ok:false,reason:'道路重叠，请改线或用改造工具'};continue;}
+  if(!r){
+   const overlap=parallelContact(a,b,c,d);
+   if(overlap&&overlap.minGap<crossingRules.stack){
+    if(overlap.minGap<=crossingRules.same)return {ok:false,reason:'道路重叠，请改线或用改造工具',obstruction:{p:overlap.p,gap:overlap.minGap}};
+    return {ok:false,reason:'叠线净高至少需要 6 m；此处只有 '+overlap.minGap.toFixed(1)+' m，请拉开上下道路',obstruction:{p:overlap.p,gap:overlap.minGap}};
+   }
+   continue;
+  }
   let u=mix(a,b,r[0]),v=mix(c,d,r[1]),gap=Math.abs(u.z-v.z),p1=i-1+r[0],p2=j-1+r[1];
-  if(gap>=6){overpasses.push({p:u,gap,edge:e.id});continue;}if(gap>1.3)return {ok:false,reason:'交叉净高至少需要 6 m，或降至同层相接'};
+  if(gap>=crossingRules.stack){overpasses.push({p:u,gap,edge:e.id});continue;}
+  if(gap>crossingRules.same)return {ok:false,reason:'交叉净高至少需要 6 m，或降至同层相接；此处 '+gap.toFixed(1)+' m',obstruction:{p:u,gap}};
   if(!permits(p.kind,e.kind,atEnd(p1,pts),atEnd(p2,e.pts)))return {ok:false,reason:'高速不设平交路口，请在端点接互通匝道'};
   hits.push({p:u,newPos:p1,oldPos:p2,edge:e.id});
  }
@@ -95,13 +115,14 @@ for(let h of out.hits){let n=node(h.p);(by[h.edge]??=[]).push({i:h.oldPos,n});nl
 const slice=(arr,a,b)=>[mix(arr[Math.floor(a)],arr[Math.min(Math.ceil(a),arr.length-1)],a%1),...arr.slice(Math.floor(a)+1,Math.ceil(b)),mix(arr[Math.floor(b)],arr[Math.min(Math.ceil(b),arr.length-1)],b%1)];
 function pieces(pts,stops,meta){stops.sort((a,b)=>a.i-b.i);let u=[];for(let v of stops){if(!u.length||v.i-u.at(-1).i>1e-5)u.push(v);}
 let ids=[];for(let i=1;i<u.length;i++){let a=u[i-1],b=u[i];if(a.n===b.n)continue;let p=slice(pts,a.i,b.i); const na=city.nodes.find(v=>v.id===a.n),nb=city.nodes.find(v=>v.id===b.n);p[0]={x:na.x,y:na.y,z:na.z};p[p.length-1]={x:nb.x,y:nb.y,z:nb.z};let id='e'+city.next++;city.edges.push({...meta,id,a:a.n,b:b.n,pts:p,len:length(p)});ids.push(id)}return ids}
+const splits=[];
 for(let e of [...city.edges]){
  if(!by[e.id]?.some(v=>v.i>1e-5&&v.i<e.pts.length-1-1e-5))continue;
  city.edges=city.edges.filter(q=>q.id!==e.id);
  const parts=pieces(e.pts,[{i:0,n:e.a},{i:e.pts.length-1,n:e.b},...by[e.id]],e);
- remapTurns(city,e,parts[0],parts.at(-1));
+ remapTurns(city,e,parts[0],parts.at(-1));splits.push({parent:e,children:parts});
 }
-const ids=pieces(pts,nlist,out.profile);city.cash-=out.cost;rebuildBuses(city);return {...out,ids};}
+const ids=pieces(pts,nlist,out.profile);city.cash-=out.cost;rebuildBuses(city);return {...out,ids,splits};}
 
 const ruleKey=(node,enter,exit)=>JSON.stringify([node,enter,exit]);
 const RULES=Symbol('turn policy');
@@ -249,7 +270,54 @@ function upgrade(city,id,o){
  city.turns=normalizedTurns(city);rebuildBuses(city);
  return quote;
 }
-function splitAt(city,p){
+const streetSectionMin=22;
+const streetSection=e=>e?.kind==='road'&&e.pts.every(p=>Math.abs(p.z)<=.55);
+function sectionDistance(edge,target,project=p=>p){
+ if(!edge?.pts?.length||!target)return null;
+ let best=null,walk=0;
+ for(let i=1;i<edge.pts.length;i++){
+  const u=edge.pts[i-1],v=edge.pts[i],a=project(u),b=project(v),meters=dist(u,v);
+  if(a&&b){const hit=nearest({...a,z:0},{...b,z:0},target),gap=dist(hit,target);
+   if(!best||gap<best.gap)best={distance:walk+meters*hit.t,gap};
+  }
+  walk+=meters;
+ }
+ return best;
+}
+function quoteSection(city,id,meters){
+ const e=city.edges.find(q=>q.id===id);
+ if(!streetSection(e))return {ok:false,reason:'只可分段现有普通地面道路；桥、隧道、高速及匝道不在此工具范围。'};
+ if(city.nodes.length>=1500||city.edges.length>=1800)return {ok:false,reason:'路网或节点已达地图上限。'};
+ const len=length(e.pts),limit=streetSectionMin;
+ if(!Number.isFinite(meters)||meters<limit-1e-5||len-meters<limit-1e-5)
+  return {ok:false,reason:'分段点两侧各需至少 '+limit+' m（按实际路长），不要贴近既有路口。'};
+ let d=meters;
+ for(let i=1;i<e.pts.length;i++){
+  const a=e.pts[i-1],b=e.pts[i],l=dist(a,b);
+  if(d<=l+1e-8&&l>1e-8){
+   const pt=mix(a,b,clamp(d/l,0,1));
+   if(city.nodes.some(k=>dist(k,pt)<1.65&&Math.abs(k.z-pt.z)<1.3))return {ok:false,reason:'分段点太靠近同层既有节点；请沿原路移动几米。'};
+   const head=e.pts.slice(0,i),tail=e.pts.slice(i);
+   if(dist(head.at(-1),pt)<.0001)head[head.length-1]=pt;else head.push(pt);
+   if(dist(tail[0],pt)<.0001)tail[0]=pt;else tail.unshift(pt);
+   return {ok:true,edge:e,point:pt,head,tail,len,meters};
+  }
+  d-=l;
+ }
+ return {ok:false,reason:'分段点已变化，请重新选择道路。'};
+}
+function sectionStreet(city,id,distance){
+ const q=quoteSection(city,id,distance);
+ if(!q.ok)return q;
+ const e=q.edge,node='n'+city.next++,chain=e.curbChain||e.id;
+ const make=(a,b,pts)=>({...e,curbChain:chain,id:'e'+city.next++,a,b,pts,len:length(pts)});
+ const head=make(e.a,node,q.head),tail=make(node,e.b,q.tail);
+ city.nodes.push({...q.point,id:node,sectionOnly:true});
+ city.edges=city.edges.flatMap(old=>old===e?[head,tail]:[old]);
+ remapTurns(city,e,head.id,tail.id);rebuildBuses(city);
+ return {...q,node,ids:[head.id,tail.id],splits:[{parent:e,children:[head.id,tail.id]}]};
+}
+function splitAt(city,p,splits=null){
  const q=snap({nodes:city.nodes,edges:city.edges.filter(e=>e.kind==='road')},p,3,true);
  if(q?.node)return q.z>=-3?q.node:null;
  if(!q?.edge)return null;
@@ -265,8 +333,9 @@ function splitAt(city,p){
  city.edges=city.edges.filter(s=>s.id!==e.id);
  const head=update(e.a,id,lhs),tail=update(id,e.b,rhs);
  city.edges.push(head,tail);remapTurns(city,e,head.id,tail.id);
+ if(Array.isArray(splits))splits.push({parent:e,children:[head.id,tail.id]});
  rebuildBuses(city);return id;
 }
 const mapRoads=city=>city.edges.map(e=>({...e,points:e.pts}));
-return {create,river,water,dist,clamp,mix,sample,snap,plan,check,add,graph,path,pathsFrom,bus,reviseBus,rebuildBuses,remove,quoteUpgrade,upgrade,splitAt,mapRoads,profiles,capacity,length,crossSection,approaches,enters,exits,normalizedTurns,turnAllowed,setTurns}
+return {create,river,water,dist,clamp,mix,sample,snap,plan,check,crossingContact,crossingRules,add,graph,path,pathsFrom,bus,reviseBus,rebuildBuses,remove,quoteUpgrade,upgrade,splitAt,streetSectionMin,streetSection,sectionDistance,quoteSection,sectionStreet,mapRoads,profiles,capacity,length,crossSection,approaches,enters,exits,normalizedTurns,turnAllowed,setTurns}
 });

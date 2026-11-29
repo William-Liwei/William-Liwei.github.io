@@ -18,7 +18,8 @@ function assess(network,gates,civic,map,N){
  const nodeAt=(pt,r)=>network.nodes.filter(n=>Math.abs(n.z)<4&&N.dist(n,pt)<=r&&(g[n.id]||[]).length)
  .sort((a,b)=>N.dist(a,pt)-N.dist(b,pt))[0];
  const data=civic.lots.filter(x=>x.level>0), groups=[['truck',data.filter(x=>x.type==='industrial')],['car',data.filter(x=>['residential','commercial','office'].includes(x.type))]];
- const activated=new Set(), totals={gates:0,visitors:0,freight:0,net:0,loads:{},paths:[],links:[]};
+ const activated=new Set(), totals={gates:0,visitors:0,freight:0,net:0,loads:{},paths:[],links:[],dayVisitorOrigins:[]};
+ const arrivals=new Map();
  for(let gate of gates){const n=gateNode(network,gate,N),result={id:gate.id,name:gate.name,connected:false,visitors:0,freight:0};
  if(!n){totals.links.push(result);continue;}
  for(const [kind,lots] of groups){
@@ -33,6 +34,10 @@ function assess(network,gates,civic,map,N){
    activated.add(lot.id);result.connected=true;
    const key=kind==='truck'?'freight':'visitors';
    result[key]+=count;totals[key]+=count;
+   if(kind==='car'){
+    const loc=arrivals.get(d.id)||{id:String(d.id),x:d.x,y:d.y,z:d.z||0,count:0};
+    loc.count+=count;arrivals.set(d.id,loc);
+   }
    for(const p of out)totals.loads[p.edge]=(totals.loads[p.edge]||0)+count;
    if(totals.paths.length<26){
     const p=[...out,...back].map(s=>({...s,l:edges.get(s.edge).len})),total=p.reduce((a,s)=>a+s.l,0);
@@ -43,6 +48,7 @@ function assess(network,gates,civic,map,N){
  if(result.connected)totals.gates++;
  totals.links.push(result);
  }
+ totals.dayVisitorOrigins=[...arrivals.values()];
  totals.net=totals.freight*17+totals.visitors*8-totals.gates*70;
  return totals;
 }

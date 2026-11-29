@@ -32,6 +32,7 @@ const START={
  river:['P0-1','P1-1','P2-1','P1-2','P2-2'],
  coast:['P0-1','P1-1','P2-1','P1-2'],
  hills:['P0-2','P1-2','P2-2','P1-1'],
+ basin:['P0-1','P1-1','P2-1','P1-2','P2-2'],
  alpine:['P0-2','P1-2','P1-1']
 };
 const BRANCHES={civic:'市政与教育',planning:'勘测与土地',transport:'城市交通',economy:'资源与贸易'};

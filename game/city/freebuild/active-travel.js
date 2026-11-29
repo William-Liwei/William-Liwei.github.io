@@ -9,6 +9,9 @@ const TYPES={
  bike:{name:'独立自行车道',modes:['bike'],width:4.4,color:'#79dfa0',min:12,perM:24,maintenance:.32},
  bridge:{name:'人行天桥／步行桥',modes:['walk'],width:4.2,color:'#f3cc84',min:90,perM:75,maintenance:.78}
 };
+const STEP_FREE_GRADE=1/12;
+const gradeOf=(a,b)=>{const run=dist(a,b);return run>EPS?Math.abs(a.z-b.z)/run:Math.abs(a.z-b.z)>EPS?Infinity:0;};
+const gentle=(a,b)=>gradeOf(a,b)<=STEP_FREE_GRADE+1e-6;
 const EPS=1e-6,Z_JOIN=.60,MAX_LINKS=460,MAX_POINTS=16000;
 const point=p=>p&&Number.isFinite(p.x)&&Number.isFinite(p.y)&&(p.z==null||Number.isFinite(p.z))?{x:+p.x,y:+p.y,z:+p.z||0}:null;
 const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
@@ -24,14 +27,15 @@ function normalize(raw){
  if(!Array.isArray(raw?.links))return out;
  for(const x of raw.links.slice(0,MAX_LINKS)){
   if(!x||!/^A[0-9]{1,9}$/.test(String(x.id))||seen.has(x.id)||!Object.hasOwn(TYPES,x.type)||!Array.isArray(x.points)||x.points.length<2||x.points.length>320)continue;
-  const points=x.points.map(point),stairs=x.type==='bridge'&&x.approach==='stairs';
+  const points=x.points.map(point),stairs=x.type==='bridge'&&x.approach==='stairs',stepFree=x.type==='bridge'&&x.approach==='stepFree';
   if(points.some(p=>!p||p.x<0||p.x>4096||p.y<0||p.y>4096||p.z<-.2||p.z>36))continue;
   if(points.some((p,i)=>i&&(dist(p,points[i-1])<.05||Math.abs(p.z-points[i-1].z)>dist(p,points[i-1])*(x.type==='bridge'?(stairs?.655:.145):.025)+.05)))continue;
+  if(stepFree&&points.some((p,i)=>i&&!gentle(points[i-1],p)))continue;
   if(x.type==='bridge'&&(Math.abs(points[0].z)>.3||Math.abs(points.at(-1).z)>.3||Math.max(...points.map(p=>p.z))<5.9))continue;
   if(x.type!=='bridge'&&points.some(p=>Math.abs(p.z)>.35))continue;
   const d=length(points);if(d<(stairs?27:TYPES[x.type].min)-.2||d>3600)continue;
   if(count+points.length>MAX_POINTS)continue;count+=points.length;
-  seen.add(x.id);out.links.push({id:x.id,type:x.type,points,length:d,...(stairs?{approach:'stairs'}:{})});
+  seen.add(x.id);out.links.push({id:x.id,type:x.type,points,length:d,...(stairs||stepFree?{approach:stairs?'stairs':'stepFree'}:{})});
   out.next=Math.max(out.next,+x.id.slice(1)+1);
  }
  if(Number.isSafeInteger(raw.next)&&raw.next>0&&raw.next<1e9)out.next=Math.max(out.next,raw.next);
@@ -95,7 +99,7 @@ function plan(state,network,data={},opt={}){
  if(!Array.isArray(data.points)||data.points.length<2||data.points.length>50)return fail('请提供起终点，可增加中间控制点');
  let line=data.points.map(point);
  if(line.some(p=>!p))return fail('路线含有无效坐标');
- const stairs=type==='bridge'&&data.approach==='stairs',grade=stairs?.65:.14;
+ const stairs=type==='bridge'&&data.approach==='stairs',stepFree=type==='bridge'&&data.approach==='stepFree',grade=stairs?.65:stepFree?STEP_FREE_GRADE:.14;
  const height=Number.isFinite(+data.height)?clamp(+data.height,6,32):9;
  const mode=spec.modes[0];
  if(type==='bridge'){
@@ -116,7 +120,7 @@ function plan(state,network,data={},opt={}){
  const metres=spans.reduce((s,n)=>s+n,0);
  const minimum=stairs?27:spec.min;
  if(metres<minimum||metres>3200)return fail('该设施长度须在 '+minimum+' 至 3200 米之间');
- if(type==='bridge'&&metres<2*height/grade+8)return fail('两端坡道和桥面长度不足，延长路线或降低桥面');
+ if(type==='bridge'&&metres<2*height/grade+8)return fail(stepFree?'无台阶两端坡道和桥面至少需要 '+Math.ceil(2*height/grade+8)+' 米（最大纵坡 1:12）':'两端坡道和桥面长度不足，延长路线或降低桥面');
  for(let i=1;i<line.length;i++)for(let j=i+2;j<line.length;j++){
   const hit=xAt(line[i-1],line[i],line[j-1],line[j]);
   if(hit||parallelSpans(line[i-1],line[i],line[j-1],line[j]).length)return fail('路线不能与自己交叉或重叠');
@@ -187,7 +191,7 @@ function plan(state,network,data={},opt={}){
  if(type==='bridge'&&!crossings.length&&!points.some(water))return fail('请让天桥实际跨越一条道路或水面；普通路线用人行道');
  const trueLength=length(points),id='A'+(state?.next||1),cost=Math.max(160,Math.round(trueLength*spec.perM+(type==='bridge'?3200:0)));
  if(Number.isFinite(opt.cash)&&cost>opt.cash)return {ok:false,reason:'市库不足',cost};
- return {ok:true,link:{id,type,points,length:trueLength,...(stairs?{approach:'stairs'}:{})},cost,crossings};
+ return {ok:true,link:{id,type,points,length:trueLength,...(stairs||stepFree?{approach:stairs?'stairs':'stepFree'}:{})},cost,crossings};
 }
 function add(state,network,data,opts){
  const r=plan(state,network,data,opts);
@@ -210,12 +214,12 @@ function build(state,network,{shareBike=true,shareWalk=true}={}){
   for(let x=Math.floor(Math.min(a.x,b.x)/cell);x<=Math.floor(Math.max(a.x,b.x)/cell);x++)
    for(let y=Math.floor(Math.min(a.y,b.y)/cell);y<=Math.floor(Math.max(a.y,b.y)/cell);y++)fn(x+':'+y);
  };
- const relay=(points,type,id,modes,oneway)=>{
+ const relay=(points,type,id,modes,oneway,approach)=>{
   if(!modes.length)return;
   for(let i=1;i<points.length;i++){
    const a=points[i-1],b=points[i];
    if(!a||!b||dist(a,b)<.025)continue;
-   const s={a,b,type,id,modes,oneway,cuts:[0,1],i:pieces.length};pieces.push(s);
+   const s={a,b,type,id,modes,oneway,approach,cuts:[0,1],i:pieces.length};pieces.push(s);
    indexed(a,b,k=>{if(!bins.has(k))bins.set(k,[]);bins.get(k).push(s);});
   }
  };
@@ -225,7 +229,7 @@ function build(state,network,{shareBike=true,shareWalk=true}={}){
   const modes=roadModes(e,pts).filter(m=>m==='walk'?shareWalk:shareBike);
   relay(pts,'road',e.id,modes,Boolean(e.oneway));
  }
- for(const f of state?.links||[])relay(f.points.map(point),f.type,f.id,levels(f.type),false);
+ for(const f of state?.links||[])relay(f.points.map(point),f.type,f.id,levels(f.type),false,f.approach);
  for(const s of pieces){
   if(s.type==='road')continue;
   const seen=new Set();
@@ -253,7 +257,7 @@ function build(state,network,{shareBike=true,shareWalk=true}={}){
    const a=mix(s.a,s.b,cuts[i-1]),b=mix(s.a,s.b,cuts[i]);
    const ka=put(a),kb=put(b);
    if(ka===kb)continue;
-   const l={key:links.length,type:s.type,id:s.id,a,b,ka,kb,modes:s.modes,oneway:s.oneway};
+   const l={key:links.length,type:s.type,id:s.id,a,b,ka,kb,modes:s.modes,oneway:s.oneway,approach:s.approach,stepFree:s.approach!=='stairs'&&gentle(a,b)};
    links.push(l);adj.get(ka).push({l,to:kb,reverse:false});adj.get(kb).push({l,to:ka,reverse:true});
   }
  }
@@ -266,7 +270,7 @@ function build(state,network,{shareBike=true,shareWalk=true}={}){
  return {nodes,adj,links,byRoad,bins:nearbyBins,cell};
 }
 const speed=(mode,type)=>mode==='bike'?(type==='bike'?5.7:4.3):type==='sidewalk'?1.52:type==='bridge'?1.28:1.25;
-const allowed=(l,mode,reverse)=>l.modes.includes(mode)&&!(reverse&&mode==='bike'&&l.oneway);
+const allowed=(l,mode,reverse,stepFree)=>l.modes.includes(mode)&&!(reverse&&mode==='bike'&&l.oneway)&&(!stepFree||l.stepFree);
 function travel(a,b,mode,type){
  const metres=dist3(a,b),rise=b.z-a.z;
  return {meters:metres,seconds:metres/speed(mode,type)*(1+Math.min(1.35,Math.max(0,rise)/Math.max(.1,metres)*7))};
@@ -274,7 +278,8 @@ function travel(a,b,mode,type){
 function route(g,from,to,mode='walk',opts={}){
  if(!g||!['walk','bike'].includes(mode))return null;
  const radius=clamp(Number.isFinite(+opts.radius)?+opts.radius:58,2,130),zTolerance=clamp(+opts.zTolerance||.65,.02,3);
- const exact=new Map();
+ const stepFree=mode==='walk'&&opts.stepFree===true,audit=stepFree||opts.audit===true;
+ const exact=new Map(),limit=Number.isFinite(opts.maxSeconds)?Math.max(1,opts.maxSeconds):Infinity;
  function isDry(a,b){
   const wet=typeof opts.water==='function'?opts.water:N.water;
   // Elevated start points from test/visual tools may access the elevated path,
@@ -294,21 +299,23 @@ function route(g,from,to,mode='walk',opts={}){
   const all=[],seen=new Set();
   const ix=Math.floor(p.x/g.cell),iy=Math.floor(p.y/g.cell),steps=Math.ceil(radius/g.cell);
   for(let x=ix-steps;x<=ix+steps;x++)for(let y=iy-steps;y<=iy+steps;y++)for(const l of g.bins.get(x+':'+y)||[]){
-   if(seen.has(l.key)||!l.modes.includes(mode))continue;seen.add(l.key);
-   const q=nearest(l.a,l.b,p),d=dist3(q.p,p);if(d>radius||Math.abs(q.p.z-p.z)>zTolerance||!isDry(q.p,p))continue;
+   if(seen.has(l.key)||!l.modes.includes(mode)||stepFree&&!l.stepFree)continue;seen.add(l.key);
+   const q=nearest(l.a,l.b,p),d=dist3(q.p,p);if(d>radius||Math.abs(q.p.z-p.z)>zTolerance||!isDry(q.p,p)||stepFree&&!gentle(p,q.p))continue;
    all.push({l,q:q.p,t:q.t,p,c:d});
   }
   all.sort((a,b)=>a.c-b.c||a.l.key-b.l.key);
   // Several equivalent topologically adjacent segments are enough to avoid
   // choosing the wrong direction at the door; exclude distant cut-throughs.
-  return all.filter(x=>x.c<=all[0].c+5).slice(0,14);
+  const margin=opts.exactEntrance && all[0]?.c<=.025 ? .05 : 5;
+  return all.filter(x=>x.c<=all[0].c+margin).slice(0,14);
  }
  const A=attach(from),B=attach(to);
  if(!A.length||!B.length)return null;
  let winner=null;
  const append=(list,p)=>{if(p&&(!list.length||!same(list.at(-1),p)))list.push(p);};
  const found=(a,b,parts)=>{
-  let meters=a.c+b.c,seconds=(a.c+b.c)/(mode==='bike'?2.3:1.10),usesDedicated=false;
+  let meters=a.c+b.c,seconds=(a.c+b.c)/(mode==='bike'?2.3:1.10),usesDedicated=false,maxGrade=audit?Math.max(gradeOf(a.p,a.q),gradeOf(b.q,b.p)):0,barrier=null;
+  if(audit&&a.c>EPS&&!gentle(a.p,a.q))barrier={point:a.q,reason:'grade'};
   const points=[],segments=[];
   append(points,a.p);append(points,a.q);
   for(const {l,start,end} of parts){
@@ -316,14 +323,17 @@ function route(g,from,to,mode='walk',opts={}){
    const k=travel(start,end,mode,l.type);
    meters+=k.meters;seconds+=k.seconds;
    if(k.meters>.03){
+    if(audit)maxGrade=Math.max(maxGrade,gradeOf(start,end));
+    if(audit&&!barrier&&!l.stepFree)barrier={id:l.id,point:mix(start,end,.5),reason:l.approach==='stairs'?'stairs':'grade'};
     const last=segments.at(-1);
     if(last?.id===l.id&&last.type===l.type){last.meters+=k.meters;append(last.points,end);}
     else segments.push({id:l.id,type:l.type,meters:k.meters,points:[start,end]});
     if(l.type!=='road')usesDedicated=true;
    }
   }
+  if(audit&&!barrier&&b.c>EPS&&!gentle(b.q,b.p))barrier={point:b.q,reason:'grade'};
   append(points,b.q);append(points,b.p);
-  if(!winner||seconds<winner.seconds-EPS)winner={points,meters,seconds,usesDedicated,segments};
+  if(seconds<=limit&&(!winner||seconds<winner.seconds-EPS))winner={points,meters,seconds,usesDedicated,segments,...(audit?{maxGrade,stepFree,barrier}:{})};
  };
  const finish=new Map();
  function goal(id,b,part){if(!finish.has(id))finish.set(id,[]);finish.get(id).push({b,part});}
@@ -331,10 +341,10 @@ function route(g,from,to,mode='walk',opts={}){
   if(b.k){goal(b.k,b,null);continue;}
   if(b.t>=1-EPS)goal(b.l.kb,b,null);
   if(b.t<=EPS)goal(b.l.ka,b,null);
-  if(allowed(b.l,mode,false))goal(b.l.ka,b,{l:b.l,start:b.l.a,end:b.q});
-  if(allowed(b.l,mode,true))goal(b.l.kb,b,{l:b.l,start:b.l.b,end:b.q});
+  if(allowed(b.l,mode,false,stepFree))goal(b.l.ka,b,{l:b.l,start:b.l.a,end:b.q});
+  if(allowed(b.l,mode,true,stepFree))goal(b.l.kb,b,{l:b.l,start:b.l.b,end:b.q});
  }
- for(const a of A)for(const b of B)if(a.l&&a.l===b.l&&allowed(a.l,mode,a.t>b.t))found(a,b,[{l:a.l,start:a.q,end:b.q}]);
+ for(const a of A)for(const b of B)if(a.l&&a.l===b.l&&allowed(a.l,mode,a.t>b.t,stepFree))found(a,b,[{l:a.l,start:a.q,end:b.q}]);
  const heap=[];
  const push=x=>{let i=heap.length;heap.push(x);while(i){const p=(i-1)>>1;if(heap[p].cost<=x.cost)break;heap[i]=heap[p];i=p;}heap[i]=x;};
  const pop=()=>{const x=heap[0],last=heap.pop();if(heap.length){let i=0;while(i*2+1<heap.length){let c=i*2+1;if(c+1<heap.length&&heap[c+1].cost<heap[c].cost)c++;if(last.cost<=heap[c].cost)break;heap[i]=heap[c];i=c;}heap[i]=last;}return x;};
@@ -347,25 +357,43 @@ function route(g,from,to,mode='walk',opts={}){
   if(a.k){begin(a.k,a,null);continue;}
   if(a.t<=EPS)begin(a.l.ka,a,null);
   if(a.t>=1-EPS)begin(a.l.kb,a,null);
-  if(allowed(a.l,mode,false))begin(a.l.kb,a,{l:a.l,start:a.q,end:a.l.b});
-  if(allowed(a.l,mode,true))begin(a.l.ka,a,{l:a.l,start:a.q,end:a.l.a});
+  if(allowed(a.l,mode,false,stepFree))begin(a.l.kb,a,{l:a.l,start:a.q,end:a.l.b});
+  if(allowed(a.l,mode,true,stepFree))begin(a.l.ka,a,{l:a.l,start:a.q,end:a.l.a});
  }
  while(heap.length){
   const cur=pop();if(exact.get(cur.k)!==cur)continue;
-  if(winner&&cur.cost>winner.seconds+EPS)break;
+  if(cur.cost>limit||winner&&cur.cost>winner.seconds+EPS)break;
   for(const {b,part} of finish.get(cur.k)||[]){
    const parts=part?[part]:[];
    for(let q=cur;q;q=q.prev)if(q.part)parts.push(q.part);
    found(cur.a,b,parts.reverse());
   }
   for(const x of g.adj.get(cur.k)||[]){
-   if(!allowed(x.l,mode,x.reverse))continue;
+   if(!allowed(x.l,mode,x.reverse,stepFree))continue;
    const part={l:x.l,start:x.reverse?x.l.b:x.l.a,end:x.reverse?x.l.a:x.l.b};
    insert({a:cur.a,k:x.to,prev:cur,part,cost:cur.cost+travel(part.start,part.end,mode,x.l.type).seconds});
   }
  }
  return winner;
 }
+const COMMUTE_BIKE_LIMIT=720;
+function assessBike(g,from,to,opts={}){
+ const fit=point(from)&&point(to)&&dist(from,to)<=COMMUTE_BIKE_LIMIT;
+ function leg(a,b){
+  if(!fit)return {ok:false,reason:'tooFar',path:null,protectedM:0};
+  const path=route(g,a,b,'bike',{maxSeconds:250,...opts,radius:Math.min(opts.radius||36,40)});
+  if(!path)return {ok:false,reason:'disconnected',path:null,protectedM:0};
+  const protectedM=path.segments.reduce((sum,s)=>sum+(s.type==='bike'?s.meters:0),0);
+  const reason=path.meters>COMMUTE_BIKE_LIMIT?'tooFar':protectedM+EPS<Math.max(30,path.meters*.20)?'scarce':null;
+  return {ok:!reason,reason,path,protectedM};
+ }
+ const there=leg(from,to),back=leg(to,from);
+ return {ok:there.ok&&back.ok,there,back,limit:COMMUTE_BIKE_LIMIT};
+}
+function compareWalking(g,from,to,opts={}){
+ const proof={exactEntrance:true,...opts};
+ return {ordinary:route(g,from,to,'walk',{...proof,stepFree:false,audit:true}),stepFree:route(g,from,to,'walk',{...proof,stepFree:true})};
+}
 function maintenance(state){return Math.round((state?.links||[]).reduce((n,l)=>n+l.length*(TYPES[l.type]?.maintenance||0),0));}
-return {TYPES,create,normalize,snap,plan,add,remove,build,route,maintenance};
+return {TYPES,create,normalize,snap,plan,add,remove,build,route,compareWalking,STEP_FREE_GRADE,assessBike,COMMUTE_BIKE_LIMIT,maintenance};
 });

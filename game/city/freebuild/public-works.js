@@ -16,6 +16,11 @@ const ROAD=['edges','length','base','spent','avgCondition','minCondition','poor'
 const WORK=['baseRoad','baseWaste','roadSpend','wasteSpend','adjustment'];
 const TYPES={residential:.30,commercial:.53,industrial:.76,office:.22};
 const BASIC_WASTE={monthly:370,capacity:390};
+const RECYCLING=Object.freeze({off:'关闭分类',homes:'仅住宅分类',mixed:'住宅、商业与办公分类'});
+const RECOVERY_SHARES=Object.freeze({residential:.32,commercial:.24,office:.37});
+const RECOVERY_LOAD=1.22;
+// A fixed sorting contract applies only at stations that actually receive recovered material.
+const RECOVERY_SETUP=38, RECOVERY_PROCESS=2.4, RECOVERY_VALUE=4.8;
 const EPS=.001;
 const ok=Number.isFinite;
 const arr=x=>Array.isArray(x)?x:[];
@@ -40,7 +45,7 @@ const signature=e=>{const p=pt(e);return p.length?JSON.stringify([e.kind||'road'
 const read=(v,keys)=>Object.fromEntries(keys.map(k=>[k,k==='adjustment'||k==='flowsError'?q(numeric(v?.[k],0,-1e12)):positive(v?.[k])]));
 const grade=v=>q(numeric(v,100,20,100));
 function create(seed='city-public-works'){
- return {version:1,seed:id(seed),revision:0,lastMonth:0,funding:{roads:100,waste:100},assets:ns(),backlog:ns(),last:null,history:[]};
+ return {version:1,seed:id(seed),revision:0,lastMonth:0,funding:{roads:100,waste:100},recycling:'off',assets:ns(),backlog:ns(),last:null,history:[]};
 }
 function asset(v){
  return {condition:grade(v?.condition),priority:integer(v?.priority,0,0,2),signature:typeof v?.signature==='string'?v.signature.slice(0,450):'',
@@ -55,21 +60,27 @@ function roadRows(v){
  }
  return {...read(v,ROAD),byEdge};
 }
+const recyclingMode=v=>typeof v==='string'&&own(RECYCLING,v)?v:'off';
+function recyclingRecord(v){
+ const {eligible,recovered,disposed,stations,processing,revenue}=read(v,['eligible','recovered','disposed','stations','processing','revenue']);
+ return {mode:recyclingMode(v?.mode),eligible,recovered,disposed,stations,processing,revenue,net:q(revenue-processing)};
+}
+const recoveryFields=v=>positive(v?.recovered)>0?{recovered:positive(v.recovered)}:{};
 function lotRow(v){
  return {...read(v,['opening','generated','collected','backlog','escaped','route','coverage','pollution']),
-  reason:own(REASONS,v?.reason)?v.reason:'noSite',service:id(v?.service),
+  reason:own(REASONS,v?.reason)?v.reason:'noSite',service:id(v?.service),...recoveryFields(v),
   ...(pp(v)?{x:v.x,y:v.y,z:numeric(v.z,0,-300,400)}:{})};
 }
 function wasteRows(v){
  const byLot=ns(),bySite=ns();
  for(const [k,r] of Object.entries(obj(v?.byLot)?v.byLot:{}).slice(0,LIMIT.lots))if(id(k)&&obj(r))byLot[k]=lotRow(r);
  for(const [k,r] of Object.entries(obj(v?.bySite)?v.bySite:{}).slice(0,LIMIT.sites))if(id(k)&&obj(r))
-  bySite[k]={...read(r,['capacity','collected','funding','distance']),connected:r.connected===true};
- return {...read(v,WR),byLot,bySite};
+  bySite[k]={...read(r,['capacity','collected','funding','distance']),connected:r.connected===true,...recoveryFields(r)};
+ return {...read(v,WR),recycling:recyclingRecord(v?.recycling||{disposed:v?.collected}),byLot,bySite};
 }
 function historic(r){
  return {month:month(r?.month),...read(r,WORK),avgCondition:grade(r?.avgCondition),poor:integer(r?.poor),
-  generated:positive(r?.generated),collected:positive(r?.collected),backlog:positive(r?.backlog),pollution:positive(r?.pollution)};
+  generated:positive(r?.generated),collected:positive(r?.collected),backlog:positive(r?.backlog),pollution:positive(r?.pollution),recycling:recyclingRecord(r?.recycling||{disposed:r?.collected})};
 }
 function lastRow(r){
  if(!obj(r)||!month(r.month))return null;
@@ -80,6 +91,7 @@ function normalize(raw,seed='city-public-works'){
  if(raw?.version!==1)return s;
  s.revision=integer(raw.revision);s.lastMonth=month(raw.lastMonth);
  s.funding={roads:integer(raw.funding?.roads,100,0,125),waste:integer(raw.funding?.waste,100,0,125)};
+ s.recycling=recyclingMode(raw.recycling);
  for(const [k,v] of Object.entries(obj(raw.assets)?raw.assets:{}).slice(0,LIMIT.roads))if(id(k)&&obj(v))s.assets[k]=asset(v);
  for(const [k,v] of Object.entries(obj(raw.backlog)?raw.backlog:{}).slice(0,LIMIT.lots))
   if(id(k)&&ok(v)&&v>0)s.backlog[k]=q(clamp(v,0,LIMIT.stored));
@@ -91,6 +103,11 @@ function normalize(raw,seed='city-public-works'){
 function setFunding(s,k,value){
  if(!['roads','waste'].includes(k)||!ok(value)||value<0||value>125)return false;
  const n=Math.floor(value);if(n!==s.funding[k]){s.funding[k]=n;s.revision++;}
+ return true;
+}
+function setRecycling(s,mode){
+ if(typeof mode!=='string'||!own(RECYCLING,mode))return false;
+ if(mode!==s.recycling){s.recycling=mode;s.revision++;}
  return true;
 }
 function setPriority(s,edgeId,value){
@@ -130,14 +147,38 @@ function assetLookup(s){
   const p=pt(e),test=[p[0],N.sample(p,.5),p.at(-1)];
   if(!test.every(pp))return asset();
   const parents=(cells.get(bucket(test[1].x,test[1].y))||[]).filter(x=>x.kind===(e.kind||'road')&&test.every(y=>nodeNear(y,x.points)));
-  // An intersecting road is not an ancestor. Both ends and the middle
-  // must still fall on the worn alignment; a genuine rebuild is new.
+  // Legacy saves may lack explicit split records. This geometric fallback
+  // cannot tell fresh pavement from an old alignment; new edits log both.
   if(!parents.length)return asset();
   return parents.sort((a,b)=>a.condition-b.condition||b.priority-a.priority)[0];
  };
 }
 function describe(old,e){
  return {condition:old.condition,priority:old.priority,signature:signature(e),points:signs(e),kind:e.kind||'road'};
+}
+// Update only alongside a successful edit on the trial copy. Read old geometry
+// before pruning records so several cuts in one bus blueprint share the same ancestry.
+function applyRoadEdit(s,net,{fresh=[],splits=[],retired=[],retained=[]}={}){
+ const current=new Map(arr(net?.edges).filter(validRoad).map(e=>[id(e.id),e]));
+ const get=assetLookup(s),picked=new Map(),removed=new Set(retired.map(id));
+ for(const {parent,children} of splits){
+  if(!validRoad(parent))continue;
+  const parentId=id(parent.id),old=picked.get(parentId)||get(parent);
+  for(const child of children)picked.set(id(child),old);
+  removed.add(parentId);
+ }
+ for(const e of retained)if(validRoad(e))picked.set(id(e.id),get(e));
+ // Fresh records are explicit, even if the exact same geometry once existed.
+ for(const k of fresh)picked.set(id(k),asset());
+ let changed=false;
+ for(const k of removed)if(k&&!current.has(k)&&own(s.assets,k)){delete s.assets[k];changed=true;}
+ for(const [k,old] of picked){
+  const e=current.get(k);if(!e)continue;
+  const next=describe(old,e),prev=s.assets[k];
+  if(prev&&JSON.stringify(prev)===JSON.stringify(next))continue;
+  s.assets[k]=next;changed=true;
+ }
+ if(changed)s.revision++;
 }
 function factors(value){
  const severity=clamp((87-grade(value))/67,0,1);
@@ -274,10 +315,13 @@ function wasteRouter(network,land){
  }
  return {anchor,pair};
 }
-function garbageMonth(s,city,o,b){
+function cityWasteRouter(city,o){
  const network=o.network||city?.network||{nodes:[],edges:[]},map={...network,nodes:arr(network.nodes),edges:arr(network.edges)};
  const land=typeof o.isLand==='function'?o.isLand:defaultLand(typeof o.water==='function'?o.water:()=>false);
- const router=wasteRouter(map,land),byLot=ns(),bySite=ns(),next=ns();
+ return wasteRouter(map,land);
+}
+function garbageMonth(s,city,o,b,router=cityWasteRouter(city,o)){
+ const byLot=ns(),bySite=ns(),next=ns(),mode=recyclingMode(s.recycling);
  const sites=arr(city?.civic?.services).filter(x=>x?.type==='waste'&&pp(x)&&id(x.id)).slice(0,LIMIT.sites);
  const monthly=wasteDef().monthly;
  const operating=sites.length&&monthly?clamp(b.wasteSpend/(monthly*sites.length),0,1.25):0;
@@ -297,13 +341,14 @@ function garbageMonth(s,city,o,b){
  const generated=l=>Math.round(Math.min(1000,(TYPES[l.type]||0)*numeric(l.occupants,0,0,3000))*1000);
  const eligible=[...lots.entries()].map(([l,v])=>{
   const old=Math.round(numeric(s.backlog[l],0,0,LIMIT.stored)*1000),newWaste=generated(v);
-  return {id:l,loc:v,gen:newWaste,old,needed:old+newWaste};
+  const share=mode==='mixed'||mode==='homes'&&v.type==='residential'?(RECOVERY_SHARES[v.type]||0):0;
+  return {id:l,loc:v,gen:newWaste,old,needed:old+newWaste,eligible:Math.floor(newWaste*share)};
  }).filter(x=>x.needed>0).sort((a,b)=>b.old/Math.max(1000,b.gen+1000)-a.old/Math.max(1000,a.gen+1000)||b.needed-a.needed||a.id.localeCompare(b.id));
- let totalGenerated=0,totalBacklog=0,totalCollected=0,overflow=0,served=0,pollution=0,currentOpening=0;
+ let totalGenerated=0,totalBacklog=0,totalCollected=0,overflow=0,served=0,pollution=0,currentOpening=0,eligibleRecovery=0,actualRecovery=0;
  for(const [index,row] of eligible.entries()){
   const {id:l,loc:v,old,gen,needed}=row;
   const a=index<LIMIT.lots&&rack.length?router.anchor(v,45):null;
-  let left=needed,service='',distance=0,collected=0;
+  let left=needed,service='',distance=0,collected=0,recovered=0;
   const candidates=[];
   if(a&&operating>0)for(const site of rack){
    if(!site.a||N.dist(v,site)>640)continue;
@@ -315,14 +360,26 @@ function garbageMonth(s,city,o,b){
    // Farther sites use the same physical fleet for longer. Each tonne is
    // rounded against the facility's real shared route-adjusted workload.
    const multiplier=1+.63*clamp(route.distance/640,0,1);
-   const take=Math.min(left,Math.floor(site.left/multiplier));
-   if(take<=0)continue;
-   const reserved=Math.ceil(take*multiplier-1e-7);
-   site.left=Math.max(0,site.left-reserved);
-   collected+=take;left-=take;
-   const row=bySite[site.id];
-   row.collected=q(row.collected+take/1000);
-   row.distance=q(row.distance+take/1000*route.distance);
+   const takeWith=(maximum,load)=>{
+    const take=Math.min(maximum,Math.floor(site.left/load));
+    site.left-=Math.ceil(take*load-1e-7);
+    return take;
+   };
+   let take=0,sorted=0;
+   if(row.eligible>recovered){
+    // Clear opening stock first against this same truck. Only the new
+    // stream is eligible, and sorting consumes extra capacity on its route.
+    take=takeWith(Math.max(0,old-collected),multiplier);
+    sorted=takeWith(Math.min(row.eligible-recovered,left-take),multiplier*RECOVERY_LOAD);
+    take+=sorted;
+   }
+   take+=takeWith(left-take,multiplier);
+   if(!take)continue;
+   collected+=take;left-=take;recovered+=sorted;
+   const siteRow=bySite[site.id];
+   if(sorted)siteRow.recovered=q((siteRow.recovered||0)+sorted/1000);
+   siteRow.collected=q(siteRow.collected+take/1000);
+   siteRow.distance=q(siteRow.distance+take/1000*route.distance);
    if(!service){service=site.id;distance=route.distance;}
    if(!left)break;
   }
@@ -335,25 +392,38 @@ function garbageMonth(s,city,o,b){
    left?(collected?'catchup':'full'):'collected';
   if(index<LIMIT.lots){
    byLot[l]={x:v.x,y:v.y,z:numeric(v.z,0,-300,400),opening:q(old/1000),generated:q(gen/1000),collected:q(collected/1000),
-    backlog:q(stored/1000),escaped:q(escaped/1000),route:q(distance),coverage:q(coverage),pollution:local,reason,service};
+    backlog:q(stored/1000),escaped:q(escaped/1000),route:q(distance),coverage:q(coverage),pollution:local,reason,service,...(recovered?{recovered:q(recovered/1000)}:{})};
    if(stored)next[l]=q(stored/1000);
   }
-  currentOpening+=old;totalGenerated+=gen;totalCollected+=collected;totalBacklog+=stored;overflow+=escaped;
+  currentOpening+=old;totalGenerated+=gen;totalCollected+=collected;totalBacklog+=stored;overflow+=escaped;eligibleRecovery+=row.eligible;actualRecovery+=recovered;
   if(coverage>=.35)served++;pollution+=local;
  }
- for(const r of Object.values(bySite))if(r.collected>0)r.distance=q(r.distance/r.collected);
+ let sortingSites=0;
+ for(const r of Object.values(bySite)){if(r.collected>0)r.distance=q(r.distance/r.collected);if(r.recovered>0)sortingSites++;}
+ const recycling=recyclingRecord({mode,eligible:eligibleRecovery/1000,recovered:actualRecovery/1000,
+  disposed:(totalCollected-actualRecovery)/1000,stations:sortingSites,
+  processing:Math.round(sortingSites*RECOVERY_SETUP+actualRecovery/1000*RECOVERY_PROCESS),
+  revenue:Math.round(actualRecovery/1000*RECOVERY_VALUE)});
  const openingTotal=Object.values(s.backlog).reduce((sum,x)=>sum+Math.round(x*1000),0);
  overflow+=Math.max(0,openingTotal-currentOpening);
  return {next,waste:{opening:q(openingTotal/1000),openingTotal:q(openingTotal/1000),generated:q(totalGenerated/1000),collected:q(totalCollected/1000),
   backlog:q(totalBacklog/1000),escaped:q(overflow/1000),capacity:q(rack.reduce((sum,r)=>sum+r.capacity,0)/1000),serviceLots:served,lots:eligible.length,
   coverage:eligible.length?q(served/eligible.length):0,pollution:eligible.length?q(pollution/eligible.length):0,
-  flowsError:q((openingTotal+totalGenerated-totalCollected-totalBacklog-overflow)/1000),byLot,bySite}};
+  flowsError:q((openingTotal+totalGenerated-totalCollected-totalBacklog-overflow)/1000),recycling,byLot,bySite}};
+}
+function compareRecycling(s,city,mode,o={}){
+ if(typeof mode!=='string'||!own(RECYCLING,mode))return null;
+ // The quote changes weighting, not roads or anchors. Reuse the legal routing work.
+ const b=forecast(s,city,o),router=cityWasteRouter(city,o),before=garbageMonth(s,city,o,b,router).waste;
+ const after=mode===recyclingMode(s.recycling)?before:garbageMonth({...s,recycling:mode},city,o,b,router).waste;
+ const summarize=w=>({collected:w.collected,backlog:w.backlog,escaped:w.escaped,pollution:w.pollution,...w.recycling});
+ return {from:summarize(before),to:summarize(after)};
 }
 function sample(s,lotId){return s?.last?.waste?.byLot?.[id(obj(lotId)?lotId.id:lotId)]||null;}
 function report(s){
  const r=s?.last;
  return {month:s?.lastMonth||0,last:r||null,funding:{...(s?.funding||{roads:100,waste:100})},lastMonth:s?.lastMonth||0,history:s?.history||[],
-  revision:s?.revision||0,assets:s?.assets||{},roads:r?.roads||roadRows(),waste:r?.waste||wasteRows(),...read(r,WORK)};
+  revision:s?.revision||0,recycling:recyclingMode(s?.recycling),assets:s?.assets||{},roads:r?.roads||roadRows(),waste:r?.waste||wasteRows(),...read(r,WORK)};
 }
 function advance(s,city,o={}){
  const m=month(city?.month);
@@ -387,5 +457,5 @@ function applyRepair(s,city,request,opts={}){
  s.revision++;
  return {...now,revision:s.revision};
 }
-return {LIMIT,REASONS,create,normalize,forecast,advance,report,sample,setFunding,setPriority,applyNetwork,quoteRepair,applyRepair,factors};
+return {LIMIT,REASONS,RECYCLING,create,normalize,forecast,compareRecycling,wasteRouter,advance,report,sample,setFunding,setRecycling,setPriority,applyNetwork,applyRoadEdit,quoteRepair,applyRepair,factors};
 });

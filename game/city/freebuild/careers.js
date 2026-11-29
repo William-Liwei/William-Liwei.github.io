@@ -20,6 +20,8 @@ const SPECIAL={
  professional:{electronics:3,utility_equipment:3,refinery:4,software_studio:3,research_lab:4,finance_center:3,media_studio:2,business_services:1}
 };
 const LIMIT={lots:4000,people:500,buckets:120,experience:48,tenure:36,idle:48,history:100,wage:5000};
+const TRANSITION_CAPS=Object.freeze([0,6,12,24]),TRANSITION_COST=55;
+const transitionCap=v=>TRANSITION_CAPS.includes(v)?v:0;
 const actions=['promoted','trained'];
 const qs=['workers','employed','experienced','trained','promoted','payroll','basePayroll','premium'];
 const zoneList=['commercial','industrial','office'];
@@ -40,7 +42,73 @@ function requirements(sector,role){
  return {name:ROLE_LABELS[role],grade,education:GRADE_LABELS[grade],experience};
 }
 function create(seed='city-careers'){
- return {version:1,seed:String(seed).slice(0,96),policy:'balanced',lastMonth:0,cohorts:{},last:null,history:[]};
+ return {version:1,seed:String(seed).slice(0,96),policy:'balanced',transitionCap:0,transitionHistory:[],lastMonth:0,cohorts:{},last:null,history:[]};
+}
+function setTransitionCap(s,cap){
+ if(!s||!TRANSITION_CAPS.includes(cap))return false;
+ s.transitionCap=cap;return true;
+}
+function transitionReceipt(v){
+ if(!Number.isFinite(v?.month)||v.month<1||!TRANSITION_CAPS.includes(v.cap))return null;
+ const eligible=int(v.eligible,0,0,16000),seats=int(v.seats,0,0,1600),enrolled=int(v.enrolled,0,0,Math.min(v.cap,seats,eligible));
+ const rows=arr(v.rows).slice(0,24).filter(r=>words(r?.home)&&words(r.work)&&words(r.school)&&Number.isFinite(r.x)&&Number.isFinite(r.y)).map(r=>({
+  home:words(r.home),work:words(r.work),school:words(r.school),x:clamp(r.x,0,2000),y:clamp(r.y,0,1400),count:int(r.count,0,0,enrolled)
+ })).filter(r=>r.count>0);
+ return {month:month(v.month),cap:v.cap,eligible,seats,enrolled,cost:enrolled*TRANSITION_COST,rows};
+}
+function closedIndustry(state,city,labor){
+ const rows=new Set(arr(city?.civic?.lots).filter(v=>v?.type==='industrial'&&v.level>0).map(v=>words(v.id)));
+ return work=>Boolean(work&&state.last?.byWork?.[work]?.zone==='industrial'&&!(labor?labor.byWork?.[work]?.zone==='industrial':rows.has(work)));
+}
+function householdLocations(city){
+ return new Map(arr(city?.civic?.lots).filter(v=>v?.type==='residential'&&v.level>0&&v.occupants>0&&Number.isFinite(v.x)&&Number.isFinite(v.y)).slice(0,LIMIT.lots).map(v=>[words(v.id),{id:words(v.id),x:v.x,y:v.y}]));
+}
+function distributeTransition(city,month,cap,candidates,access){
+ const affordable=int(n(city.network?.cash)/TRANSITION_COST,0,0,24),seats=new Map(access?.available||[]);
+ const homes=householdLocations(city),links=new Map(),rows=[],credits=new Map();
+ const eligible=candidates.reduce((s,v)=>s+(homes.has(v.home)?v.count:0),0);
+ const seatCount=[...seats.values()].reduce((s,v)=>s+v,0);
+ let open=Math.min(cap,affordable),enrolled=0;
+ for(const a of candidates.slice().sort((a,b)=>b.experience-a.experience||a.home.localeCompare(b.home)||a.work.localeCompare(b.work))){
+  if(open<=0)break;
+  const home=homes.get(a.home);if(!home)continue;
+  if(!links.has(home.id))links.set(home.id,access?.route(home)||[]);
+  let left=a.count;
+  for(const route of links.get(home.id)){
+   const count=Math.min(open,left,seats.get(route.id)||0);
+   if(!count)continue;
+   open-=count;left-=count;enrolled+=count;
+   seats.set(route.id,seats.get(route.id)-count);
+   credits.set(a.band,(credits.get(a.band)||0)+count);
+   rows.push({home:a.home,work:a.work,school:route.id,x:home.x,y:home.y,count});
+   if(!open||!left)break;
+  }
+ }
+ return {receipt:transitionReceipt({month,cap,eligible,seats:seatCount,enrolled,rows}),credits};
+}
+function compareTransition(s,city,cap,access){
+ if(!TRANSITION_CAPS.includes(cap))return null;
+ const m=Math.max(s.lastMonth,int(city.month))+1,closed=closedIndustry(s,city),before=[];
+ for(const [home,grades] of Object.entries(s.cohorts))for(const grade of GRADES)for(const b of arr(grades[grade])){
+  if(closed(b.work)&&b.experience<LIMIT.experience)before.push({home,work:b.work,count:b.count,experience:b.experience,band:b});
+ }
+ return {current:distributeTransition(city,m,transitionCap(s.transitionCap),before,access).receipt,proposed:distributeTransition(city,m,cap,before,access).receipt};
+}
+function programTransition(s,city,labor,session,verified,access){
+ const cap=transitionCap(s.transitionCap);
+ if(!cap&&!s.transitionHistory?.length)return null;
+ const picks=[],closed=closedIndustry(s,city,labor),busy=new Map();
+ for(const a of verified){
+  const k=mark(a.home,a.grade);busy.set(k,(busy.get(k)||0)+a.count);
+ }
+ for(const [k,g] of session._groups){
+  let size=Math.max(0,Math.min(g.count,actualCount(labor.byHome?.[g.home]?.eligible?.[g.grade]))-(busy.get(k)||0));
+  for(const b of g.bands){
+   const take=Math.min(size,b.count);if(!take)continue;size-=take;
+   if(closed(b.work)&&b.experience<LIMIT.experience)picks.push({home:g.home,work:b.work,count:take,experience:b.experience,band:b});
+  }
+ }
+ return distributeTransition(city,session.month,cap,picks,access);
 }
 function cohort(v){
  const count=actualCount(v?.count);if(!count)return null;
@@ -74,7 +142,10 @@ function adapt(v,m,currentPolicy){
 function normalize(raw,seed='city-careers'){
  const s=create(typeof raw?.seed==='string'?raw.seed:seed);
  if(raw?.version!==1)return s;
- s.policy=policy(raw.policy);s.lastMonth=int(raw.lastMonth);
+ s.policy=policy(raw.policy);s.lastMonth=int(raw.lastMonth);s.transitionCap=transitionCap(raw.transitionCap);
+ const receipts=new Map();
+ for(const v of arr(raw.transitionHistory).slice(-12).map(transitionReceipt).filter(Boolean))if(v.month<=s.lastMonth)receipts.set(v.month,v);
+ s.transitionHistory=[...receipts.values()].sort((a,b)=>a.month-b.month);
  for(const [key,v] of Object.entries(raw.cohorts||{}).slice(0,LIMIT.lots)){
   const k=words(key);if(!k||!v)continue;
   const bands={};let left=LIMIT.people;
@@ -97,7 +168,7 @@ function setPolicy(s,k){
  s.policy=k;return true;
 }
 function report(s){
- return {...(s.last||{month:s.lastMonth,byHome:{},byWork:{},activity:{},totals:{...vals(),meanExperience:0}}),policy:s.policy,settledPolicy:s.last?.policy||null,history:s.history};
+ return {...(s.last||{month:s.lastMonth,byHome:{},byWork:{},activity:{},totals:{...vals(),meanExperience:0}}),policy:s.policy,settledPolicy:s.last?.policy||null,history:s.history,transitionCap:s.transitionCap,transitionHistory:s.transitionHistory};
 }
 function wageFactor(p,r){
  if(p!=='wages')return 1;
@@ -218,7 +289,7 @@ function compact(input){
  kept.push({count,work:'',role:'',experience,tenure:0,idle:0});return kept;
 }
 function increment(o,k,n){o[k]+=n;return o;}
-function advance(s,city,labor,session){
+function advance(s,city,labor,session,opts={}){
  const m=month(city?.month);
  if(m<=s.lastMonth)return {...report(s),noOp:true};
  if(labor?.month!==m||!session||session.month!==m||!(session._groups instanceof Map)||!Array.isArray(session._accepted))
@@ -241,6 +312,7 @@ function advance(s,city,labor,session){
   if(!byWorkMap.has(rec.work))byWorkMap.set(rec.work,{id:rec.work,sector:rec.sector,crew:[],mentors:0});
   const b=byWorkMap.get(rec.work);b.crew.push(rec);b.mentors+=rec.isMentor?count:0;
  }
+ const transition=programTransition(s,city,labor,session,verified,opts.transitionAccess);
  const events=[],sum=vals(),next={},homes={},work={};
  const log=(a,action,count)=>{
   if(count){const q=row({...a,month:m,action,count});if(q)events.push(q);}
@@ -311,7 +383,9 @@ function advance(s,city,labor,session){
   for(const b of g.bands){
    if(!b.count)continue;
    const idle=Math.min(LIMIT.idle,b.work?1:b.idle+1),frozen=idle>=9&&idle%3===0?Math.max(0,b.experience-1):b.experience;
-   spare.push({count:b.count,work:'',role:'',experience:frozen,tenure:0,idle});
+   const trained=Math.min(b.count,transition?.credits.get(b)||0),ordinary=b.count-trained;
+   if(trained)spare.push({count:trained,work:'',role:'',experience:Math.min(LIMIT.experience,frozen+2),tenure:0,idle});
+   if(ordinary)spare.push({count:ordinary,work:'',role:'',experience:frozen,tenure:0,idle});
   }
   let leftover=spread(spare,expected);
   const known=leftover.reduce((n,v)=>n+v.count,0);
@@ -328,7 +402,8 @@ function advance(s,city,labor,session){
  s.cohorts=Object.fromEntries(Object.entries(next).filter(([,v])=>Object.keys(v).length));s.lastMonth=m;
  s.last=adapt({month:m,policy:session.policy,byHome:homes,byWork:work,totals:{...sum,meanExperience:sum.employed?xp/sum.employed:0}},m,s.policy);
  s.history=[...s.history,...events].slice(-LIMIT.history);
+ if(transition)s.transitionHistory=[...(s.transitionHistory||[]),transition.receipt].slice(-12);
  return report(s);
 }
-return {POLICIES,ROLE_LABELS,GRADE_LABELS,LIMIT,create,normalize,setPolicy,requirements,prepare,advance,tick:advance,report};
+return {POLICIES,TRANSITION_CAPS,TRANSITION_COST,setTransitionCap,compareTransition,ROLE_LABELS,GRADE_LABELS,LIMIT,create,normalize,setPolicy,requirements,prepare,advance,tick:advance,report};
 });

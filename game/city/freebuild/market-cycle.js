@@ -21,6 +21,9 @@ const STORAGE={
  equipment:{capacity:31,housing:.10,retail:.30,cargo:11,decay:.012,description:'设备仓位有限，需求较低。'}
 };
 const PRODUCTS=Object.keys(E.PRODUCTS),STORABLE=PRODUCTS.filter(k=>Object.hasOwn(STORAGE,k));
+const LEASE_MAX=120;
+const leaseGood=k=>typeof k==='string'&&Object.hasOwn(STORAGE,k);
+const leaseUnit=k=>Math.max(1,Math.ceil(E.PRODUCTS[k].value*.14));
 const LIMIT={stock:45000,indexMin:.65,indexMax:1.85,quantity:900000,lots:4000,history:24};
 const quantityKeys=['opening','spoiled','availableReserve','reserveUsed','fresh','industryFresh','imports','exports','demand','firmDemand','householdDemand',
  'freshUsed','fulfilled','shortage','stored','overflow','unusedService','closing','capacity'];
@@ -63,17 +66,33 @@ function historyRow(v){
  return {month:gameMonth(v.month),closing:quant(v.closing),spoiled:quant(v.spoiled),shortage:quant(v.shortage),imports:quant(v.imports),
   affordability:houseRow(v).affordability,spending:cents(v.spending),...(Object.keys(productHistory).length?{productHistory}:{})};
 }
+function leaseOrder(v){
+ if(!leaseGood(v?.good)||!Number.isInteger(v?.units)||v.units<1||v.units>LEASE_MAX||!Number.isInteger(v?.month)||v.month<1||v.month>1e9)return null;
+ return {good:v.good,units:v.units,month:v.month};
+}
+function leaseReceipt(v){
+ const order=leaseOrder(v);if(!order)return null;
+ const eligible=Math.min(order.units,count(v.eligible)),used=Math.min(eligible,quant(v.used)),rate=leaseUnit(order.good);
+ return {...order,eligible,used,rate,cost:used>0?Math.ceil(used*rate-1e-8):0};
+}
+function setLease(s,city,good,units){
+ const m=gameMonth(city?.month)+1;
+ if(!Number.isInteger(units)||units<0||units>LEASE_MAX||units>0&&(!leaseGood(good)||m>1e9))return false;
+ s.lease=units?leaseOrder({good,units,month:m}):null;return true;
+}
 function create(seed='city-market'){
- return {version:1,seed:String(seed).slice(0,96),lastMonth:0,stock:{},index:starterPrices(),last:null,history:[]};
+ return {version:1,seed:String(seed).slice(0,96),lastMonth:0,stock:{},index:starterPrices(),last:null,history:[],lease:null,leaseHistory:[]};
 }
 function normalize(raw,seed='city-market'){
  const s=create(typeof raw?.seed==='string'?raw.seed:seed);
  if(raw?.version!==1)return s;
  s.lastMonth=count(raw.lastMonth);s.stock=stockOnly(raw.stock);s.index=acceptPrices(raw.index);
+ const pending=leaseOrder(raw.lease);if(pending&&pending.month>s.lastMonth)s.lease=pending;
+ s.leaseHistory=arr(raw.leaseHistory).slice(-LIMIT.history).map(leaseReceipt).filter(v=>v&&v.month<=s.lastMonth);
  if(s.lastMonth&&raw.last&&typeof raw.last==='object'){
   const products=Object.fromEntries(PRODUCTS.map(k=>[k,marketRow(k,raw.last.products?.[k])]));
   s.last={month:s.lastMonth,elapsed:count(raw.last.elapsed,1),products,totals:cycleTotal(raw.last.totals),households:houseRow(raw.last.households),
-   integrationReady:!!raw.last.integrationReady};
+   integrationReady:!!raw.last.integrationReady,lease:raw.last.lease?.month===s.lastMonth?leaseReceipt(raw.last.lease):null};
  }
  s.history=arr(raw.history).slice(-LIMIT.history).map(historyRow).filter(Boolean);
  return s;
@@ -159,10 +178,13 @@ function newIndex(previous,opening,closing,cap,freshUsed,overflow,demand,shortag
 }
 function settle(s,city,snapshot,opts){
  const ctx=contextFor(s,city),people=householdRules(city,ctx,opts),products={},t=none(quantityKeys),amounts=none(moneyTotals);
- let balance=0,connected=0;
+ let balance=0,connected=0,lease=null;
+ const order=s.lease?.month===ctx.month?leaseOrder(s.lease):null;
  for(const k of PRODUCTS){
   const def=E.PRODUCTS[k],e=snapshot?.products?.[k]||{},stores=own(STORAGE,k);
-  const cap=stores?qty(ctx.capacity[k]):0,opening=stores?qty(ctx.opening[k]):0,loss=stores?qty(ctx.spoiled[k]):0;
+  const normal=stores?qty(ctx.capacity[k]):0,opening=stores?qty(ctx.opening[k]):0,loss=stores?qty(ctx.spoiled[k]):0;
+  const leasing=order?.good===k,extra=leasing?Math.min(order.units,Math.max(0,LIMIT.stock-unquant(normal)),Math.floor(Math.max(0,keep(city.network?.cash))/leaseUnit(k))):0;
+  const cap=normal+qty(extra);
   const spare=opening-loss,fresh=qty(e.output),demand=qty(e.demand);
   const first=Math.min(fresh,demand);
   // Only a wired E evaluator can confirm reserve actually purchased. It
@@ -175,8 +197,12 @@ function settle(s,city,snapshot,opts){
   const surplus=fresh-first-exports,rest=spare-used;
   const closing=stores?Math.min(cap,rest+surplus):0;
   const keptOld=Math.min(rest,closing),stored=closing-keptOld;
+  if(leasing)lease=leaseReceipt({...order,eligible:extra,used:unquant(Math.max(0,closing-normal))});
   const overflow=stores?rest+surplus-closing:0,unused=stores?0:surplus;
-  const previous=ctx.index[k],price=newIndex(previous,opening,closing,cap,first,overflow+unused,demand,shortage,imports,stores);
+  // Only real occupied rental changes price pressure; merely scheduling
+  // empty space cannot make up supply or influence buyers.
+  const priceCap=leasing?normal+Math.max(0,closing-normal):cap;
+  const previous=ctx.index[k],price=newIndex(previous,opening,closing,priceCap,first,overflow+unused,demand,shortage,imports,stores);
   const firmDemand=Math.min(demand,qty(e.firmDemand));
   const householdDemand=Math.min(demand-firmDemand,qty(e.householdDemand));
   const row={opening,spoiled:loss,availableReserve:spare,reserveUsed:used,fresh,industryFresh:Math.min(fresh,qty(opts.supply?.local?.[k])),
@@ -195,12 +221,12 @@ function settle(s,city,snapshot,opts){
  const totals=cycleTotal({...Object.fromEntries(quantityKeys.map(k=>[k,unquant(t[k])])),...amounts,
   stockUtilisation:t.capacity?t.closing/t.capacity:0,physicalBalance:unquant(balance)});
  const households=houseRow({...people.households(),spending:totals.householdSpending});
- return {month:ctx.month,elapsed:ctx.elapsed,products,totals,households,integrationReady:connected===PRODUCTS.length};
+ return {month:ctx.month,elapsed:ctx.elapsed,products,totals,households,integrationReady:connected===PRODUCTS.length,lease};
 }
 function report(s){
  const rows=s.last||{month:s.lastMonth,elapsed:0,products:Object.fromEntries(PRODUCTS.map(k=>[k,marketRow(k)])),
-  totals:cycleTotal(),households:houseRow(),integrationReady:false};
- return {...rows,stock:{...s.stock},prices:Object.fromEntries(PRODUCTS.map(k=>[k,cents(E.PRODUCTS[k].value*s.index[k])])),
+  totals:cycleTotal(),households:houseRow(),integrationReady:false,lease:null};
+ return {...rows,scheduledLease:s.lease,leaseHistory:s.leaseHistory,stock:{...s.stock},prices:Object.fromEntries(PRODUCTS.map(k=>[k,cents(E.PRODUCTS[k].value*s.index[k])])),
   history:s.history};
 }
 function advance(s,city,economySnapshot,opts={}){
@@ -212,11 +238,29 @@ function advance(s,city,economySnapshot,opts={}){
  s.stock=stockOnly(Object.fromEntries(STORABLE.map(k=>[k,r.products[k].closing])));
  s.index=acceptPrices(Object.fromEntries(PRODUCTS.map(k=>[k,r.products[k].priceIndex])));
  s.lastMonth=m;s.last=r;
+ if(r.lease)s.leaseHistory=[...s.leaseHistory,r.lease].slice(-LIMIT.history);
+ if(s.lease?.month<=m)s.lease=null;
  s.history.push(historyRow({month:m,...r.totals,...r.households,productHistory:r.products}));s.history=s.history.slice(-LIMIT.history);
  return report(s);
+}
+function compareLease(s,city,good,units,opts={}){
+ const copy=normalize(s,s.seed);
+ if(!setLease(copy,city,good,units))return null;
+ if(!s.last?.integrationReady)return {observed:false,order:copy.lease,rate:leaseGood(good)?leaseUnit(good):0};
+ const month=gameMonth(city?.month)+1, future={...city,month};
+ const volume=Object.fromEntries(PRODUCTS.map(k=>{
+  const p=s.last.products[k];
+  return [k,{output:p.fresh,demand:p.demand,firmDemand:p.firmDemand,householdDemand:p.householdDemand,imports:p.imports,exports:p.exports,reserveUsed:Math.max(0,p.demand-p.fresh)}];
+ }));
+ const rows=q=>{
+  const p=q.products[good];
+  return p?{closing:p.closing,overflow:p.overflow,shortage:p.shortage,capacity:p.capacity,price:p.price,cost:q.lease?.cost||0,eligible:q.lease?.eligible||0}:null;
+ };
+ const before=settle(s,future,{products:volume},opts),after=settle(copy,future,{products:volume},opts);
+ return {observed:true,baseline:s.lastMonth,month,order:copy.lease,rate:leaseGood(good)?leaseUnit(good):0,before:rows(before),after:rows(after)};
 }
 function preview(s,city,economySnapshot,opts={}){
  return advance(normalize(s,s.seed),city,economySnapshot,opts);
 }
-return {STORAGE,STORABLE,LIMIT,create,normalize,prepare,report,advance,tick:advance,preview};
+return {STORAGE,STORABLE,LIMIT,LEASE_MAX,create,normalize,setLease,compareLease,prepare,report,advance,tick:advance,preview};
 });

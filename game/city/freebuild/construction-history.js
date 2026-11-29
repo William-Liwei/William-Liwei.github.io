@@ -14,10 +14,10 @@ const KEYS=Object.freeze([
  'education.sites','education.next','justice.sites','justice.next','care.sites','care.next','care.assignments',
  'terrain.nodes','terrain.statistics','terrain.revision','industry.modules','industry.next','social.sites','social.next',
  'parks.parks','parks.next','campus.campuses','campus.students','campus.next','signals',
- 'grid.sites','grid.storage','grid.enabled','grid.next','grid.revision','publicWorks.assets','publicWorks.revision'
+ 'grid.sites','grid.storage','grid.enabled','grid.next','grid.revision','publicWorks.assets','publicWorks.revision','roadWorkWindow'
 ]);
 const ALLOWED=new Set(KEYS);
-const DEFAULT_KINDS=Object.freeze(['road','upgrade','erase','junction','bus','polygon','frontage','district','station','track','line','utility',
+const DEFAULT_KINDS=Object.freeze(['road','roadSection','upgrade','erase','junction','bus','polygon','frontage','rezone','district','station','track','line','utility',
  'service','gridLife','worksRepair','active','parking','careBuild','justiceBuild','schoolBuild','parkLife','campusLife','social','industry','earth','signal','batch']);
 const KINDS=new Set(DEFAULT_KINDS);
 const PROTECTED=Object.freeze(['finance','credit','balance','contracts','history','progression','cargo.last','labor.lastMonth',

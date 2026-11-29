@@ -357,7 +357,7 @@ class City3D{
    }
    if(old){
     const underground=sane(p.z,0)<-2&&sane(old.p.z,0)<-2;
-    if(underground){old=next;continue;}
+    if(underground&&!opt.showBelow){old=next;continue;}
     mesh.quad(old.l,old.r,next.r,next.l,shade,up);
     for(const v of ['l','r']){
      const a=old[v],b=next[v],aa=[a[0],a[1],a[2]-thick],bb=[b[0],b[1],b[2]-thick];
@@ -464,6 +464,20 @@ class City3D{
   const binK=(x,y)=>Math.floor(x/44)+':'+Math.floor(y/44);
   const mark=(p,r)=>{if(!xy(p))return;const id=binK(p.x,p.y),arr=bins.get(id)||[];arr.push({x:p.x,y:p.y,r});bins.set(id,arr);};
   const obstruct=(p,r)=>{const ix=Math.floor(p.x/44),iy=Math.floor(p.y/44);for(let dx=-1;dx<=1;dx++)for(let dy=-1;dy<=1;dy++)if((bins.get((ix+dx)+':'+(iy+dy))||[]).some(x=>hypot(x,p)<x.r+r))return true;return false;};
+  if(world.roadCut==='tunnel'){
+   // Leave true below-surface deck geometry visible. The sparse surveyed
+   // surface grid keeps geographic reference without hiding the tunnel.
+   for(let x=0;x<=this.worldWidth;x+=200){
+    const points=Array.from({length:17},(_,i)=>point(x,this.worldHeight*i/16,.35));
+    this.road(mesh,{points},{width:.7,color:'#738f99',lift:.12});
+   }
+   for(let y=0;y<=this.worldHeight;y+=200){
+    const points=Array.from({length:25},(_,i)=>point(this.worldWidth*i/24,y,.35));
+    this.road(mesh,{points},{width:.7,color:'#738f99',lift:.12});
+   }
+   for(const e of edges)this.road(mesh,e,{showBelow:true,detail:true,color:'#87649f'});
+   this.upload('city',mesh);return;
+  }
   const parks=list(world.services).filter(s=>s.type==='park');
   for(const e of edges){
    const width=sane(e.width,N?.crossSection?.(e)?.width||10);
@@ -626,11 +640,12 @@ class City3D{
   for(const s of [...list(world.services),...list(world.transit?.stations),...list(world.parking)])if(s.id===sel.station||s.id===sel.parking||s.id===sel.service||s.id===sel.care||s.id===sel.school||s.id===sel.social)if(xy(s))cylinder(m,s.x,s.y,3.3,this.surface(s),this.surface(s)+22,col,undefined,6,.12);
   for(const g of [...list(opt.batchGhosts),opt.preview].filter(Boolean)){
    const c=g.valid===false?'#e66960':g.highlighted?'#ffe2a2':'#5de2d0',points=list(g.points).filter(xy),paths=list(g.paths);
-   for(const p of paths)outline(list(p.points||p).filter(xy),c,sane(g.width,2.0),false);
+   for(const p of paths){const next=p.purpose==='switchback-next',section=p.purpose==='section-before'?'#92e4ff':p.purpose==='section-after'?'#ffd387':null;outline(list(p.points||p).filter(xy),next?'#b3d6ec':section||c,next?1.4:sane(g.width,2.0),false);}
    for(const strip of list(g.strips))outline(list(strip).filter(xy),c,2.35,false);
    for(const parcel of list(g.parcels))outline(list(parcel).filter(xy),c,1.18,true);
    for(const p of list(g.marks).filter(xy)){const z=lift(p,.6);cylinder(m,p.x,p.y,2.4,z,z+5.5,color(c),undefined,9,.12);}
    for(const p of list(g.impactMarks).filter(xy)){const z=lift(p,.6);cylinder(m,p.x,p.y,4,z,z+9,color('#ff806e'),undefined,10,.12);}
+   for(const p of list(g.gainMarks).filter(xy)){const z=lift(p,.6);cylinder(m,p.x,p.y,4,z,z+9,color('#3fc391'),undefined,10,.12);}
    if(points.length>=2){
     outline(points,c,clamp(sane(g.width,2.25),1,30),!!g.closed);
     if(g.arrow){
@@ -736,8 +751,8 @@ class City3D{
   gl.clearColor(...this.haze,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.useProgram(sh.p);
   gl.uniformMatrix4fv(sh.mat,false,m);gl.uniform3fv(sh.eye,b.eye);gl.uniform3fv(sh.haze,this.haze);
   gl.uniform1f(sh.time,(sane(clock,0)/1000)%600);
-  gl.uniform1f(sh.water,0);this.draw(this.meshes.ground);this.draw(this.meshes.city);
-  gl.uniform1f(sh.water,1);this.draw(this.meshes.water);
+  gl.uniform1f(sh.water,0);if(world.roadCut!=='tunnel')this.draw(this.meshes.ground);this.draw(this.meshes.city);
+  gl.uniform1f(sh.water,1);if(world.roadCut!=='tunnel')this.draw(this.meshes.water);
   gl.uniform1f(sh.water,0);this.draw(this.meshes.over);this.draw(this.meshes.actors);
   return true;
  }

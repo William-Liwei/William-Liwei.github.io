@@ -8,7 +8,7 @@
   const enqueue=(at,run,priority=1)=>events.push({at,run,priority,order:order++});
   for(const l of lines){
    if(!l?.id||routes.has(l.id)||!['bus','metro'].includes(l.mode)||!Array.isArray(l.stops)||l.stops.length<2||new Set(l.stops).size!==l.stops.length||!Array.isArray(l.ride)||l.ride.length!==l.stops.length-1||!l.ride.every(x=>valid(x)&&x>0)||!Number.isInteger(l.capacity)||l.capacity<1)continue;
-   routes.set(l.id,l);
+   routes.set(l.id,{...l,holds:l.ride.map((duration,i)=>i&&valid(l.holds?.[i])?Math.min(8,l.holds[i],Math.max(0,duration-.25)):0),noBoard:Array.isArray(l.noBoard)?[...l.noBoard]:[]});
   }
   for(const t of transfers)if(t?.from&&t.to&&valid(t.seconds))links.set(JSON.stringify([t.from,t.to]),t.seconds);
   function routeLegs(input){
@@ -16,7 +16,7 @@
    const result=[];
    for(const q of input){
     const l=routes.get(q.line),from=l?.stops.indexOf(q.from),to=l?.stops.indexOf(q.to);
-    if(!l||from<0||to<=from)return null;
+    if(!l||from<0||to<=from||l.noBoard.includes(q.from))return null;
     const previous=result.at(-1),link=previous?(previous.to===q.from?0:links.get(JSON.stringify([previous.to,q.from]))):0;
     if(link===undefined)return null;
     result.push({line:l.id,from:q.from,to:q.to,link});
@@ -50,16 +50,18 @@
    r.state='approach';r.parts.drive=drive;r.parts.park=Math.max(0,at-r.start-drive);r.parts.walk=r.walk;
    enqueue(at+r.walk,t=>wait(r,t));return true;
   }
-  function serve(l,v,stop,at){
-   for(let k=v.on.length-1;k>=0;k--){
+  function serve(l,v,stop,at,phase='both'){
+   if(phase!=='board')for(let k=v.on.length-1;k>=0;k--){
     const r=v.on[k],q=r.legs[r.index];if(q.to!==stop)continue;
     v.on.splice(k,1);r.parts.ride+=at-r.boarded;r.index++;
     if(r.index===r.legs.length){r.state='egress';r.parts.walk+=r.lastWalk;enqueue(at+r.lastWalk,t=>end(r,true,t));}
     else{const links=r.legs[r.index].link;r.state='walking';changes++;r.parts.transfer+=links;enqueue(at+links,t=>wait(r,t));}
    }
+   if(phase==='alight')return;
    const key=JSON.stringify([l.id,stop]),queue=queues.get(key)||[],keep=[];
    for(const r of queue){
     if(r.state!=='waiting')continue;
+    if(l.noBoard.includes(stop)){keep.push(r);continue;}
     if(v.on.length>=v.capacity){r.missed++;missed++;keep.push(r);continue;}
     r.state='onboard';r.parts.wait+=at-r.ready;r.boarded=at;v.on.push(r);boards++;
    }
@@ -70,7 +72,10 @@
    const l=routes.get(lineId);if(!l||!valid(firstAt)||firstAt<time)return false;
    const v={line:l.id,on:[],capacity:l.capacity};let scheduled=firstAt;
    for(const [i,stop] of l.stops.entries()){
-    enqueue(scheduled,at=>serve(l,v,stop,at),2);scheduled+=l.ride[i]||0;
+    const hold=l.holds?.[i]||0;
+    if(hold){enqueue(scheduled,at=>serve(l,v,stop,at,'alight'),2);enqueue(scheduled+hold,at=>serve(l,v,stop,at,'board'),2);}
+    else enqueue(scheduled,at=>serve(l,v,stop,at),2);
+    scheduled+=l.ride[i]||0;
    }
    return true;
   }
@@ -104,7 +109,12 @@
    return {time,finished,failed,missed,boards,changes,total,state,
     waiting:[...queues].map(([key,list])=>({stop:JSON.parse(key),count:list.filter(r=>r.state==='waiting').length})).filter(x=>x.count)};
   }
-  return {submit,parked,arrived,departure,visit,step,stats,now:()=>time};
+  function setBoardGate(id,stop,closed){
+   const l=routes.get(id),i=l?.stops.indexOf(stop)??-1;
+   if(!l||i<0||i>=l.stops.length-1)return false;
+   l.noBoard=closed?[...new Set([...l.noBoard,stop])]:l.noBoard.filter(s=>s!==stop);return true;
+  }
+  return {submit,parked,arrived,departure,visit,setBoardGate,step,stats,now:()=>time};
  }
  return {create};
 });

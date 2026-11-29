@@ -39,9 +39,12 @@ const schools=c=>arr(c?.education?.sites).filter(s=>s&&s.type==='university'&&ei
 const wetOf=o=>typeof o.water==='function'?o.water:N.water;
 const landOf=o=>typeof o.land==='function'?o.land:typeof o.isBuildable==='function'?o.isBuildable:v=>valid(v);
 const noStaff=()=>({vocational:0,university:0}),nStaff=v=>int(v?.vocational)+int(v?.university);
-const keys=['enrolled','graduates','specializedGraduates','beds','bedsUsed','bonus','rangeBonus','staff','jobs','income','expense','research'];
+const keys=['enrolled','graduates','specializedGraduates','beds','bedsUsed','bonus','rangeBonus','staff','jobs','income','expense','research','commissionIncome','commissionPoints'];
+const COMMISSION=Object.freeze({pointsPerFirm:3,cityCap:12,unitPrice:90,history:520});
+const COMMISSION_REASON=Object.freeze({off:'未承接',output:'没有完成该专业研究',partner:'没有正常运营的本地雇主',full:'本地委托额已由其他校区用完',paid:'已有付费交付'});
+const discipline=v=>typeof v==='string'&&own(DISCIPLINES,v)?v:'off';
 function create(seed='city-campus'){
- return {version:1,seed:String(seed).slice(0,96),next:1,lastMonth:0,points:0,campuses:[],students:[],alumni:{},last:null,history:[]};
+ return {version:1,seed:String(seed).slice(0,96),next:1,lastMonth:0,points:0,campuses:[],students:[],alumni:{},last:null,history:[],commissionHistory:[]};
 }
 function asset(v){
  if(!valid(v)||!did(v.districtId)||!own(ASSETS,v.type)||!aid(v.id))return null;
@@ -59,10 +62,10 @@ function cohort(v){
 }
 function campusRow(v){
  if(!v||!did(v.id)||!eid(v.siteId)||!valid(v.focus)||!Array.isArray(v.points)||v.points.length<3||v.points.length>48||!v.points.every(valid))return null;
- const points=v.points.map(q=>({x:q.x,y:q.y})),t=read(keys,v);
+ const points=v.points.map(q=>({x:q.x,y:q.y})),t=read(keys,v),commission=commissionRow(v.commission);
  return {id:id(v.id),type:'university',siteId:id(v.siteId),focus:{x:v.focus.x,y:v.focus.y},points,box:bbox(points),budget:fund(v.budget),...t,net:t.income-t.expense,
   active:!!v.active,reason:own(REASONS,v.reason)?v.reason:'hub',
-  byProgram:read(programs,v.byProgram),byDegree:read(KEYS,v.byDegree),researchByDiscipline:read(KEYS,v.researchByDiscipline),
+  byProgram:read(programs,v.byProgram),byDegree:read(KEYS,v.byDegree),researchByDiscipline:read(KEYS,v.researchByDiscipline),...(commission?.districtId===v.id?{commission}:{}),
   assets:arr(v.assets).slice(0,LIMIT.perCampus).map(stats).filter(Boolean)};
 }
 function sums(v){
@@ -71,6 +74,13 @@ function sums(v){
 function history(v){
  if(!v||!Number.isFinite(v.month))return null;
  return {month:cal(v.month),enrolled:int(v.enrolled),graduates:int(v.graduates),specializedGraduates:int(v.specializedGraduates),research:int(v.research),net:int(v.net,0,-1e9)};
+}
+function commissionRow(v){
+ if(!v||!did(v.districtId)||!Number.isFinite(v.month)||v.month<1||discipline(v.discipline)==='off')return null;
+ const available=int(v.available,0,0,COMMISSION.cityCap),produced=int(v.produced),points=int(v.points,0,0,Math.min(available,produced));
+ return {month:cal(v.month),districtId:id(v.districtId),discipline:v.discipline,partners:int(v.partners,0,0,4000),
+  produced,available,points,income:points*COMMISSION.unitPrice,
+  reason:typeof v.reason==='string'&&own(COMMISSION_REASON,v.reason)?v.reason:(points?'paid':'output')};
 }
 function restoreLast(v,month){
  if(!v||typeof v!=='object')return null;
@@ -89,7 +99,7 @@ function normalize(raw,seed='city-campus'){
  for(const v of arr(raw.campuses).slice(0,LIMIT.campuses)){
   if(!v||!did(v.districtId)||!eid(v.siteId)||ids.has(v.districtId)||sites.has(v.siteId))continue;
   ids.add(v.districtId);sites.add(v.siteId);
-  const c={id:v.districtId,districtId:v.districtId,siteId:v.siteId,budget:fund(v.budget),assets:[]};
+  const c={id:v.districtId,districtId:v.districtId,siteId:v.siteId,budget:fund(v.budget),commission:discipline(v.commission),assets:[]};
   for(const x of arr(v.assets).slice(0,LIMIT.perCampus)){
    const a=asset({...x,districtId:c.id});if(!a||objects.has(a.id)||assets>=LIMIT.assets)continue;
    c.assets.push(a);objects.add(a.id);assets++;s.next=Math.max(s.next,+a.id.slice(6)+1);
@@ -106,6 +116,7 @@ function normalize(raw,seed='city-campus'){
  s.alumni=Object.fromEntries(Object.entries(raw.alumni||{}).slice(0,LIMIT.homes).filter(([k])=>id(k)).map(([k,v])=>[id(k),read(KEYS,v,LIMIT.people)]));
  s.last=s.lastMonth?restoreLast(raw.last,s.lastMonth):null;
  s.history=arr(raw.history).slice(-LIMIT.history).map(history).filter(Boolean);
+ s.commissionHistory=arr(raw.commissionHistory).slice(-COMMISSION.history).map(commissionRow).filter(v=>v&&v.month<=s.lastMonth);
  return s;
 }
 const campusOf=(s,v)=>s.campuses.find(c=>c.districtId===id(v));
@@ -113,7 +124,7 @@ function adopt(s,city,districtId,siteId){
  const z=zones(city).find(v=>v.id===id(districtId)),available=schools(city).filter(v=>z&&D.inPolygon(v,z.points)&&!s.campuses.some(c=>c.siteId===v.id));
  const hub=siteId?available.find(v=>v.id===id(siteId)):available[0];
  if(!z||!hub||s.campuses.length>=LIMIT.campuses||campusOf(s,z.id))return null;
- const c={id:z.id,districtId:z.id,siteId:hub.id,budget:100,assets:[]};s.campuses.push(c);return c;
+ const c={id:z.id,districtId:z.id,siteId:hub.id,budget:100,commission:'off',assets:[]};s.campuses.push(c);return c;
 }
 function release(s,v){
  const c=campusOf(s,v);if(!c||c.assets.length)return false;
@@ -125,6 +136,11 @@ function remove(s,v){
 }
 function setBudget(s,v,value){
  const c=campusOf(s,v);if(!c||!Number.isFinite(value))return false;c.budget=fund(value);return true;
+}
+function setCommission(s,districtId,kind){
+ const c=campusOf(s,districtId);
+ if(!c||typeof kind!=='string'||kind!=='off'&&!own(DISCIPLINES,kind))return false;
+ c.commission=kind;return true;
 }
 function plan(s,city,data={},opts={}){
  const c=campusOf(s,data.districtId),z=zones(city).find(v=>v.id===id(data.districtId)),kind=data.type;
@@ -282,6 +298,50 @@ function industryDemand(city,labor){
  }
  return d;
 }
+function commissionPool(city,labor){
+ const firms=base(KEYS),remain=base(KEYS);
+ if(labor?.month===city.month){
+  const seen=new Set();
+  for(const l of arr(city.civic?.lots).slice(0,4000)){
+   const id2=id(l?.id);
+   if(!id2||seen.has(id2)||num(l.level)<1||!own(labor.byWork||{},id2))continue;
+   seen.add(id2);
+   const w=labor.byWork[id2],k=E.sector(l)?.id;
+   if(w?.sector!==k||int(w.employees)<1)continue;
+   for(const code of KEYS)if(DISCIPLINES[code].sectors.includes(k))firms[code]++;
+  }
+ }
+ for(const k of KEYS)remain[k]=Math.min(COMMISSION.cityCap,firms[k]*COMMISSION.pointsPerFirm);
+ return {firms,remain};
+}
+function useCommission(month,districtId,kind,output,pool){
+ const partners=pool.firms[kind],available=pool.remain[kind],produced=int(output);
+ const points=Math.min(available,produced);
+ pool.remain[kind]-=points;
+ return {month,districtId,discipline:kind,partners,produced,available,points,income:points*COMMISSION.unitPrice,
+  reason:points?'paid':!partners?'partner':!available?'full':'output'};
+}
+function quoteCommission(s,city,districtId,kind,opts={}){
+ if(typeof kind!=='string'||kind!=='off'&&!own(DISCIPLINES,kind)||!campusOf(s,districtId))return null;
+ const frame=learning(s,city,opts),labor=opts.labor||city.labor?.last;
+ function compare(candidate){
+  const pool=commissionPool(city,labor);
+  for(const f of frame.layouts){
+   const chosen=f.c.id===districtId?candidate:discipline(f.c.commission);
+   const past=s.last?.districts?.[f.c.id];
+   const ready=f.open&&f.assets.some(a=>a.type==='lab'&&a.active);
+   if(chosen==='off'){
+    if(f.c.id===districtId)return {discipline:'off',partners:0,available:0,produced:0,points:0,income:0,reason:'off',ready};
+    continue;
+   }
+   const q=useCommission(city.month+1,f.c.id,chosen,ready?past?.researchByDiscipline?.[chosen]:0,pool);
+   if(f.c.id===districtId)return {...q,ready};
+  }
+  return null;
+ }
+ const original=compare(discipline(campusOf(s,districtId).commission)),proposed=compare(kind);
+ return original&&proposed?{original,proposed,baselineMonth:s.lastMonth}:null;
+}
 function staffing(city,opts,session){
  const labor=opts.labor||city.labor?.last,ind=opts.industry||city.industry?.last,social=opts.social||city.social?.last,m=session.month;
  const exact=labor?.month===m&&(!(city.industry?.modules?.length)||ind?.month===m)&&(!(city.social?.sites?.some(s=>s.type==='research'))||social?.month===m);
@@ -390,6 +450,7 @@ function nowRows(s,city,opts){
   const old=s.last?.districts?.[f.c.id],p=f.profile,prior=new Map(arr(old?.assets).map(a=>[a.id,a]));
   const assets=f.assets.map(a=>{const b=prior.get(a.id);return b&&a.connected&&f.open?{...a,staff:b.staff,enrolled:b.enrolled,bedsUsed:b.bedsUsed,research:b.research}:a;});
   const next=campusRow({...old,id:f.c.id,siteId:f.c.siteId,budget:f.c.budget,points:f.z.points,focus:f.focus,expense:f.expense,
+   income:Math.max(0,int(old?.income)-int(old?.commissionIncome)),commissionIncome:0,commissionPoints:0,commission:null,
    assets,bonus:p.bonus,rangeBonus:p.rangeBonus,beds:p.beds,active:f.open,reason:!f.hub?'hub':!f.open?'funding':old?.reason||'staff'});
   districts[next.id]=next;
  }
@@ -401,7 +462,7 @@ function nowRows(s,city,opts){
 function report(s,city,opts={}){
  const blank={month:s.lastMonth,districts:{},totals:sums(),degrees:base(KEYS),industryDemand:base(KEYS),
   activity:{},byWork:{},benefitsByLot:{},staffedByHome:{}};
- return {...(city?nowRows(s,city,opts):s.last||blank),points:s.points,campuses:s.campuses,history:s.history};
+ return {...(city?nowRows(s,city,opts):s.last||blank),points:s.points,campuses:s.campuses,history:s.history,commissionHistory:s.commissionHistory};
 }
 function advance(s,city,opts={},session){
  const month=cal(city?.month);
@@ -410,7 +471,7 @@ function advance(s,city,opts={},session){
  if(edu?.month!==month||session?.month!==month||!(session._observed instanceof Map))
   return {...report(s),noOp:true,reason:'需要同月真实高校考勤记录'};
  const labor=opts.labor||city.labor?.last,staffedByHome=staffing(city,opts,session),demand=industryDemand(city,labor);
- const districts={},graduates=base(KEYS),received=[],homeLeft=homeCaps(edu,v=>v?.enrolled),
+ const districts={},graduates=base(KEYS),received=[],commissions=[],pool=s.campuses.some(v=>discipline(v.commission)!=='off')?commissionPool(city,labor):null,homeLeft=homeCaps(edu,v=>v?.enrolled),
   prior=new Map(),benefits={};
  for(const v of s.students){
   const key=v.siteId+'|'+v.lotId;
@@ -486,7 +547,13 @@ function advance(s,city,opts={},session){
     }
    }else if(def.kind==='support')a.enrolled=Math.min(a.capacity,t.enrolled);
   }
-  t.income=active&&t.staff?t.enrolled*3:0; // supplementary campus fees, not Q funding again
+   t.income=active&&t.staff?t.enrolled*3:0; // supplementary campus fees, not Q funding again
+  const kind=discipline(f.c.commission);
+  if(kind!=='off'&&pool){
+   const receipt=useCommission(month,f.c.id,kind,t.researchByDiscipline[kind],pool);
+   t.commissionPoints=receipt.points;t.commissionIncome=receipt.income;t.commission=receipt;t.income+=receipt.income;
+   commissions.push(receipt);
+  }
   if(t.enrolled&&active)t.reason=t.staff?'active':'staff';
   else if(t.active&&!t.staff)t.reason='staff';
   const row=campusRow(t);districts[row.id]=row;
@@ -495,7 +562,8 @@ function advance(s,city,opts={},session){
  const current=economyEffects(s.alumni,labor,month),sum=base(keys);
  for(const r of Object.values(districts))for(const k of keys)sum[k]+=r[k];
  const totals=sums({...sum,campuses:Object.keys(districts).length});
- s.points=Math.min(1e9,s.points+totals.research);s.lastMonth=month;
+ s.points=Math.min(1e9,s.points+Math.max(0,totals.research-totals.commissionPoints));s.lastMonth=month;
+ s.commissionHistory=[...s.commissionHistory,...commissions].slice(-COMMISSION.history);
  s.last=restoreLast({month,districts,totals,degrees:graduates,industryDemand:demand,benefitsByLot:benefits,staffedByHome,...current},month);
  s.history.push(history({month,...totals}));s.history=s.history.slice(-LIMIT.history);
  return report(s);
@@ -515,5 +583,5 @@ function merge(base,campus){
  }
  return {...base,districts,total:t,totals:t,airportBoost:base?.airportBoost||{}};
 }
-return {ASSETS,DISCIPLINES,REASONS,LIMIT,create,normalize,adopt,release,plan,add,remove,setBudget,prepare,advance,tick:advance,report,sample,merge};
+return {ASSETS,DISCIPLINES,REASONS,LIMIT,COMMISSION,COMMISSION_REASON,create,normalize,adopt,release,plan,add,remove,setBudget,setCommission,quoteCommission,prepare,advance,tick:advance,report,sample,merge};
 });

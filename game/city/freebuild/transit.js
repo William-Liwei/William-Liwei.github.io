@@ -184,7 +184,7 @@ function dijkstraTree(g,a,b,accept=()=>true){
  while(heap.length){
   const [d,k]=pop();if(d!==scores.get(k))continue;if(k===b)break;
   for(const e of g[k]||[]){
-   if(!accept(e))continue;const n=e.to,d2=d+e.w;
+   if(!accept(e,k))continue;const n=e.to,d2=d+e.w;
    if(d2<(scores.get(n)??Infinity)){scores.set(n,d2);back.set(n,{edge:e,from:k});push([d2,n]);}
   }
  }
@@ -339,10 +339,27 @@ function normalize(raw,options={}){
  state.next=Math.max(1,...[...ids].map(id=>parseInt(id.slice(1),10)+1),Number.isSafeInteger(raw.next)&&raw.next>0&&raw.next<1e9?raw.next:1);
  return state;
 }
-function stationDemand(byStation,stationIds,civic,freight){
+const PASSENGER_QUOTA=Object.freeze({inbound:60,outbound:122});
+const PASSENGER_GATE_IDS=Object.freeze(['@rail-west','@rail-east','@air-northwest','@air-southeast']);
+function passengerQuota(raw){
+ const read=(k)=>Number.isInteger(raw?.[k])?clamp(raw[k],0,PASSENGER_QUOTA[k]):PASSENGER_QUOTA[k];
+ return {inbound:read('inbound'),outbound:read('outbound')};
+}
+function normalizePassengerQuotas(raw){
+ const out={};
+ for(const k of PASSENGER_GATE_IDS){
+  const q=passengerQuota(raw?.[k]);
+  if(q.inbound!==PASSENGER_QUOTA.inbound||q.outbound!==PASSENGER_QUOTA.outbound)out[k]=q;
+ }
+ return out;
+}
+function stationDemand(byStation,stationIds,civic,freight,quotas){
  const ids=[...stationIds].filter(id=>!byStation.get(id).external);
  const assigned=new Map([...stationIds].map(id=>[id,{supply:0,demand:0}]));
- for(const id of stationIds)if(byStation.get(id).external){assigned.set(id,{supply:freight?95:60,demand:freight?190:122});}
+ for(const id of stationIds)if(byStation.get(id).external){
+  const q=quotas?.[id]||PASSENGER_QUOTA;
+  assigned.set(id,{supply:freight?95:q.inbound,demand:freight?190:q.outbound});
+ }
  for(const l of civic?.lots||[]){
   if(!l||l.level<=0||!finite(l.occupants)||l.occupants<=.2)continue;
   let winner=null,distance=Infinity;
@@ -354,7 +371,7 @@ function stationDemand(byStation,stationIds,civic,freight){
  }
  return assigned;
 }
-function allocate(lines,setup,civic,freight){
+function allocate(lines,setup,civic,freight,quotas){
  const graph=Object.create(null),stationIds=new Set(),eligible=lines.filter(l=>l.valid&&(freight?l.freightCapacity>0:l.passengerEnabled&&!MODES[l.mode].freightOnly));
  for(const l of eligible){
   for(const p of l.points)stationIds.add(p.id);
@@ -370,13 +387,13 @@ function allocate(lines,setup,civic,freight){
   const w=d/(freight?30:24)+(freight?1.0:.54);
   (graph[a.id]??=[]).push({to:b.id,w,transfer:true});(graph[b.id]??=[]).push({to:a.id,w,transfer:true});
  }
- const d=stationDemand(setup.byStation,stationIds,civic,freight),out=Object.create(null),regional=new Map(),
+ const d=stationDemand(setup.byStation,stationIds,civic,freight,quotas),out=Object.create(null),regional=new Map(),
   remaining=new Map(eligible.map(l=>[l.id,freight?l.freightCapacity:l.capacity]));
  const origins=[...d].filter(([,o])=>o.supply>=.6).sort((a,b)=>b[1].supply-a[1].supply).slice(0,35);
  const destinations=[...d].filter(([,o])=>o.demand>=.6).sort((a,b)=>b[1].demand-a[1].demand).slice(0,42);
  let intra=0,outbound=0,inbound=0,transfers=0;
  for(const [a,stock] of origins){
-  const old=setup.byStation.get(a),choices=[],tree=dijkstraTree(graph,a,undefined,e=>!e.line||(remaining.get(e.line)||0)>0);
+  const old=setup.byStation.get(a),choices=[],tree=dijkstraTree(graph,a,undefined,(e,from)=>(freight||from===a||!setup.byStation.get(from)?.external)&&(!e.line||(remaining.get(e.line)||0)>0));
   for(const [b,needs] of destinations){
    if(a===b||needs.demand<.6)continue;
    const dest=setup.byStation.get(b);if(old.external&&dest.external)continue;
@@ -419,12 +436,14 @@ function evaluate(state,civic,options={}){
   const support=p.valid&&state.stations.some(s=>s.type==='cargoYard'&&p.points.some(q=>!q.external&&dist(q,s)<115)&&stationAccess(s,o));
   const expansion=p.valid&&m.air?Math.max(0,...p.points.filter(s=>!s.external).map(s=>clamp(+o.airportBoost?.[s.id]||0,0,.35))):0;
   const boost=1+.20*Math.min(m.track?2:3,Math.max(0,p.depots-(m.track?1:0)))+expansion;
+  const passengerPermit=line.mode==='rail'&&typeof o.passengerRailPermit==='function'&&o.passengerRailPermit(line)===true;
   const facilityCost=p.valid?Math.ceil(m.upkeep+length*(m.air ? .82 : m.water ? .36 : .22)):Math.round(m.upkeep*.18);
-  models.push({...line,...p,points:p.points||line.stops.map(id=>setup.byStation.get(id)).filter(Boolean),length,freightEnabled:line.mode!=='rail'||o.railCargo!==false,passengerEnabled:line.mode!=='rail'||o.railPassenger!==false,capacity:p.valid?Math.round(m.capacity*boost):0,
+  models.push({...line,...p,points:p.points||line.stops.map(id=>setup.byStation.get(id)).filter(Boolean),length,freightEnabled:line.mode!=='rail'||o.railCargo!==false,passengerEnabled:line.mode!=='rail'||o.railPassenger!==false||passengerPermit,capacity:p.valid?Math.round(m.capacity*boost):0,
     freightCapacity:p.valid&&(line.mode!=='rail'||o.railCargo!==false)?Math.round((m.freightOnly?m.capacity:m.freight||0)*boost*(support?1.25:1)):0,
     passengers:0,cargo:0,income:0,expense:facilityCost,net:0,color:m.color});
  }
- const passenger=allocate(models,setup,civic,false),goods=allocate(models,setup,civic,true),
+ const passengerQuotas=normalizePassengerQuotas(o.passengerQuotas);
+ const passenger=allocate(models,setup,civic,false,passengerQuotas),goods=allocate(models,setup,civic,true),
  total={passengers:passenger.intra+passenger.inbound+passenger.outbound,cargo:goods.intra+goods.inbound+goods.outbound,income:0,expense:0,net:0,
  inbound:passenger.inbound,outbound:passenger.outbound,localPassengers:passenger.intra,transfers:passenger.transfers,
  cargoIn:goods.inbound,cargoOut:goods.outbound,localCargo:goods.intra,validLines:0};
@@ -438,7 +457,7 @@ function evaluate(state,civic,options={}){
   if(l.valid){let s=0;l.distances=l.path.map((p,i)=>{if(i)s+=dist(p,l.path[i-1]);return s});}
  }
  total.net=total.income-total.expense;
- return {lines:Object.fromEntries(models.map(l=>[l.id,l])),total,totals:total,regionalJourneys:passenger.regional,gates:setup.gates};
+ return {lines:Object.fromEntries(models.map(l=>[l.id,l])),total,totals:total,regionalJourneys:passenger.regional,gates:setup.gates,passengerQuotas};
 }
 function interpolatePath(path,cumulative,x){
  let a=1,b=path.length-1;
@@ -460,5 +479,5 @@ function agents(metrics,timeMs){
  }
  return out;
 }
-return {MODES,FACILITIES,create,normalize,describeLines,addStation,addTrack,addLine,remove,gates,stopOptions,waterRoute,evaluate,agents};
+return {MODES,FACILITIES,create,normalize,describeLines,addStation,addTrack,addLine,remove,gates,stopOptions,waterRoute,evaluate,agents,PASSENGER_QUOTA,PASSENGER_GATE_IDS,passengerQuota,normalizePassengerQuotas};
 });

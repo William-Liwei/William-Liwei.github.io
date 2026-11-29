@@ -1,6 +1,6 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>城市蓝图 · 自由路网</title><meta name="game-version" content="2.1.0"><link rel="stylesheet" href="studio.css?v=0f490cf9"></head>
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>城市蓝图 · 自由路网</title><meta name="game-version" content="2.1.0"><link rel="stylesheet" href="studio.css?v=ae11a112"></head>
 <body>
-<script src="transit-impact.js?v=0f490cf9"></script>
+<script src="transit-impact.js?v=ae11a112"></script>
 <header><div class="brand"><span class="logo">▤</span><div><h1>城市蓝图</h1><p>自由路网 · 一河两岸</p></div></div><div class="kpis"><div><small>市库</small><strong id="cash">—</strong><button id="cash-runway" hidden type="button"></button></div><div><small>人口</small><strong id="pop">—</strong></div><div><small>就业岗位</small><strong id="jobs">—</strong></div><div><small>月度结余</small><strong id="net">—</strong></div></div><div class="head-actions"><button id="hall" aria-haspopup="dialog" title="暂停菜单（Esc）">菜单</button><button id="step">推进一月</button><button id="auto" aria-label="自动推进月份" aria-pressed="false">▶</button><button id="budget">财政</button><button id="economy">产业</button><button id="files">存档</button></div></header>
 <main>
   <aside class="tools" id="construction-region" tabindex="-1" aria-label="建设台">
@@ -8,16 +8,20 @@
    <div class="tool-finder"><label class="sr-only" for="tool-search">查找建设工具</label><span aria-hidden="true">⌕</span><input id="tool-search" type="search" placeholder="查找道路、分区、设施" autocomplete="off"><span class="search-key" aria-hidden="true">/</span></div><p class="help" id="tool-search-count" role="status" hidden></p>
    <button id="first-city-open" type="button" aria-haspopup="dialog">第一座城 · 开局向导</button>
    <button id="build-catalog-open" type="button" aria-haspopup="dialog">查建筑、比造价</button>
+   <details id="build-pins"><summary>我的建设快捷栏<span id="build-pin-counter"></span></summary><p class="help">固定当前规格。栏内可按 1–6；不会施工，也不会丢掉正在画的草图。</p>
+    <div id="build-pin-list" role="group" aria-label="已固定的建设规格"></div><div class="row"><button id="build-pin-current" type="button">固定当前规格</button><button id="build-pin-edit" type="button" aria-haspopup="dialog">整理快捷栏</button></div>
+    <p id="build-pin-status" class="help" role="status"></p>
+   </details>
    <div id="tools" class="tool-groups" aria-label="分类建设工具">
-<section class="tool-group"><h3>道路与停车</h3><div class="tabs"><button data-tool="road" class="active">道路</button><button data-tool="upgrade">改造</button><button data-tool="junction">路口规则</button><button data-tool="signal">交通信号</button><button data-tool="parking">停车设施</button><button data-tool="active">慢行</button><button data-tool="driveReview">驾车试路</button></div></section>
+<section class="tool-group"><h3>道路与停车</h3><div class="tabs"><button data-tool="road" class="active">道路</button><button data-tool="upgrade">改造</button><button data-tool="roadSection">道路分段</button><button data-tool="junction">路口规则</button><button data-tool="signal">交通信号</button><button data-tool="parking">停车设施</button><button data-tool="active">慢行</button><button data-tool="driveReview">驾车试路</button></div></section>
 <section class="tool-group"><h3>公共交通</h3><div class="tabs"><button data-tool="bus">公交</button><button data-tool="station">枢纽／车库</button><button data-tool="taxiDepot">出租车场</button><button data-tool="track">铺轨</button><button data-tool="line">客货线路</button></div></section>
 <section class="tool-group"><h3>分区与市政</h3><div class="tabs"><button data-tool="frontage">沿街分区</button><button data-tool="earth">整地</button><button data-tool="landTitle">购买地块</button><button data-tool="district">特别分区</button><button data-tool="industry">产业设施</button><button data-tool="parkLife">公园建设</button><button data-tool="service">公共服务</button><button data-tool="schoolBuild">学校</button><button data-tool="campusLife">大学配套</button><button data-tool="justiceBuild">司法与市政</button><button data-tool="careBuild">消防与医疗</button><button data-tool="social">照护与科研</button><button data-tool="utility">水电线路</button><button data-tool="gridLife">水电设施</button></div></section>
-<section class="tool-group"><h3>查看与拆除</h3><div class="tabs"><button data-tool="inspect">查阅</button><button data-tool="survey">地形测量</button><button data-tool="erase">拆除</button></div></section>
+<section class="tool-group"><h3>查看与拆除</h3><div class="tabs"><button data-tool="inspect">查阅</button><button data-tool="survey">地形测量</button><button data-tool="crossing">道路交会剖面</button><button data-tool="erase">拆除</button></div></section>
    </div>
    <section class="edit-strip" aria-label="施工操作"><button id="edit-undo" type="button" title="Ctrl 或 ⌘ + Z">撤销</button><button id="edit-redo" type="button" title="Ctrl 或 ⌘ + Shift + Z">重做</button><span id="edit-label" class="help" aria-live="polite"></span></section>
    <div id="options"></div>
    <div id="tool-help" class="help"></div>
-   <details id="navigation-help"><summary>地图操作与快捷键</summary><p id="navigation-state" class="help" role="status"></p><p class="help">地图上拖动只移动视角；点击才选点或施工。触屏可用双指缩放。</p><p id="navigation-keys" class="help">方向键平移，+／− 缩放，Home 看全图；按住空格临时平移。3D 可用 Q／E 旋转、R／F 调俯仰。</p></details>
+   <details id="navigation-help"><summary>地图操作与快捷键</summary><p id="navigation-state" class="help" role="status"></p><p id="adaptive-map-status" class="help" hidden></p><p class="help">地图上拖动只移动视角；点击才选点或施工。触屏可用双指缩放。</p><p id="navigation-keys" class="help">方向键平移，+／− 缩放，Home 看全图；按住空格临时平移。3D 可用 Q／E 旋转、R／F 调俯仰。</p></details>
    <div id="actions"></div>
   </aside>
   <section class="map-area" id="map-region" aria-label="城市地图" tabindex="-1">
@@ -25,10 +29,20 @@
    <canvas id="map" tabindex="0" aria-label="城市地图" aria-describedby="navigation-state navigation-keys"></canvas>
    <div id="build-guide" hidden></div>
    <section class="scene-panel" aria-label="视图控制">
-     <div class="scene-row"><button id="scene-2d" aria-pressed="true">平面</button><button id="scene-3d" aria-pressed="false">3D</button></div>
+     <div class="scene-row"><button id="scene-2d" aria-pressed="true">平面</button><button id="scene-3d" aria-pressed="false">3D</button><button id="overview-open" type="button" aria-expanded="false" aria-controls="overview-panel">小地图</button><button id="camera-open" type="button" aria-haspopup="dialog" aria-label="打开视角工作台">视角</button></div>
      <div id="scene-orient" hidden><div class="scene-row"><button id="scene-left" title="向左旋转（Q）" aria-label="向左旋转">↶</button><button id="scene-right" title="向右旋转（E）" aria-label="向右旋转">↷</button><button id="scene-up" title="调整俯仰（R）" aria-label="向上调整视角">⌃</button><button id="scene-down" title="调整俯仰（F）" aria-label="向下调整视角">⌄</button></div>
      <div class="scene-row"><button id="scene-orbit" aria-pressed="false" title="触屏拖动旋转而不是平移">单指转向</button></div></div>
+     <div class="scene-row road-band-row"><label>道路剖视 <select id="road-band" aria-label="道路剖视" aria-describedby="road-band-status"><option value="all">全部道路</option><option value="street">地面（−3 至 +4 m）</option><option value="bridge">高架（高于 +4 m）</option><option value="tunnel">地下（低于 −3 m）</option></select></label><button id="road-band-reset" type="button" hidden aria-label="恢复全部道路">恢复</button></div>
+     <p id="road-band-status" class="road-band-status" role="status" hidden></p>
      <p id="scene-help" class="sr-only">平面精确规划 · 可随时切换 3D</p>
+   </section>
+   <section id="overview-panel" hidden aria-label="全城小地图">
+    <div class="overview-head"><strong>全城小地图 · 北↑</strong><button id="overview-close" type="button" aria-label="关闭小地图">收起</button></div>
+    <canvas id="overview-map" width="300" height="200" tabindex="0" aria-label="导航小地图" aria-describedby="overview-instructions overview-status"></canvas>
+    <p id="overview-instructions" class="sr-only">点击移动镜头，拖框缩放。方向键选点，Shift 加大步长，Enter 前往，Escape 收起。</p>
+    <p id="overview-camera"></p><p id="overview-layer"></p>
+    <button id="overview-plan" type="button" aria-pressed="false" disabled>对照当前蓝图</button>
+    <p id="overview-status" class="help" role="status"></p>
    </section>
    <div class="map-meta"><span id="map-name">一河两岸</span><span id="month">第 1 月</span></div>
    <div class="zoom"><button id="zoom-in" title="放大">+</button><button id="zoom-out" title="缩小">−</button><button id="pan" title="锁定平移，防止误施工" aria-label="锁定平移" aria-pressed="false">✥</button><button id="home" title="还原视角" aria-label="还原视角">⌖</button><button id="view-fit" title="适合整张地图" aria-label="适合整张地图">全图</button></div>
@@ -36,7 +50,10 @@
     <strong id="batch-title">批量蓝图</strong><span id="batch-total" role="status"></span>
     <span id="batch-review-note" class="help"></span><div id="batch-transit-impact" class="transit-impact" hidden><strong>整批交通影响</strong><ul></ul></div>
     <details><summary id="batch-detail-summary">查看施工清单</summary><ul id="batch-items"></ul></details>
-    <section id="batch-rollback" hidden aria-labelledby="batch-rollback-text"><p id="batch-rollback-text" role="status"></p><button id="batch-rollback-cancel" type="button">保留计划</button><button id="batch-rollback-apply" type="button">确认撤回</button></section>
+    <div id="batch-compare-start" class="batch-variant-bar" hidden aria-label="备选蓝图"><button id="batch-blank-b" type="button">新建空白备选 B</button><button id="batch-copy-b" type="button">复制当前为备选 B</button></div>
+   <div id="batch-variant-tabs" class="batch-variant-bar" hidden role="group" aria-label="选择编辑的蓝图方案"><button id="batch-variant-a" type="button" aria-pressed="true">方案 A</button><button id="batch-variant-b" type="button" aria-pressed="false">方案 B</button></div>
+   <details id="batch-compare" hidden><summary>对比两套工程方案</summary><div id="batch-compare-rows"></div><p class="help">都从同一已确认城市估算。切换保留各自的绘制和撤回记录。两套方案只保存在当前页面，不会同时施工。</p></details>
+   <section id="batch-rollback" hidden aria-labelledby="batch-rollback-text"><p id="batch-rollback-text" role="status"></p><button id="batch-rollback-cancel" type="button">保留计划</button><button id="batch-rollback-apply" type="button">确认撤回</button></section>
     <div id="batch-operations"><button id="batch-commit">一次施工</button><button id="batch-fit" type="button">定位整批</button><button id="batch-undo">撤回一项</button><button id="batch-redo" type="button">重做一项</button><button id="batch-discard">退出／放弃</button></div>
    </section>
    <section id="plan-review" hidden aria-labelledby="plan-title"><strong id="plan-title">待确认蓝图</strong><p id="plan-cost"></p><div id="plan-transit-impact" class="transit-impact" hidden><strong>结构连通影响</strong><ul></ul></div><p id="plan-flow-result" class="help" role="status" hidden></p><div><button id="plan-flow-estimate" hidden>先跑同城高峰对比</button><button id="plan-apply">确认施工</button><button id="plan-continue-road" type="button" hidden>确认并继续铺路</button><button id="plan-cancel">取消</button></div></section>
@@ -61,11 +78,19 @@
      <div id="service-ops-line-readout" class="help"></div><button type="button" id="service-ops-locate" hidden>在地图定位断点附近</button><button type="button" id="service-bus-repair" hidden>调整道路公交站序</button>
      <label class="field">车辆<select id="service-ops-vehicle"></select></label>
      <label class="field">班次间隔（模拟秒）<input id="service-ops-headway" inputmode="numeric" type="number" min="12" max="300" step="1" required></label>
+     <label id="service-span-wrap" class="field" hidden>轨道发车时段<select id="service-ops-span" aria-describedby="service-span-tip"><option value="all">全时段</option><option value="day">日间 · 0 至 630 秒</option><option value="peak">双峰 · 0–230、410–630 秒</option></select></label>
+     <p id="service-span-tip" class="help" hidden>每 900 模拟秒重复。只限制从始发站新发车，途中车辆仍停靠并载客；车队基准养护不减免。</p>
+     <label id="service-dwell-wrap" class="field" hidden>本地中途站额外开门<select id="service-ops-dwell" aria-describedby="service-dwell-help"><option value="0">0 秒 · 不延长</option><option value="4">4 模拟秒</option><option value="8">8 模拟秒</option></select></label>
+     <p id="service-dwell-help" class="help" hidden>在中途站先下后上。刚到站的乘客可在关门前加入，但仍须有座。延长会占用车辆周转时间；改设后，旧班次按原计划跑完。</p>
      <label class="field">票价（元／人）<input id="service-ops-fare" inputmode="decimal" type="number" min="0" max="25" step=".1" required></label>
+     <label class="field">跨线换乘抵扣（元／人）<input id="service-ops-transfer-rebate" inputmode="decimal" type="number" min="0" max="25" step=".1" required aria-describedby="service-transfer-rebate-tip"></label><p id="service-transfer-rebate-tip" class="help">仅抵扣换乘上这条线路时的票价；首乘与同线转乘不减。票款最低为零。</p>
      <button type="button" id="service-quote-open">预览方案差异</button><button id="service-ops-apply">直接保存</button>
     </details>
+    <details id="bus-charge-panel"><summary>纯电公交与充电车场</summary>
+     <p class="help" id="bus-charge-current"></p><button type="button" id="bus-charge-open" aria-haspopup="dialog">查看车场充电方案</button>
+    </details>
     <details><summary>出租车队</summary>
-     <div id="service-ops-taxi" class="help"></div><label class="field">上车位置<select id="service-taxi-from"></select></label>
+     <div id="service-ops-taxi" class="help"></div><button type="button" id="taxi-fleet-open">管理各车场车辆</button><label class="field">上车位置<select id="service-taxi-from"></select></label>
      <label class="field">下车位置<select id="service-taxi-to"></select></label><button id="service-taxi-probe">呼叫一辆出租车</button>
      <p id="service-taxi-message" class="help" role="status"></p>
     </details>
@@ -73,13 +98,29 @@
      <p class="help" id="service-activity-intro">方向分开统计。尚未出发的样本不计入候车。</p>
      <label class="field">查看方向<select id="service-activity-direction" aria-describedby="service-activity-intro"></select></label>
      <p id="service-activity-vehicles" class="help"></p>
+     <p id="service-activity-dwell" class="help" hidden></p>
+     <button type="button" id="stop-gate-open">调整此方向上客</button>
      <table id="service-activity-table"><caption class="sr-only">所选方向的站点与乘客状态</caption><thead><tr><th scope="col">站点</th><th scope="col">候车</th><th scope="col">接近</th><th scope="col">未出发</th></tr></thead><tbody id="service-activity-stops"></tbody></table>
+    </details>
+    <details id="dispatch-panel"><summary>临时提前发车</summary>
+     <p class="help">仅适用于定时发车的地铁、电车、铁路和轮渡。把一个既定班次提前，不加车辆，不改变其他班次；只服务已经到始发站的乘客。</p>
+     <button id="dispatch-open" type="button" aria-haspopup="dialog">查看及试算提前发车</button>
+     <p id="dispatch-receipt" class="help" role="status"></p>
+    </details>
+    <details id="reserve-panel"><summary>为后续车站留座</summary>
+     <p class="help">为一班定时车辆的本地中途站保留部分座位。不会增开班次；到站即解除限制。只适用于地铁、电车、铁路和轮渡。</p>
+     <button id="reserve-open" type="button" aria-haspopup="dialog">查看下一班留座</button>
+     <p id="reserve-receipt" class="help" role="status"></p>
     </details>
     <details id="service-interchanges"><summary>本线换乘检查</summary>
      <p class="help">从本线下车后，查看其它营运线路的方向与实际步行连接。只统计通勤模型可用的本地站，不是实时到站预报。</p>
      <label class="field">本线到达方向<select id="service-interchange-direction"></select></label>
      <label class="field">本线下车站<select id="service-interchange-station"></select></label>
      <p class="help" id="service-interchange-status" role="status"></p><ul id="service-interchange-results"></ul>
+    </details>
+    <details id="local-fare-panel"><summary>本地公交票价封顶</summary>
+     <p class="help" id="local-fare-current">当前按各线独立收费。</p>
+     <button id="local-fare-open" type="button" aria-haspopup="dialog">试算并调整票价封顶</button>
     </details>
     <details id="service-pressure"><summary>候车压力与实际营收</summary><p id="service-pressure-text" class="help"></p>
 <p id="service-pressure-reason" class="help"></p><button id="service-pressure-focus" type="button" hidden>定位最长候车站点</button>
@@ -93,14 +134,21 @@
    <button id="commute-start">加入一次实测通勤</button> <button id="commute-fast">快进 30 秒</button><p id="commute-note" class="help" aria-live="polite">观察单个样本；不推进月份。</p><p id="commute-totals" class="help"></p><p id="commute-detail" class="help"></p></section>
    <section id="flow-panel" hidden aria-labelledby="flow-title"><h2 id="flow-title">实时车流</h2><label class="field">观测需求<select id="flow-mode"><option value="auto">按时段循环</option><option value="low">固定低峰</option><option value="high">固定高峰</option></select></label><div id="flow-stats"></div><button id="flow-lab-open" aria-haspopup="dialog">车流实验室</button></section>
    <section id="education-panel" hidden aria-labelledby="education-title"><h2 id="education-title">学位与通学</h2><p id="education-status" role="status" class="help"></p>
-   <div id="education-types"></div><p id="education-monthly" class="help"></p><details open><summary>校址与运营经费</summary><div id="education-sites"></div></details></section>
+   <div id="education-types"></div><p id="education-monthly" class="help"></p><details><summary>学位竞争时，谁先入学？</summary>
+   <label class="field">就学阶段<select id="admission-stage"></select></label>
+   <label class="field">新分配学位的顺序<select id="admission-mode"></select></label>
+   <p id="admission-help" class="help"></p><button id="admission-apply">保存下月入学规则</button>
+   <p id="admission-outcome" class="help" role="status"></p>
+   <label class="field">因学位满而候补的住宅<select id="admission-bottleneck"></select></label>
+   <button id="admission-locate">定位住宅</button>
+   </details><details open><summary>校址与运营经费</summary><div id="education-sites"></div></details></section>
    <section id="justice-panel" hidden aria-labelledby="justice-title"><h2 id="justice-title">司法与市政</h2><p id="justice-status" role="status" class="help"></p><div id="justice-queues"></div><p id="justice-results" class="help"></p>
    <details open><summary>案件队列</summary><div id="justice-cases"></div></details>
    <details><summary>市政政策与设施经费</summary><label class="field">政策<select id="justice-policy"></select></label><p id="justice-policy-help" class="help"></p><button id="justice-policy-apply">应用政策</button><div id="justice-sites"></div></details>
    <details><summary>最近流转记录</summary><ul id="justice-log"></ul></details></section>
-   <section id="care-panel" hidden aria-labelledby="care-title"><h2 id="care-title">消防、医疗与社区</h2><p id="care-status" role="status" class="help"></p><p id="care-results" class="help"></p>
+   <section id="care-panel" hidden aria-labelledby="care-title"><h2 id="care-title">消防、医疗与社区</h2><p id="care-status" role="status" class="help"></p><p id="care-results" class="help"></p><button type="button" id="outreach-open" aria-haspopup="dialog">社区预防走访</button>
    <details open><summary>设施与经费</summary><div id="care-sites"></div></details><details open><summary>转诊候床</summary><div id="care-queue"></div></details><details><summary>最近服务记录</summary><ul id="care-log"></ul></details></section>
-   <section id="labor-panel" hidden aria-labelledby="labor-title"><h2 id="labor-title">就业与收入</h2><p id="labor-status" role="status" class="help"></p>
+   <section id="labor-panel" hidden aria-labelledby="labor-title"><h2 id="labor-title">就业与收入</h2><button id="month-map-return" type="button" hidden>回到月结比较并还原视角</button><p id="labor-status" role="status" class="help"></p>
    <details open><summary>收入与税收</summary><div id="labor-ledger"></div><p class="help">工资不是市库收入，财政只收税。企业税调整按原账本差额入账。</p></details>
    <details open><summary>求职为何失败</summary><div id="labor-reasons"></div>
      <label class="field">按原因查看住区<select id="labor-reason-filter"></select></label>
@@ -109,20 +157,26 @@
      <div id="labor-priority-homes"></div></details><details><summary>各产业、岗位与空缺</summary><div id="labor-sectors"></div></details></section>
    <section id="industry-panel" hidden aria-labelledby="industry-title"><h2 id="industry-title">特别产业供应链</h2>
     <p id="industry-health" class="help" role="status"></p><p id="industry-market" class="help"></p>
-    <label class="field">选择产业区<select id="industry-zones"></select></label><div id="industry-row"></div><button type="button" id="industry-chain-open" disabled>查看供应链路线与配方</button>
+    <label class="field">选择产业区<select id="industry-zones"></select></label><div id="industry-row"></div><button type="button" id="industry-chain-open" disabled>查看供应链路线与配方</button><button id="soil-open" type="button" aria-haspopup="dialog">历史土壤与治理</button>
     <details open><summary>区内设施与库存</summary>
        <label class="check"><input type="checkbox" id="industry-filter">只看待处理的设施</label>
        <p id="industry-bottlenecks" class="help" role="status"></p><div id="industry-modules"></div></details>
     <details><summary>调整采集政策</summary><label class="field">经营策略<select id="industry-policy"></select></label>
      <p id="industry-policy-help" class="help"></p><button id="industry-policy-apply">应用采集政策</button></details>
+ <details><summary>仓库原料留存</summary>
+ <p class="help">每座仓库只对原料销售设置留存，不会生成库存或提高仓容。接通的同区加工厂仍能使用留存，成品交付和采集站没有额外限制。</p>
+ <label class="field">每座仓库保留数量（0 关闭）<input id="industry-reserve-floor" type="number" min="0" max="80" step="1" required></label>
+ <p id="industry-reserve-status" class="help" role="status"></p>
+ <div class="dialog-actions"><button id="industry-reserve-preview" type="button">比较出货与供料中断</button><button id="industry-reserve-apply" type="button" disabled>保存下一期留存</button></div>
+ <div id="industry-reserve-comparison"></div><div id="industry-reserve-actual"></div></details>
    </section>
    <section id="wellbeing-panel" hidden aria-labelledby="wellbeing-title"><h2 id="wellbeing-title">满意度与幸福度</h2><p class="help" id="wellbeing-status"></p>
 <div id="wellbeing-summary"></div><label class="field">地图显示<select id="wellbeing-map-score"><option value="satisfaction">当月满意度</option><option value="happiness">长期幸福度</option></select></label>
 <label class="field">优先关注<select id="wellbeing-sort"><option value="short">当月低分</option><option value="long">长期低分</option><option value="exit">迁出压力</option></select></label>
 <label class="field">查看住区<select id="wellbeing-lot"></select></label><button type="button" id="wellbeing-locate">定位住区</button><div id="wellbeing-inspect"></div>
-<details><summary>近八个月趋势</summary><ul id="wellbeing-history"></ul></details>
+<button id="housing-aid-open" type="button" aria-haspopup="dialog">住房负担与补助</button><details><summary>近八个月趋势</summary><ul id="wellbeing-history"></ul></details>
 <p class="help">短期停运会先影响满意度；反复发生才会压低长期幸福度并影响迁居。房租负担用游戏工资和物价估算，不另扣钱。</p></section>
-<section id="social-panel" hidden aria-labelledby="social-title"><h2 id="social-title">市民照护、安置与科研</h2><p id="social-overview" class="help" role="status"></p><div id="social-activity"></div>
+<section id="social-panel" hidden aria-labelledby="social-title"><h2 id="social-title">市民照护、安置与科研</h2><p id="social-overview" class="help" role="status"></p><div id="social-activity"></div><button type="button" id="family-open" aria-haspopup="dialog">托育与照护者返岗</button>
    <details open><summary>设施和经费</summary><div id="social-sites"></div></details>
    <details><summary>安置策略</summary><label class="field">服务优先方式<select id="social-policy"></select></label><p id="social-help" class="help"></p><button id="social-apply">应用策略</button></details>
    <details><summary>最近服务记录</summary><ul id="social-log"></ul></details></section>
@@ -141,23 +195,41 @@
    <details open><summary>科技树</summary><div id="progress-research"></div></details>
    <details id="progress-milestone-details"><summary>早期发展里程碑</summary><ul id="progress-milestones"></ul></details></section>
    <h2>城市经营</h2><div id="summary"></div>
-   <h2>基础设施</h2><div id="regional"></div><button type="button" id="regional-passengers-open" aria-haspopup="dialog">对外客运口岸</button><section id="operations-check" aria-labelledby="operations-title"><header><h2 id="operations-title">城市运营检查</h2><span id="operations-month"></span></header><div id="operations-rows"></div><p class="help">按当前实际路网和服务检查。月结记录不会因拆除而追改。</p></section><section id="report-index" tabindex="-1" aria-label="分类报告"><h2>报告库</h2><section class="report-group"><h3>城市经营</h3><div><button id="systems-open" type="button">联动与对照</button><button id="market-open" type="button">市场账本</button><button id="industry-show" type="button">产业供应链</button><button id="progress-show" type="button">土地与科技</button><button id="lot-growth-open" type="button">地块成长诊断</button><button id="career-open" type="button">职业与薪资</button><button id="labor-show" type="button">就业与收入</button></div></section><section class="report-group"><h3>交通与设施</h3><div><button id="grid-open" type="button">水电与储备</button><button id="works-open" type="button">道路养护与环卫</button><button id="cargo-open" type="button">外贸货运</button><button id="mobility-open" type="button">往返通勤与运力</button><button id="service-ops-show" type="button">公共交通运营</button><button id="transit-directory-open" type="button">线路目录</button><button id="earth-show" type="button">海拔与坡度</button></div></section><section class="report-group"><h3>市民生活</h3><div><button id="park-open" type="button">公园管理</button><button id="wellbeing-show" type="button">满意度与幸福度</button><button id="social-show" type="button">照护与科研</button><button id="care-show" type="button">消防与医疗</button><button id="justice-show" type="button">司法与市政</button><button id="campus-open" type="button">大学管理</button><button id="education-show" type="button">学位与通学</button></div></section></section><h2>城市事件</h2><p id="event-status" class="help"></p>
+   <h2>基础设施</h2><div id="regional"></div><button type="button" id="regional-passengers-open" aria-haspopup="dialog">对外客运口岸</button><section id="operations-check" aria-labelledby="operations-title"><header><h2 id="operations-title">城市运营检查</h2><span id="operations-month"></span></header><div id="operations-rows"></div><p class="help">按当前实际路网和服务检查。月结记录不会因拆除而追改。</p></section><section id="report-index" tabindex="-1" aria-label="分类报告"><h2>报告库</h2><section class="report-group"><h3>城市经营</h3><div><button id="month-review-open" type="button" aria-haspopup="dialog">结算变化</button><button id="systems-open" type="button">联动与对照</button><button id="market-open" type="button">市场账本</button><button id="industry-show" type="button">产业供应链</button><button id="progress-show" type="button">土地与科技</button><button id="lot-growth-open" type="button">地块成长诊断</button><button id="career-open" type="button">职业与薪资</button><button id="labor-show" type="button">就业与收入</button></div></section><section class="report-group"><h3>交通与设施</h3><div><button id="grid-open" type="button">水电与储备</button><button id="works-open" type="button">道路养护与环卫</button><button id="cargo-open" type="button">外贸货运</button><button id="mobility-open" type="button">往返通勤与运力</button><button id="service-ops-show" type="button">公共交通运营</button><button id="transit-directory-open" type="button">线路目录</button><button id="earth-show" type="button">海拔与坡度</button></div></section><section class="report-group"><h3>市民生活</h3><div><button id="park-open" type="button">公园管理</button><button id="wellbeing-show" type="button">满意度与幸福度</button><button id="social-show" type="button">照护与科研</button><button id="care-show" type="button">消防与医疗</button><button id="justice-show" type="button">司法与市政</button><button id="campus-open" type="button">大学管理</button><button id="education-show" type="button">学位与通学</button></div></section></section><h2>城市事件</h2><p id="event-status" class="help"></p>
    <section id="civic-events" aria-label="应急事件台账">
     <button id="civic-show">查看应急图层</button><p id="civic-count" class="help"></p>
     <label class="field">筛选事件<select id="civic-kind"><option value="all">全部</option><option value="fire">火情</option><option value="crime">治安</option><option value="illness">患病</option><option value="death">死亡</option></select></label>
     <div id="civic-event-list" class="help"></div><p id="civic-impact" class="help"></p><p id="civic-capacity" class="help"></p><details><summary>最近处理记录</summary><ul id="civic-event-log"></ul></details>
+    <details id="civic-planning">
+     <summary>应急派遣方案</summary>
+     <p class="help">仅比较当前案件、道路与设施。手动设为优先的事件始终排前；试算不花钱、不推进时间、不加入新事件。</p>
+     <label class="field">响应服务<select id="civic-plan-service"><option value="fire">消防</option><option value="police">治安</option><option value="clinic">医疗与协调</option></select></label>
+     <label class="field">下月派遣规则<select id="civic-plan-rule"><option value="severity">严重度优先</option><option value="deadline">临期优先</option><option value="quick">短任务优先</option></select></label>
+     <p id="civic-plan-history" class="help"></p><div class="actions"><button id="civic-plan-preview" type="button">比较当前与所选方案</button> <button id="civic-plan-save" type="button">应用到下月</button></div>
+     <p id="civic-plan-comparison" class="help" role="status"></p><div id="civic-plan-cases" class="help"></div>
+    </details>
     <div id="civic-drill" hidden><label class="field">沙盒演练<select id="civic-drill-kind"><option value="fire">火情</option><option value="crime">治安</option><option value="illness">患病</option><option value="death">死亡</option></select></label><label class="field">演练严重度<select id="civic-drill-severity"><option value="2">普通</option><option value="3">严重</option></select></label><button id="civic-practice">加入一项演练</button></div>
    </section><h2>市政委托</h2><div id="contracts"></div><h2>月度复盘</h2><div id="history"></div><h2>规划检查</h2><div id="details" class="help">选择查阅并点击道路、建筑或设施。</div>
   </aside>
 </main>
 <nav id="mobile-dock" aria-label="游戏快速导航"><a href="#map-region" aria-label="跳到地图"><span aria-hidden="true">⌖</span>地图</a><a href="#construction-region" aria-label="跳到建设"><span aria-hidden="true">▦</span>建设</a><a href="#reports-region" aria-label="跳到报告"><span aria-hidden="true">◫</span>报告</a></nav>
 <footer><span>v2.1.0 · 独立存档</span><span>拖动只移动 · 空格临时抓手 · Alt 拖动转向 · Ctrl／⌘+Z 撤销</span></footer>
+<dialog id="batch-switch-commit" aria-labelledby="batch-switch-commit-title"><h2 id="batch-switch-commit-title">确认只施工当前方案</h2><p id="batch-switch-commit-text"></p><p id="batch-switch-commit-error" class="help" role="alert"></p><div class="dialog-actions"><button id="batch-switch-commit-cancel" type="button">返回比较</button><button id="batch-switch-commit-apply" type="button">确认施工</button></div></dialog>
 <dialog id="regional-passengers-dialog" aria-labelledby="regional-passengers-title"><div class="flow-header"><h2 id="regional-passengers-title">对外客运口岸</h2><button type="button" id="regional-passengers-close">关闭</button></div>
 <p class="help">这里是当前市况的客运月度推演，不是已乘车或已收票款。容量按全线计，可能已分配给本地乘客；货运另看物流台。</p>
 <label class="field">选择外联口岸<select id="regional-passengers-gate"></select></label>
 <p class="help" id="regional-passengers-status" role="status"></p>
 <button id="regional-passengers-find" type="button">定位地图边界入口</button>
-<ul id="regional-passengers-results"></ul></dialog>
+<ul id="regional-passengers-results"></ul>
+<details id="regional-quota"><summary>调整此口岸的进出配额</summary>
+<p class="help">配额仅限制铁路及航班的对外客运需求；不关停线路、不影响货运及公路客流。未限制时，每月最多考虑 60 名入城、122 名出城；乘客数量还取决于需求和剩余座位。</p>
+<label class="field">入城需求上限<input id="regional-quota-inbound" type="number" inputmode="numeric" min="0" max="60" step="1" required></label>
+<label class="field">出城需求上限<input id="regional-quota-outbound" type="number" inputmode="numeric" min="0" max="122" step="1" required></label>
+<button id="regional-quota-preview" type="button">比较当前与方案</button>
+<ul id="regional-quota-comparison"></ul><p id="regional-quota-feedback" class="help" role="status"></p>
+<button id="regional-quota-save" type="button" disabled>确认保存此口岸配额</button>
+<p id="regional-quota-history" class="help"></p>
+</details></dialog>
 <dialog id="transit-directory-dialog"><div class="flow-header"><h2>全城线路目录</h2><button type="button" id="transit-directory-close">关闭</button></div>
 <p class="help">同时查找道路公交、轨道、水运和航班。线路长度按建成路网计算，不含客流预测。</p>
 <div class="transit-directory-filters">
@@ -166,11 +238,13 @@
 <label class="field">编号或站点<input id="transit-directory-query" type="search" maxlength="100" placeholder="例如：B8、地铁站"></label>
 </div><p id="transit-directory-summary" class="help" aria-live="polite"></p><ul id="transit-directory-results"></ul></dialog>
 <dialog id="station-trip-dialog" aria-labelledby="station-trip-title"><div class="flow-header"><h2 id="station-trip-title">站到站试算</h2><button type="button" id="station-trip-close">关闭</button></div>
-<p class="help">固定在选中的站上车和下车，只比较当前营运的本地客运。最多两次换乘；候车按计划班距一半估算，不保证有座，也不加入实测客流。</p>
+<p class="help">固定在选中的站上车和下车，只比较当前营运的本地客运。最多两次换乘；常规候车按计划班距一半估算；限时运营或延长开门的线路按尚未发车的班次试算。结果不保证有座，也不加入实测客流。</p>
 <div class="station-trip-controls">
 <label class="field">出发站<select id="station-trip-from"></select></label>
 <label class="field">到达站<select id="station-trip-to"></select></label>
 </div><button type="button" id="station-trip-swap">对调起终点</button>
+<label><input type="checkbox" id="station-trip-stepfree" aria-describedby="station-trip-stepfree-help"> 只考虑经核对的无台阶街面换乘</label>
+<p class="help" id="station-trip-stepfree-help">在现有换乘候选上核对步行路面和 1:12 坡度；不检查站内电梯、闸机或车辆。</p>
 <p class="help" id="station-trip-status" role="status"></p><div id="station-trip-results"></div>
 </dialog>
 <dialog id="bus-repair-dialog"><div class="flow-header"><h2>调整道路公交站序</h2><button type="button" id="bus-repair-close">取消编辑</button></div>
@@ -178,32 +252,115 @@
 <ol id="bus-repair-stops"></ol><label class="field">增加道路站点<select id="bus-repair-node"></select></label><button type="button" id="bus-repair-add">加入站序</button>
 <p id="bus-repair-evidence" class="help" role="status"></p><button type="button" id="bus-repair-preview">进入确认蓝图</button></dialog>
 <dialog id="flow-lab" aria-labelledby="flow-lab-title"><div class="flow-header"><h2 id="flow-lab-title">车流实验室 · 短连接段回堵</h2><button id="flow-close">关闭</button></div><p class="help">在相同路网用同一批需求对比配时，不改动你的市库或存档。橙线是排队，紫线表示首段满了，队尾已挡住上游入口。</p><div class="flow-grid"><div><label class="field">实验方案<select id="flow-preset"><option value="low">低峰基线</option><option value="high">高峰 · 原配时</option><option value="priority">高峰 · 主路优先</option><option value="extreme">高峰 · 主路过度优先</option><option value="custom">高峰 · 自定绿灯份额</option><option value="parkingBase">停车实验 · 仅路侧位</option><option value="parkingLot">停车实验 · 新建公共场</option></select></label><label class="field">东西向时间配额 <strong id="flow-ew-value">33%</strong><input type="range" id="flow-ew" min="20" max="80" step="1" value="33"></label><p id="flow-quick" class="help"></p><p id="flow-overview" class="help"></p><canvas id="flow-canvas" role="img" aria-label="车流走廊实时回放，具体车辆和回堵数据见下方状态与对比表"></canvas><p id="flow-live" class="help"></p><div class="flow-playback"><button id="flow-play">暂停回放</button><button id="flow-skip">快进 30 秒</button><button id="flow-replay">从头回放</button></div></div><div><table id="flow-score"></table><p id="flow-verdict" class="help" role="status"></p></div></div></dialog>
+<dialog id="camera-dialog" aria-labelledby="camera-title">
+ <div class="finance-head"><h2 id="camera-title">视角工作台</h2><button id="camera-close" type="button">关闭</button></div>
+ <p id="camera-scope" class="help"></p>
+ <p id="camera-current" class="help"></p>
+ <div class="camera-primary" role="group" aria-label="快速构图">
+  <button type="button" data-camera-angle="north">北向俯视</button><button type="button" data-camera-angle="overview">斜角鸟瞰</button>
+  <button type="button" data-camera-angle="street">低角街景</button><button type="button" id="camera-back" disabled>换回上个视角</button>
+ </div>
+ <p class="help">快捷角度保留地图中心；三维中的镜头远近不变。切换或前往书签后，可在本页换回切换前的画面。</p>
+ <section aria-labelledby="camera-marks-title">
+  <h3 id="camera-marks-title">我的视角书签</h3>
+  <ol id="camera-list"></ol>
+  <form id="camera-save-form" hidden>
+   <label>书签名称（最多 20 字）<input id="camera-name" type="text" maxlength="40" autocomplete="off"></label>
+   <p class="help" id="camera-verify"></p>
+   <div class="camera-primary"><button id="camera-name-confirm" type="submit">确认保存</button><button id="camera-name-cancel" type="button">取消</button></div>
+  </form>
+ </section>
+ <p id="camera-status" class="help" role="status" aria-live="polite"></p>
+</dialog>
 <dialog id="pause-dialog" aria-labelledby="pause-title"><h2 id="pause-title">游戏已暂停</h2><p id="pause-location" class="help"></p>
 <div class="pause-actions"><button autofocus id="resume-game" class="menu-primary">返回游戏</button><button id="menu-save">保存进度</button><button id="menu-files">存档管理</button><button id="menu-settings">设置</button><button id="menu-lobby">返回游戏主菜单</button><button id="menu-website">返回网站首页</button></div>
-<section id="menu-leave-confirm" hidden><p>还有未确认的蓝图。已施工部分会保存；这张草案不会保存。</p><div class="dialog-actions"><button id="menu-leave-apply">放弃草案并返回</button><button id="menu-leave-cancel">留在菜单</button></div></section><p id="menu-status" class="help" role="status" aria-live="polite"></p></dialog>
-<dialog id="game-settings" aria-labelledby="game-settings-title"><h2 id="game-settings-title">游戏设置</h2><label class="check"><input type="checkbox" id="motion-in-game">车辆与行人动画</label><label class="field" for="graphics-profile">画质与性能</label><select id="graphics-profile" aria-describedby="graphics-status"><option value="eco">省电 · 清晰度 1×</option><option value="normal">均衡 · 自适应清晰度</option><option value="high">高画质 · 流畅动画</option></select><p id="graphics-status" class="help" role="status"></p><button id="graphics-reset" type="button">恢复默认画质与动画</button><label class="field">下次进入游戏的默认图层<select id="default-layer"></select></label><p id="settings-status" class="help" role="status"></p><button id="settings-back">返回菜单</button></dialog>
+<section id="menu-leave-confirm" aria-labelledby="menu-leave-draft-detail" hidden><p id="menu-leave-draft-detail"></p><div class="dialog-actions"><button id="menu-leave-apply">放弃草案并返回</button><button id="menu-leave-cancel">留在菜单</button></div></section>
+<section id="menu-leave-blocked" aria-labelledby="menu-leave-blocked-title" hidden>
+ <h3 id="menu-leave-blocked-title" tabindex="-1">存档未写入</h3><p id="menu-leave-error" class="help" role="alert"></p>
+ <p class="help">可以先下载本页已施工进度。文件不包含未提交的蓝图；不会覆盖已有存档。</p>
+ <div class="dialog-actions"><button id="menu-leave-backup">下载本页 JSON</button><button id="menu-leave-raw" hidden>下载无法读取的原存档</button></div>
+ <div class="dialog-actions" id="menu-leave-recovery-choices"><button id="menu-leave-stay">留在菜单</button><button id="menu-leave-discard">不保存并离开…</button></div>
+ <div id="menu-leave-final" hidden><p class="help" id="menu-leave-consequence"></p><div class="dialog-actions"><button id="menu-leave-back">上一步</button><button id="menu-leave-confirm-discard">确认不保存离开</button></div></div>
+</section><p id="menu-status" class="help" role="status" aria-live="polite"></p></dialog>
+<dialog id="game-settings" aria-labelledby="game-settings-title"><h2 id="game-settings-title">游戏设置</h2><label class="check"><input type="checkbox" id="motion-in-game">车辆与行人动画</label><label class="field" for="graphics-profile">画质与性能</label><select id="graphics-profile" aria-describedby="graphics-status"><option value="adaptive">自动画质 · 跟随实际绘图负担</option><option value="eco">省电 · 清晰度 1×</option><option value="normal">均衡 · 自适应清晰度</option><option value="high">高画质 · 流畅动画</option></select><p id="graphics-status" class="help" role="status"></p><button id="graphics-reset" type="button">恢复默认画质与动画</button><label class="field">下次进入游戏的默认图层<select id="default-layer"></select></label><p id="settings-status" class="help" role="status"></p><button id="settings-back">返回菜单</button></dialog>
 <dialog id="grid-dialog" aria-labelledby="grid-title"><div class="finance-head"><h2 id="grid-title">水电与稳供</h2><button id="grid-close">关闭</button></div>
 <p id="grid-period" class="help"></p><div id="grid-summary"></div><p id="grid-status" class="help" role="status"></p>
+<details id="grid-priority"><summary>短缺时优先供给谁</summary>
+<p class="help">水电独立设置。优先对象先取得可达容量，不会新增供给或跨过断线。同一优先级内，主要来源的容量按需求分配。旧档须先启用实体线路。</p>
+<label class="field">网络<select id="grid-priority-type"><option value="power">电力</option><option value="water">供水</option></select></label>
+<label class="field">试用分配顺序<select id="grid-priority-mode"><option value="balanced">按需求等比例</option><option value="homes">住宅优先</option><option value="businesses">非住宅生产经营优先</option></select></label>
+<p id="grid-priority-status" role="status" class="help"></p><div id="grid-priority-comparison"></div><button type="button" id="grid-priority-apply">保存此网络分配顺序</button>
+</details>
 <section><h3>设备</h3><label class="field">设施<select id="grid-site"></select></label><div id="grid-site-detail"></div><label class="field">运营经费 %<input id="grid-funding" type="number" min="0" max="125" required></label><div class="dialog-actions"><button id="grid-fund">应用经费</button><button id="grid-locate">定位设施</button></div></section>
-<details><summary>实际管线分区供给</summary><ul id="grid-islands"></ul></details>
+<details id="grid-reserve" hidden><summary>为储能站／水库留战略储备</summary>
+<p class="help">为所选设施保留最低库存。库存不足时仍照实际多余产量充库，但不会凭空补齐。保留储备可能增加备用燃料或当月缺口；断开的设施不会支援其他管线。</p>
+<label class="field">最低储备（占库容）<select id="grid-reserve-floor"><option value="0">0% · 不保留</option><option value="25">25%</option><option value="50">50%</option><option value="75">75%</option><option value="100">100% · 平时不出库</option></select></label>
+<label class="check"><input id="grid-reserve-emergency" type="checkbox">严重扰动时，可自动动用保留量</label>
+<p class="help">阈值：本物理分区供给扰动达到 60%，或水库遇旱情达到 65%。出库仍受设施容量、经费和需求约束。</p>
+<div id="grid-reserve-comparison" role="status" aria-live="polite"></div>
+<div id="grid-reserve-history"></div>
+<button id="grid-reserve-apply" type="button">保存此设施储备策略</button>
+</details>
+<details id="grid-backup" hidden><summary>调峰电站发电上限</summary>
+ <p class="help">每座调峰电站单独设置。仍付原设施运维费，只为实际发电付燃料。可只给同一实体电网连通的水泵、净水或污水设备供电，余量不发给一般地块。</p>
+ <label class="field">出力上限（−1 不限；0 停用出力）<input type="number" id="grid-backup-cap" min="-1" max="306" step="1" required></label>
+ <label class="check"><input type="checkbox" id="grid-backup-only">只向相连的水系统设备供电</label>
+ <p class="help" id="grid-backup-status" role="status"></p><div class="dialog-actions"><button id="grid-backup-preview" type="button">比较供给与燃料</button><button id="grid-backup-apply" type="button" disabled>保存此站策略</button></div>
+ <div id="grid-backup-quote"></div><div id="grid-backup-history"></div></details>
+ <details><summary>实际管线分区供给</summary><ul id="grid-islands"></ul></details>
 <section id="grid-drills" hidden><h3>沙盒稳供应急演练</h3><p class="help">只影响下一个月的沙盒，真实储备和运行费用仍照常结算。断电演练针对负荷最大的电网分区。</p><div class="dialog-actions"><button id="grid-dry">下月枯水</button><button id="grid-outage">下月停电</button><button id="grid-drill-cancel">取消预约</button></div><p class="help" id="grid-drill-result"></p></section></dialog>
-<dialog id="works-dialog" aria-labelledby="works-title"><div class="finance-head"><h2 id="works-title">道路养护与环卫</h2><button id="works-close">关闭</button></div>
+<dialog id="housing-aid-dialog" aria-labelledby="housing-aid-title"><div class="finance-head"><h2 id="housing-aid-title">住房负担与补助</h2><button id="housing-aid-close" type="button">关闭</button></div>
+ <p class="help">只为有工资与生活模型记录的已入住住宅估算住房负担。参考住房费用高于（已领工资＋模型基数 ¥22）的 55% 才考虑，并按原负担比优先。模型基数不是工资，费用不是实际租约。每人最高 ¥14，低于每处 ¥12 的申请不计。</p>
+ <label class="field">每月市库上限（¥，0 关闭）<input id="housing-aid-cap" type="number" min="0" max="4000" step="1" required></label>
+ <p class="help" id="housing-aid-status" role="status"></p>
+ <div class="dialog-actions"><button id="housing-aid-preview" type="button">比较当前与试用额度</button><button id="housing-aid-confirm" type="button" disabled>保存下月额度</button></div>
+ <div id="housing-aid-comparison"></div>
+ <details><summary>实际补助与受益住区</summary><div id="housing-aid-actual"></div><label class="field">受益住区<select id="housing-aid-lot"></select></label><div id="housing-aid-lot-detail"></div><button id="housing-aid-locate" type="button" disabled>在地图定位</button></details>
+ <details><summary>历史付款</summary><ul id="housing-aid-history"></ul></details>
+ </dialog><script src="housing-support.js?v=ae11a112"></script>
+ <dialog id="works-dialog" aria-labelledby="works-title"><div class="finance-head"><h2 id="works-title">道路养护与环卫</h2><button id="works-close">关闭</button></div>
 <p class="help" id="works-period"></p><div id="works-ledger"></div><button id="works-roads-layer">打开状态图层</button><p id="works-status" class="help" role="status"></p>
 <section><h3>下月养护经费</h3><label class="field">道路 %<input id="works-road-funding" type="number" min="0" max="125" required></label><label class="field">清运 %<input id="works-waste-funding" type="number" min="0" max="125" required></label><button id="works-funding-apply">应用下月预算</button></section>
 <section><h3>单段道路</h3><label class="field">路段<select id="works-road"></select></label><div id="works-detail"></div>
 <label class="field">养护优先级<select id="works-priority"><option value="0">普通</option><option value="1">重点</option><option value="2">最高</option></select></label>
-<div class="dialog-actions"><button id="works-priority-apply">采用优先级</button><button id="works-where">定位路段</button><button id="works-repair">审核大修</button></div></section>
+<div class="dialog-actions"><button id="works-priority-apply">采用优先级</button><button id="works-where">定位路段</button><button id="works-repair">审核大修</button></div>
+<h3>施工窗口</h3><p id="works-window-current" class="help"></p>
+<p class="help">与不停路大修相比，集中封路可节省约 25%。道路与公交线路不会拆除，但封闭期间会绕行或暂停；下次月结仍按绕行或暂停计算，结算后自动开放。</p>
+<p id="works-window-proof" class="help" role="status"></p>
+<div class="dialog-actions"><button id="works-window-check" type="button" aria-controls="works-window-proof">先看封路与绕行</button><button id="works-window-repair" type="button">审核封路大修</button><button id="works-window-open" type="button" hidden>审核提前开放</button></div></section>
 <section><h3>实际环卫站</h3><p class="help">只有有容量、且能从站到地块合法往返的站才能清运。先清理旧积存，没送走的垃圾影响地块环境。</p><ul id="works-waste-sites"></ul></section>
-<section><h3>已结算的清运缺口</h3><label class="field">查找原因<select id="works-waste-filter"></select></label>
+<section><h3>分类回收</h3>
+<p class="help">只有本月新产生的可回收物参与分类。先清旧积存，沿现有合法路线分拣装运，消耗同一批环卫车的额外工时。未清走的仍留在原地。只有实际处理了回收物的站才收分拣费用，有回收物出站才记销售收入。</p>
+<label class="field">下一期试用范围<select id="works-recycling-mode"><option value="off">关闭分类</option><option value="homes">仅住宅分类</option><option value="mixed">住宅、商业与办公分类</option></select></label>
+<p id="works-recycling-status" class="help" role="status"></p>
+<div class="dialog-actions"><button type="button" id="works-recycling-check">比较回收与常规清运</button><button type="button" id="works-recycling-apply" disabled>保存下一期范围</button></div>
+<div id="works-recycling-compare"></div>
+<details><summary>实际回收结算</summary><div id="works-recycling-actual"></div></details>
+</section><section><h3>已结算的清运缺口</h3><label class="field">查找原因<select id="works-waste-filter"></select></label>
 <p id="works-waste-triage-status" class="help" role="status"></p><div id="works-waste-reasons"></div>
 <label class="field">受影响的位置<select id="works-waste-lot"></select></label><div id="works-waste-lot-info"></div>
 <p id="works-waste-advice" class="help"></p><button id="works-waste-locate" type="button">定位积存</button></section></dialog>
 <dialog id="mobility-dialog" aria-labelledby="mobility-title"><div class="finance-head"><h2 id="mobility-title">往返通勤与实际运力</h2><button id="mobility-close">关闭</button></div>
 <p id="mobility-status" class="help"></p><div id="mobility-summary"></div>
 <section><h3>高峰策略</h3><label class="check"><input type="checkbox" id="mobility-staggered">鼓励不同企业错峰上班</label><button id="mobility-apply">应用下月策略</button><p id="mobility-policy-status" class="help" role="status"></p></section>
-<section><h3>分方向的班次座位与停车位</h3><p class="help">同一班车按路段分配座位。停车换乘需要合法开车去和回，车从上班停到下班，不能重复占用同一车位。</p><ul id="mobility-capacity"></ul><ul id="mobility-lots"></ul><p id="mobility-reasons" class="help"></p></section></dialog>
+<section><h3>分方向的班次座位与停车位</h3><p class="help">同一班车按路段分配座位。停车换乘需要合法开车去和回，车从上班停到下班，不能重复占用同一车位。</p><ul id="mobility-capacity"></ul><ul id="mobility-lots"></ul><h4>停车场当前专用位（下月生效）</h4><ul id="mobility-parking-policies"></ul><p id="mobility-reasons" class="help"></p></section>
+<details id="bike-rack-panel"><summary>自行车转乘车架</summary>
+<p class="help">只设置在现有客运站。每辆自行车从到站留到下班取车；必须可骑行往返同一车站，且有两程公共交通座位。未接通的车站不供转乘，保留的车架仍有月养护。</p>
+<label class="field">客运站点<select id="bike-rack-site"></select></label>
+<label class="field">下月保留车架<select id="bike-rack-size"><option value="0">无车架</option><option value="4">4 位</option><option value="12">12 位</option><option value="24">24 位</option></select></label>
+<p id="bike-rack-proof" class="help" role="status"></p>
+<div class="dialog-actions"><button type="button" id="bike-rack-locate">定位站点</button><button type="button" id="bike-rack-preview">比较车位和养护</button><button type="button" id="bike-rack-save" disabled>确认保存</button></div>
+</details></dialog>
+<dialog id="month-review-dialog" aria-labelledby="month-review-title"><div class="finance-head"><h2 id="month-review-title">已结算月份变化</h2><button id="month-review-close" type="button">关闭</button></div>
+ <p class="help" id="month-review-now"></p><p class="help">只比较仍保留的真实月结（最多 24 期），不会重跑模拟。</p>
+ <div class="month-review-select"><label class="field">基准月份<select id="month-review-from"></select></label><label class="field">比较月份<select id="month-review-to"></select></label></div>
+ <p class="help" id="month-review-note" role="status"></p>
+ <div id="month-review-sections"></div>
+ <details><summary>变化原因和核对线索</summary><p class="help" id="month-review-flags"></p></details>
+ <section aria-label="原始记录"><h3>查看对应记录</h3><p id="month-review-source-note" class="help"></p><div id="month-review-records" class="row"></div></section>
+</dialog>
 <dialog id="systems-dialog" aria-labelledby="system-title"><div class="finance-head"><h2 id="system-title">联动与对照</h2><button id="system-close">关闭</button></div>
-<p class="help" id="system-period"></p><div id="system-summary"></div><p id="system-flags" class="help"></p><details><summary>查账：收入、货物、工资是否对上</summary><ul id="system-checks"></ul></details><details><summary>近期已结算历史</summary><ul id="system-history"></ul></details>
+<p class="help" id="system-period"></p><button type="button" id="system-month-review">比较已结算月份</button><div id="system-summary"></div><p id="system-flags" class="help"></p><details><summary>查账：收入、货物、工资是否对上</summary><ul id="system-checks"></ul></details><details><summary>近期已结算历史</summary><ul id="system-history"></ul></details>
 <section><h3>下一月只读对照</h3><p class="help">在同一城市副本试一次，不保存，也不自动削减预算。关闭道路不免养护；税收变化本身不会直接新增公共设施。</p>
 <label class="field">只改一项<select id="system-kind"><option value="road">暂停一段道路</option><option value="tax">调整税率</option><option value="school">调整学校经费</option></select></label>
 <label class="field" id="system-road-field">道路<select id="system-road"></select></label>
@@ -217,23 +374,45 @@
 <p class="help" id="campus-status" role="status"></p><div id="campus-summary"></div>
 <div id="campus-management" hidden><section><h3>教学与运营经费</h3><label class="field">校园经费 %<input type="number" min="0" max="125" step="1" id="campus-budget" required></label><button id="campus-apply">应用经费</button><p class="help">主楼仍在「学位与通学」单独设预算。附属院系需连接主楼并有可到岗教职；先聘到工作人员，下期才提高招生能力。</p></section>
 <section><h3>院系与城市行业需求</h3><div id="campus-programs"></div></section>
-<section><h3>校园建筑</h3><ul id="campus-buildings"></ul></section></div></dialog>
+<section><h3>本地产业研究委托</h3><p class="help">只交付本校已完成的指定专业研究，不改变课程、毕业或招聘。每个在营对口雇主提供 3 点额度，同专业全市每月共用最多 12 点；按校区启用顺序使用。已交付的点改成收入，不再计入公开科研积累。</p>
+ <label class="field">下期委托方向<select id="campus-commission-mode"></select></label>
+ <p id="campus-commission-status" class="help" role="status"></p>
+ <div class="dialog-actions"><button id="campus-commission-preview" type="button">比较预计收入与公开研究</button><button id="campus-commission-apply" type="button" disabled>保存下一期方向</button></div>
+ <div id="campus-commission-compare"></div><details><summary>实际交付记录</summary><ul id="campus-commission-history"></ul></details></section>
+ <section><h3>校园建筑</h3><ul id="campus-buildings"></ul></section></div></dialog>
 <dialog id="park-dialog" aria-labelledby="park-title"><div class="finance-head"><h2 id="park-title">公园管理</h2><button type="button" id="park-close">关闭</button></div>
 <label class="field">特别公园区<select id="park-zone"></select></label><div id="park-summary"></div><p id="park-status" class="help" role="status"></p>
 <div class="dialog-actions"><button id="park-adopt">启用可规划公园</button><button id="park-build">定位并开始施工</button><button id="park-release">恢复旧公园区</button></div>
-<div id="park-settings" hidden><section><h3>开放与养护</h3><label class="field">养护经费 %<input type="number" id="park-budget" min="0" max="125" step="1" required></label><label class="field">每人门票 ¥<input type="number" id="park-fee" min="0" max="20" step="1" required></label><div class="dialog-actions"><button type="button" id="park-preview">比较当前与试算</button><button id="park-apply">应用预算与门票</button></div>
-<p id="park-compare-status" class="help" role="status"></p><div id="park-comparison"></div>
+<div id="park-settings" hidden><section><h3>开放与养护</h3><label class="field">养护经费 %<input type="number" id="park-budget" min="0" max="125" step="1" required></label><label class="field">每人门票 ¥<input type="number" id="park-fee" min="0" max="20" step="1" required></label><label class="field">本市居民与来客<select id="park-admissions"><option value="local">仅接待本市居民</option><option value="residentFirst">居民优先，余位接待来客</option><option value="visitorFirst">来客优先，余位接待居民</option></select></label>
+ <p class="help">来客来自已模拟成功往返的对外公路访客，最多取每个到达点的 35% 作为可能游园者。他们还须实际走到开放入口，不加车辆或虚构门票。所有人共用现有步道和设施容量。</p>
+ <div class="dialog-actions"><button type="button" id="park-preview">比较当前与试算</button><button id="park-apply">应用养护、票价与接待</button></div>
+<p id="park-compare-status" class="help" role="status"></p><div id="park-comparison"></div><details><summary>实际接待与门票记录</summary><div id="park-admissions-actual"></div><ul id="park-admissions-history"></ul></details>
 <label class="field">公园入口<select id="park-gate"></select></label><button id="park-toggle">切换该入口开关</button></section><section><h3>设施与步道瓶颈</h3><label class="field">筛选设施与步道<select id="park-focus"><option value="all">全部设施与步道</option><option value="issues">只看连接或容量问题</option></select></label>
 <p class="help">设施为已使用通量，步道为最忙路段的通量。地图定位不会切换到建设工具。</p><ul id="park-assets"></ul></section></div></dialog>
 <dialog id="career-dialog" aria-labelledby="career-title"><div class="finance-head"><h2 id="career-title">职业、薪资与生产</h2><button type="button" id="career-close">关闭</button></div>
 <p class="help" id="career-period"></p><div id="career-overview"></div>
 <section><h3>市政就业政策</h3><label class="field">下一结算月<select id="career-policy"></select></label><p class="help" id="career-policy-help"></p><button type="button" id="career-policy-apply">采用下月政策</button><p class="help" id="career-feedback" role="status"></p></section>
-<section><h3>工作机会</h3><label class="field">企业<select id="career-work"></select></label><div id="career-work-detail"></div><button type="button" id="career-work-locate">定位企业</button></section>
+<details id="career-transition"><summary>工业转岗实训</summary>
+ <p class="help">工厂停运后的首次结算中，仍未找到岗位的居民，可步行到有余位的职业技术学校。学生优先，每校最多 4 席，每人实付 ¥55。参加者最多增加 2 个月工作经验，但不获得新学历或岗位。</p>
+ <p class="help" id="transition-status" role="status"></p>
+ <label class="field">每月最高参训人数<select id="transition-cap"><option value="0">未启用</option><option value="6">6 人</option><option value="12">12 人</option><option value="24">24 人</option></select></label>
+ <div class="dialog-actions"><button type="button" id="transition-preview">比较现有关闭与空位</button><button type="button" id="transition-apply" disabled>保存实训政策</button></div>
+ <p class="help" id="transition-note"></p><div id="transition-quote"></div>
+ <h3>实际参训账本</h3><ul id="transition-history"></ul><div id="transition-details"></div>
+ </details>
+ <section><h3>工作机会</h3><label class="field">企业<select id="career-work"></select></label><div id="career-work-detail"></div><button type="button" id="career-work-locate">定位企业</button></section>
 <section><h3>家庭收入</h3><label class="field">住区<select id="career-home"></select></label><div id="career-home-detail"></div><button type="button" id="career-home-locate">定位住区</button></section>
 <section><h3>产出与经验</h3><label class="field">商品或服务<select id="career-product"></select></label><div id="career-product-detail"></div><p class="help">对照仅把人员熟练度恢复为 100%，岗位、税率和可用货源不变。不是另一笔产出。</p></section>
 <details><summary>近期晋升和见习记录</summary><ul id="career-history"></ul></details></dialog>
-<dialog id="cargo-dialog" aria-labelledby="cargo-title"><div class="finance-head"><h2 id="cargo-title">外贸货运</h2><button type="button" id="cargo-close">关闭</button></div>
+<dialog id="cargo-dialog" aria-labelledby="cargo-title"><div class="finance-head"><h2 id="cargo-title">外贸货运</h2><button type="button" data-month-return hidden>回到月结比较</button><button type="button" id="cargo-close">关闭</button></div>
 <p id="cargo-period" class="help"></p><div id="cargo-overview"></div>
+<details id="cargo-rule-panel"><summary>未发运货物怎么选线路？</summary>
+<p class="help">进口和出口各有一个规则，仅影响未来未发运货物。已在途不会因此改线；入库、分拨和争用端站容量仍按实际模拟。对比商品跟随下方「商品追踪」的选择。</p>
+<label class="field">货运方向<select id="cargo-rule-direction"><option value="import">进口</option><option value="export">出口</option></select></label>
+<label class="field">线路排序<select id="cargo-rule-value"><option value="balanced">按商品平衡</option><option value="quickest">最短在途优先</option><option value="cheapest">最低每单位运费优先</option></select></label>
+<p id="cargo-rule-history" class="help"></p><p id="cargo-rule-quote" class="help" role="status"></p><div id="cargo-rule-routes" class="help"></div>
+<button type="button" id="cargo-rule-apply">保存下月排序规则</button>
+</details>
 <section><h3>货运线路与口岸</h3><p class="help">公路需连通地图边缘；铁路、货轮和货机需有接驳道路、有效的外部线路和本地货站。每月进出共用口岸吞吐量，停运会导致排队。</p><div id="cargo-gateways"></div></section>
 <section><h3>商品追踪</h3><label class="field">商品<select id="cargo-product"></select></label><div id="cargo-commodity"></div><ul id="cargo-shipments"></ul></section>
 <details><summary>最近发货、到货与交付</summary><ul id="cargo-events"></ul></details></dialog>
@@ -249,7 +428,32 @@
 <label class="field">选择地块<select id="lot-growth-lot"></select></label>
 <div id="lot-growth-info"></div><p id="lot-growth-action-note" class="help"></p><button id="lot-growth-locate" type="button">定位并查看相关图层</button>
 </dialog>
-<dialog id="industry-chain-dialog" aria-labelledby="industry-chain-title">
+<dialog id="family-dialog" aria-labelledby="family-title">
+ <div class="finance-head"><h2 id="family-title">托育与照护者返岗</h2><button type="button" id="family-close">关闭</button></div>
+ <p class="help">部分正在使用的家庭照护名额可在下月解放一位照护者的工作时间。须照护期尚未结束、中心仍有经费且住区可合法往返。名额不扩建，不改变已有排位，也不另收费。</p>
+ <p class="help" id="family-status" role="status"></p>
+ <label class="field">每月参加上限<select id="family-cap"><option value="0">不联动</option><option value="4">最多 4 位</option><option value="8">最多 8 位</option><option value="12">最多 12 位</option></select></label>
+ <div class="dialog-actions"><button id="family-preview" type="button">比较现有托育与名额</button><button id="family-apply" type="button" disabled>保存返岗政策</button></div>
+ <p class="help" id="family-note"></p><div id="family-quote"></div>
+ <details><summary>实际参与记录</summary><ul id="family-history"></ul><div id="family-details"></div></details>
+ </dialog>
+<dialog id="outreach-dialog" aria-labelledby="outreach-title">
+ <div class="finance-head"><h2 id="outreach-title">社区预防走访</h2><button type="button" id="outreach-close">关闭</button></div>
+ <p class="help">社区中心只能沿步道和人行路线走访。高风险优先考虑拥挤程度、供水、环卫和医疗；强化一次用两个名额，换取更强的风险缓解。走访不占诊所或医院资源，也不需要另付经费。</p>
+ <p class="help" id="outreach-status" role="status"></p>
+ <label class="field">走访策略<select id="outreach-mode"><option value="rotate">轮换覆盖</option><option value="risk">高风险优先</option><option value="intensive">高风险强化走访</option></select></label>
+ <div class="dialog-actions"><button type="button" id="outreach-preview">对比下一轮预约</button><button type="button" id="outreach-apply" disabled>采用该策略</button></div>
+ <p class="help" id="outreach-note"></p><div id="outreach-quote"></div>
+ <details><summary>实际走访记录</summary><ul id="outreach-history"></ul><div id="outreach-visits"></div></details>
+ </dialog>
+<dialog id="soil-dialog" aria-labelledby="soil-title"><div class="finance-head"><h2 id="soil-title">历史土壤与治理</h2><button id="soil-close" type="button">关闭</button></div>
+ <p class="help">采矿和油区实际生产会留下逐月衰减的土壤污染。拆除设备并不会立刻消失。安排一次有道路往返的治理，可减轻附近地块的长期污染，但不清除新排放、噪声或未清垃圾。</p>
+ <label class="field">遗留土壤区位<select id="soil-site"></select></label>
+ <label class="field">下一期最高治理预算 ¥<input id="soil-budget" type="number" min="102" max="1800" step="1" value="350" required></label>
+ <p class="help" id="soil-status" role="status"></p>
+ <div class="dialog-actions"><button id="soil-preview" type="button">比较自然衰减和治理</button><button id="soil-apply" type="button" disabled>安排一次治理</button><button id="soil-cancel" type="button" hidden>取消已安排的治理</button><button id="soil-locate" type="button">定位污染</button></div>
+ <div id="soil-quote"></div><details><summary>实际治理记录</summary><ul id="soil-history"></ul></details></dialog>
+ <script src="soil-recovery.js?v=ae11a112"></script><dialog id="industry-chain-dialog" aria-labelledby="industry-chain-title">
 <div class="finance-head"><h2 id="industry-chain-title">产业链检查</h2><button id="industry-chain-close" type="button">关闭</button></div>
 <label class="field">区内设施<select id="industry-chain-site"></select></label>
 <p id="industry-chain-status" class="help" role="status"></p><div id="industry-chain-recipe"></div>
@@ -257,7 +461,7 @@
 <section><h3>可往返的销售与交付点</h3><label class="field">交付产品<select id="industry-chain-product"></select></label>
 <p id="industry-chain-output-note" class="help"></p><div id="industry-chain-output-list"></div></section>
 </dialog>
-<dialog id="market-dialog" aria-labelledby="market-title"><h2 id="market-title">城市市场账本</h2><p id="market-overview" class="help" role="status"></p>
+<dialog id="market-dialog" aria-labelledby="market-title"><h2 id="market-title">城市市场账本</h2><button type="button" data-month-return hidden>回到月结比较</button><p id="market-overview" class="help" role="status"></p>
   <section class="market-block" aria-label="居民购买力"><div id="market-households"></div><p class="help">家庭消费按实际收入能力模拟，商品销售额不直接变成市库现金。</p></section>
   <section class="market-block" aria-labelledby="market-pressure-title"><h3 id="market-pressure-title">优先关注的缺口</h3><p class="help" id="market-pressure-note"></p><div id="market-pressure-items" aria-label="缺口商品"></div></section>
   <label class="field">商品或服务<select id="market-product"></select></label>
@@ -265,10 +469,66 @@
   <button id="market-cargo" type="button" hidden>在外贸货运中追踪该商品</button></section>
   <section class="market-block"><h3 id="market-tape"></h3><div id="market-goods"></div></section>
   <p class="help">库存先补新供给不足，再进口。仓库有限，过量货物不能凭空保留；服务只能在当月购买。</p>
-  <details id="market-product-trend"><summary>查看所选商品近六个月</summary>
+  <details><summary>临时租仓保住市集余货</summary>
+ <p class="help">城市下期只可选一类实物。在通常仓位已经装满时为实际多存的部分付租金；不会购买、生成或搬走货物。下期只结算一次，库存之后仍会消耗、损坏，若又无仓位仍可能溢出。</p>
+ <label class="field">保管商品<select id="market-lease-good"></select></label>
+ <label class="field">附加仓位上限（0 取消排程）<input id="market-lease-units" type="number" min="0" max="120" step="1" required></label>
+ <p id="market-lease-status" class="help" role="status"></p>
+ <div class="dialog-actions"><button id="market-lease-preview" type="button">比较试用仓位</button><button id="market-lease-apply" type="button" disabled>确认下期一次租仓</button></div>
+ <div id="market-lease-quote"></div><ul id="market-lease-history" aria-label="实际租仓付款记录"></ul>
+ </details><details id="market-product-trend"><summary>查看所选商品近六个月</summary>
 <p class="help" id="market-trend-note" role="status"></p>
 <div class="loan-schedule-scroll" id="market-trend-table" hidden><table><thead><tr><th scope="col">月份</th><th scope="col">单价</th><th scope="col">需求</th><th scope="col">未满足</th><th scope="col">进口已用</th></tr></thead><tbody id="market-trend-rows"></tbody></table></div>
 </details><details><summary>近六个月家庭购买力</summary><ul id="market-history"></ul></details><button id="market-close">关闭</button></dialog>
+<dialog id="dispatch-dialog" aria-labelledby="dispatch-title"><div class="flow-header"><h2 id="dispatch-title">临时提前发车</h2><button id="dispatch-cancel" type="button">关闭，不发车</button></div>
+<label class="field">发车方向<select id="dispatch-direction"></select></label>
+<p class="help" id="dispatch-evidence" role="status"></p>
+<p class="help" id="dispatch-cost"></p>
+<button id="dispatch-confirm" type="button" disabled>确认提前发车</button></dialog>
+<dialog id="reserve-dialog" aria-labelledby="reserve-title"><div class="flow-header"><h2 id="reserve-title">下一班为中途站留座</h2><button id="reserve-close" type="button">关闭，不修改</button></div>
+<label class="field">发车方向<select id="reserve-direction"></select></label>
+<label class="field">释放留座的本地中途站<select id="reserve-stop"></select></label>
+<label class="field">预留座位数<input id="reserve-seats" type="number" inputmode="numeric" min="1" max="1" value="1" step="1" required></label>
+<p id="reserve-evidence" class="help" role="status"></p>
+<p class="help">候车数是当前快照，不是未来客流预测。上游会少开放一些座位；中途站到达时全部未用座位自动开放，乘客仍按排队顺序登车并正常付费。重新设定班距、改线或缩小车辆后，原计划如已不适用将失效。</p>
+<button id="reserve-confirm" type="button" disabled>确认仅为下一班留座</button>
+<button id="reserve-cancel" type="button" hidden>撤销本方向已安排的留座</button>
+</dialog>
+<dialog id="stop-gate-dialog" aria-labelledby="stop-gate-title">
+<div class="finance-head"><h2 id="stop-gate-title">此方向站点上客</h2><button type="button" id="stop-gate-cancel">取消</button></div>
+<p class="help">在指定方向选一个本地站点。只下不上时，列车或公交仍停靠并放行下车，车上乘客继续前往目的地；已付本段的乘客若因重载需重上仍可继续。</p>
+<label class="field">站点<select id="stop-gate-site"></select></label>
+<label class="field">站点运作<select id="stop-gate-mode"><option value="open">正常上下客</option><option value="closed">只下不上</option></select></label>
+<p id="stop-gate-proof" class="help" role="status"></p>
+<p id="stop-gate-feedback" class="help" role="status"></p>
+<div class="dialog-actions"><button type="button" id="stop-gate-locate">定位站点</button><button type="button" id="stop-gate-save">确认保存此方向</button></div>
+</dialog>
+<dialog id="taxi-fleet-dialog" aria-labelledby="taxi-fleet-title">
+<div class="finance-head"><h2 id="taxi-fleet-title">出租车场车辆与养护</h2><button type="button" id="taxi-fleet-close">取消</button></div>
+<p class="help">每处车场可营运 1–8 辆。空闲车辆才接受派单；缩编不会中断正在接客、载客或返场的车辆。新配置进入下一次月结，里程与票款仍按实际行程入账。</p>
+<label class="field">车场<select id="taxi-fleet-site"></select></label>
+<label class="field">配置车辆数<input type="number" inputmode="numeric" id="taxi-fleet-size" min="1" max="8" step="1" required></label>
+<p id="taxi-fleet-preview" class="help" role="status"></p>
+<p id="taxi-fleet-status" class="help" role="status"></p>
+<div class="dialog-actions"><button type="button" id="taxi-fleet-locate">地图定位</button><button type="button" id="taxi-fleet-confirm">确认新配置</button></div>
+</dialog>
+<dialog id="bus-charge-dialog" aria-labelledby="bus-charge-title">
+ <div class="flow-header"><h2 id="bus-charge-title">公交车场充电改造</h2><button id="bus-charge-close" type="button">取消</button></div>
+ <p class="help" id="bus-charge-guide">安装后，在上方线路设置选择「纯电巴士」。每处最多支撑两辆；首站至车场道路入口须能合法往返，并与完整营运环线合计不超过 1,050 米。停用或路线不可用时会改派标准巴士，连通后自动恢复。</p>
+ <label class="field">公交车场<select id="bus-charge-site"></select></label>
+ <label class="field">运营计划<select id="bus-charge-mode"><option value="1">启用（未安装时先改造）</option><option value="0">停用（保留设备）</option></select></label>
+ <p class="help" id="bus-charge-summary" aria-live="polite"></p><ul id="bus-charge-proof"></ul>
+ <p class="help" id="bus-charge-feedback" role="status"></p>
+ <div class="dialog-actions"><button id="bus-charge-locate" type="button">定位车场</button><button id="bus-charge-save" type="button">确认保存充电设置</button></div>
+</dialog>
+<dialog id="local-fare-dialog" aria-labelledby="local-fare-title">
+ <div class="flow-header"><h2 id="local-fare-title">整趟本地票价封顶</h2><button id="local-fare-close" type="button">取消</button></div>
+ <p class="help" id="local-fare-guide">每人单程上限，适用于市内巴士、地铁、电车、铁路和轮渡。先算线路换乘抵扣，再封顶；不包括停车、出租车或经过城外站的行程。往返分别计费。</p>
+ <label class="field">单程上限（1–25 元；0 关闭）<input id="local-fare-value" type="number" min="0" max="25" step="0.1" inputmode="decimal" required aria-describedby="local-fare-guide local-fare-summary"></label>
+ <p class="help" id="local-fare-summary" aria-live="polite"></p>
+ <p class="help" id="local-fare-feedback" role="status"></p>
+ <button id="local-fare-save" type="button">保存新乘客票制</button>
+</dialog>
 <dialog id="service-quote-dialog"><div class="flow-header"><h2>线路运营方案对比</h2><button type="button" id="service-quote-cancel">取消</button></div>
 <p id="service-quote-total" class="help"></p><ul id="service-quote-lines"></ul>
 <p class="help">根据当前道路、站点和共用车辆段试算。班距是模拟发车计划，不保证现场准点；票款仍按实际乘车产生。</p>
@@ -280,7 +540,7 @@
 <details><summary>查看已结算的建筑</summary><div id="sector-workplaces"></div></details></section>
 <section class="market-block" aria-labelledby="sector-goods-title"><h3 id="sector-goods-title">行业配方与商品账本</h3><p class="help">选择商品查看已结算供需与价格，不改变未应用的产业政策。</p><div id="sector-goods-links"></div></section>
 <details><summary>浏览全城商品产出与供需</summary><div id="product-table"></div></details><button id="economy-market">市场库存与价格</button><button id="economy-close">关闭</button></dialog>
-<dialog id="budget-dialog" aria-labelledby="budget-title"><div class="finance-head"><h2 id="budget-title">市政财政</h2><button type="button" id="budget-close">关闭</button></div>
+<dialog id="budget-dialog" aria-labelledby="budget-title"><div class="finance-head"><h2 id="budget-title">市政财政</h2><button type="button" data-month-return hidden>回到月结比较</button><button type="button" id="budget-close">关闭</button></div>
 <section class="budget-ledger" aria-labelledby="budget-outlook-title">
 <h3 id="budget-outlook-title">下一月现金预测</h3><p id="budget-period" class="help"></p>
 <div class="budget-kpis" id="budget-kpis"></div><p id="budget-credit-note" class="help"></p>
@@ -288,6 +548,28 @@
 <details><summary>展开本次预测的收支明细</summary><div id="budget-info"></div><p id="budget-equation" class="help"></p></details>
 </section>
 <section class="budget-ledger" aria-labelledby="budget-actual-title"><h3 id="budget-actual-title">最近一次结算</h3><p id="budget-actual-status" class="help"></p><div id="budget-actual-wrap" hidden><details><summary>展开已结算的市库账目</summary><div id="budget-actual"></div></details></div></section>
+<section class="budget-ledger" aria-labelledby="budget-runway-title"><h3 id="budget-runway-title">城市未来几月怎么过？</h3>
+<details id="budget-runway-panel"><summary>推演市库和基础服务</summary>
+<p class="help">用同一份已施工城市，分别按现行政策和下面的假设实际结算。暂不建设、不借新债、不人为快进车辆；已有订单、扶持、在途货运和可触发的事件仍按游戏规则推进。结果不是承诺，不改设置、存档或当前月份。</p>
+<p id="budget-runway-baseline" class="help"></p>
+<div class="budget-runway-controls">
+<label class="field">对照多久<select id="budget-runway-horizon"><option value="3">未来 3 月</option><option value="6">未来 6 月</option></select></label>
+<label class="field">方案税率 %<input id="budget-runway-tax" type="number" min="5" max="16" step="1" required></label>
+<label class="field">方案基础公交班次<select id="budget-runway-bus"><option value="normal">常规</option><option value="frequent">加密</option></select></label>
+<label class="field">方案常规消防经费 %<input id="budget-runway-fire" type="number" min="0" max="150" step="1" required></label>
+</div>
+<button id="budget-runway-run" type="button">开始推演</button> <button id="budget-runway-cancel" type="button" hidden>取消推演</button>
+<p id="budget-runway-status" class="help" role="status"></p>
+<div id="budget-runway-result" hidden>
+<div class="budget-runway-cards" id="budget-runway-cards"></div>
+<div class="loan-schedule-scroll" role="region" aria-label="逐月市库对照" tabindex="0"><table>
+<thead><tr><th scope="col">月份</th><th scope="col">现行期末</th><th scope="col">方案期末</th><th scope="col">相差</th></tr></thead><tbody id="budget-runway-months"></tbody></table></div>
+<label class="field">查看当月收支和服务<select id="budget-runway-month"></select></label>
+<div class="loan-schedule-scroll" role="region" aria-label="当月收支和服务" tabindex="0"><table>
+<thead><tr><th scope="col">项目</th><th scope="col">现行</th><th scope="col">方案</th></tr></thead><tbody id="budget-runway-breakdown"></tbody></table></div>
+<p class="help">经营扶持、税收、应急和客运等明细已反映在经营净额，不要重复加减。因为不代表停留在地图上的时长，后续实收票款可能低于正常游玩。基础服务缺口按已入住住宅统计：无路，或水、电低于 25% 的门槛即记入；同一位居民只算一次。消防只比较常规市政设施；不会直接改动现代消防队的经费。</p>
+</div>
+</details></section>
 <section class="budget-ledger" aria-labelledby="capital-outlook-title"><h3 id="capital-outlook-title">建设负担试算</h3>
 <details id="capital-outlook"><summary>比较新建设对未来市库的影响</summary>
 <p class="help">把已知造价和你预计的新增运营成本输入试算。保持当前城市经营净额不变，按已有借款逐月还款；不代表未来税收、服务或交通趋势。</p>
@@ -328,7 +610,16 @@
 <label class="check"><input id="finance-repay-full" type="checkbox">一次结清</label>
 <button type="button" id="finance-repay">预览还款</button></section>
 <section><h3>保护准备金</h3><p class="help">储备不赚利息，可手动取回用于月结或应急。</p><label class="field">划转金额<input id="finance-reserve-value" type="number" required min="1" step="1" value="10000"></label><div class="dialog-actions"><button type="button" id="finance-deposit">预览划入</button><button type="button" id="finance-withdraw">预览取回</button></div></section>
-<p class="help" id="finance-quote-feedback" role="status"></p></dialog>
+<details><summary>下一期借款准备金兜底</summary><p class="help">默认不动用准备金。可授权仅下一期偿还新制借款中原本付不起的本息，到时仍保留指定余额。不弥补经营赤字，不给原版借款转钱。</p>
+ <label class="field">最高调用额 ¥（0 取消）<input id="debt-backstop-cap" type="number" min="0" max="20000" step="1" value="0" required></label>
+ <label class="field">不得低于的准备金 ¥<input id="debt-backstop-floor" type="number" min="0" max="2000000" step="1" value="0" required></label>
+ <p class="help" id="debt-backstop-status" role="status"></p>
+ <div class="dialog-actions"><button id="debt-backstop-preview" type="button">比较下月债务结算</button><button id="debt-backstop-apply" type="button" disabled>保存一次授权</button></div>
+ <div id="debt-backstop-quote"></div><ul aria-label="历史调用记录" id="debt-backstop-history"></ul></details>
+ <p class="help" id="finance-quote-feedback" role="status"></p></dialog>
+<dialog id="build-pins-editor" aria-labelledby="build-pin-editor-title"><div class="finance-head"><h2 id="build-pin-editor-title">整理建设快捷栏</h2><button id="build-pin-editor-close" type="button">完成</button></div>
+ <p class="help">改名、调整顺序或移除；这些设置只记在本浏览器，不写入城市。</p><ol id="build-pin-editor-list"></ol><p id="build-pin-editor-status" class="help" role="status"></p>
+</dialog>
 <dialog id="build-catalog" aria-labelledby="build-catalog-title">
  <div class="finance-head"><h2 id="build-catalog-title">建设目录</h2><button id="build-catalog-close" type="button">关闭</button></div>
  <p class="help">按建筑名或用途查找。这里比较基础造价和月费参考；接驳、占地和实际经费以选址蓝图为准。</p>
@@ -337,11 +628,21 @@
  <p class="help" id="build-catalog-total" role="status"></p>
  <ul id="build-catalog-results" aria-label="可在地图选择的建筑"></ul>
 </dialog>
-<script src="transit-access.js?v=0f490cf9"></script><dialog id="file-dialog"><h2>城市存档</h2><p id="file-slot" class="help"></p><p>在本机存档与 JSON 备份之间搬运进度。选文件只预览，不会立即覆盖。</p><div class="dialog-actions"><button id="export">导出当前城市</button><button id="export-raw" hidden>导出原始存档</button></div><p id="raw-explain" hidden>原始备份与画面中的临时城市不同。更换前请先保存原始文件。</p>
+<script src="transit-access.js?v=ae11a112"></script><dialog id="file-dialog"><h2>城市存档</h2><p id="file-slot" class="help"></p><p>在本机存档与 JSON 备份之间搬运进度。选文件只预览，不会立即覆盖。</p><div class="dialog-actions"><button id="export">导出当前城市</button><button id="export-raw" hidden>导出原始存档</button></div><p id="raw-explain" hidden>原始备份与画面中的临时城市不同。更换前请先保存原始文件。</p>
+<details id="checkpoint-board" class="checkpoint-board"><summary>本标签页恢复点</summary>
+<p class="help">手动保留两个恢复点，适合施工或推进月份之前。只保留已确认的此地图和模式，不包含未施工蓝图；刷新、离开页面或关闭标签页会清空。需要长期保留请导出 JSON。两点合计最多 8 MiB。</p>
+<ul id="checkpoint-list" class="checkpoint-list"></ul>
+<p id="checkpoint-status" role="status"></p>
+<section id="checkpoint-preview" class="save-preview" hidden aria-labelledby="checkpoint-title">
+<h3 id="checkpoint-title">检查恢复点差异</h3><dl><div><dt>现在</dt><dd id="checkpoint-current"></dd></div><div><dt>恢复点</dt><dd id="checkpoint-incoming"></dd></div><div><dt>变化</dt><dd id="checkpoint-delta"></dd></div></dl>
+<p class="help">确认后仅替换这格本机进度，不触发新的月结。此前进度可先用另一恢复点或 JSON 保留；未确认工程须先处理。</p>
+<div class="dialog-actions"><button type="button" id="checkpoint-cancel">取消恢复预览</button><button type="button" id="checkpoint-commit">确认恢复并保存</button></div>
+</section></details>
 <label class="file-label">选择 JSON 导入<input type="file" accept="application/json,.json" id="import"></label>
 <p id="file-status" role="status"></p>
 <section id="import-preview" class="save-preview" hidden aria-labelledby="import-title"><h3 id="import-title">确认替换存档</h3><dl><div><dt>现在</dt><dd id="import-current"></dd></div><div><dt>文件</dt><dd id="import-incoming"></dd></div></dl><p class="help" id="import-hint"></p><div class="dialog-actions"><button type="button" id="import-cancel">取消预览</button><button type="button" id="import-commit">替换并保存</button></div></section>
 <p id="import-target-wrap" class="help" hidden>文件不做跨格覆盖。<a id="import-target">打开目标存档管理</a>后重新选择这个文件。</p>
 <div class="dialog-actions"><button id="starter">载入示例城</button><button id="blank">清空重建</button><button id="close">关闭</button></div></dialog>
-<script src="regional-passengers.js?v=0f490cf9"></script>
-<script src="maps.js?v=0f490cf9"></script><script src="network.js?v=0f490cf9"></script><script src="utilities.js?v=0f490cf9"></script><script src="parking.js?v=0f490cf9"></script><script src="traffic.js?v=0f490cf9"></script><script src="pedestrian.js?v=0f490cf9"></script><script src="outside.js?v=0f490cf9"></script><script src="transit.js?v=0f490cf9"></script><script src="economy.js?v=0f490cf9"></script><script src="districts.js?v=0f490cf9"></script><script src="civic.js?v=0f490cf9"></script><script src="view.js?v=0f490cf9"></script><script src="contracts.js?v=0f490cf9"></script><script src="events.js?v=0f490cf9"></script><script src="flow-study.js?v=0f490cf9"></script><script src="flow-ui.js?v=0f490cf9"></script><script src="commute-operations.js?v=0f490cf9"></script><script src="commute-network.js?v=0f490cf9"></script><script src="active-travel.js?v=0f490cf9"></script><script src="civic-incidents.js?v=0f490cf9"></script><script src="education.js?v=0f490cf9"></script><script src="justice.js?v=0f490cf9"></script><script src="care-services.js?v=0f490cf9"></script><script src="labor.js?v=0f490cf9"></script><script src="transit-service.js?v=0f490cf9"></script><script src="roadside-zoning.js?v=0f490cf9"></script><script src="terrain-work.js?v=0f490cf9"></script><script src="industry-areas.js?v=0f490cf9"></script><script src="social-care.js?v=0f490cf9"></script><script src="progression.js?v=0f490cf9"></script><script src="city-3d.js?v=0f490cf9"></script><script src="balance.js?v=0f490cf9"></script><script src="market-cycle.js?v=0f490cf9"></script><script src="municipal-finance.js?v=0f490cf9"></script><script src="cargo-logistics.js?v=0f490cf9"></script><script src="cargo-gateways.js?v=0f490cf9"></script><script src="wellbeing.js?v=0f490cf9"></script><script src="careers.js?v=0f490cf9"></script><script src="park-life.js?v=0f490cf9"></script><script src="campus-life.js?v=0f490cf9"></script><script src="system-ledger.js?v=0f490cf9"></script><script src="mobility-work.js?v=0f490cf9"></script><script src="public-works.js?v=0f490cf9"></script><script src="grid-resilience.js?v=0f490cf9"></script><script src="construction-history.js?v=0f490cf9"></script><script src="save-slots.js?v=0f490cf9"></script><script src="budget-view.js?v=0f490cf9"></script><script src="market-view.js?v=0f490cf9"></script><script src="industry-view.js?v=0f490cf9"></script><script src="labor-view.js?v=0f490cf9"></script><script src="drive-review.js?v=0f490cf9"></script><script src="finance-scenario.js?v=0f490cf9"></script><script src="development-view.js?v=0f490cf9"></script><script src="demolition-impact.js?v=0f490cf9"></script><script src="transit-directory.js?v=0f490cf9"></script><script src="sector-view.js?v=0f490cf9"></script><script src="service-budget-view.js?v=0f490cf9"></script><script src="waste-view.js?v=0f490cf9"></script><script src="first-city.js?v=0f490cf9"></script><script src="park-operations.js?v=0f490cf9"></script><script src="station-trip.js?v=0f490cf9"></script><script src="land-options.js?v=0f490cf9"></script><script src="studio.js?v=0f490cf9"></script></body></html>
+<script src="regional-passengers.js?v=ae11a112"></script>
+<script src="budget-runway.js?v=ae11a112"></script>
+<script src="maps.js?v=ae11a112"></script><script src="network.js?v=ae11a112"></script><script src="utilities.js?v=ae11a112"></script><script src="parking.js?v=ae11a112"></script><script src="traffic.js?v=ae11a112"></script><script src="pedestrian.js?v=ae11a112"></script><script src="outside.js?v=ae11a112"></script><script src="transit.js?v=ae11a112"></script><script src="economy.js?v=ae11a112"></script><script src="districts.js?v=ae11a112"></script><script src="civic.js?v=ae11a112"></script><script src="view.js?v=ae11a112"></script><script src="contracts.js?v=ae11a112"></script><script src="events.js?v=ae11a112"></script><script src="flow-study.js?v=ae11a112"></script><script src="flow-ui.js?v=ae11a112"></script><script src="commute-operations.js?v=ae11a112"></script><script src="commute-network.js?v=ae11a112"></script><script src="active-travel.js?v=ae11a112"></script><script src="civic-incidents.js?v=ae11a112"></script><script src="education.js?v=ae11a112"></script><script src="justice.js?v=ae11a112"></script><script src="care-services.js?v=ae11a112"></script><script src="labor.js?v=ae11a112"></script><script src="transit-service.js?v=ae11a112"></script><script src="roadside-zoning.js?v=ae11a112"></script><script src="terrain-work.js?v=ae11a112"></script><script src="industry-areas.js?v=ae11a112"></script><script src="social-care.js?v=ae11a112"></script><script src="progression.js?v=ae11a112"></script><script src="city-3d.js?v=ae11a112"></script><script src="balance.js?v=ae11a112"></script><script src="market-cycle.js?v=ae11a112"></script><script src="municipal-finance.js?v=ae11a112"></script><script src="cargo-logistics.js?v=ae11a112"></script><script src="cargo-gateways.js?v=ae11a112"></script><script src="wellbeing.js?v=ae11a112"></script><script src="careers.js?v=ae11a112"></script><script src="park-life.js?v=ae11a112"></script><script src="campus-life.js?v=ae11a112"></script><script src="system-ledger.js?v=ae11a112"></script><script src="mobility-work.js?v=ae11a112"></script><script src="public-works.js?v=ae11a112"></script><script src="grid-resilience.js?v=ae11a112"></script><script src="construction-history.js?v=ae11a112"></script><script src="save-slots.js?v=ae11a112"></script><script src="budget-view.js?v=ae11a112"></script><script src="market-view.js?v=ae11a112"></script><script src="industry-view.js?v=ae11a112"></script><script src="labor-view.js?v=ae11a112"></script><script src="drive-review.js?v=ae11a112"></script><script src="finance-scenario.js?v=ae11a112"></script><script src="development-view.js?v=ae11a112"></script><script src="demolition-impact.js?v=ae11a112"></script><script src="transit-directory.js?v=ae11a112"></script><script src="sector-view.js?v=ae11a112"></script><script src="service-budget-view.js?v=ae11a112"></script><script src="waste-view.js?v=ae11a112"></script><script src="first-city.js?v=ae11a112"></script><script src="park-operations.js?v=ae11a112"></script><script src="station-trip.js?v=ae11a112"></script><script src="land-options.js?v=ae11a112"></script><script src="preferences.js?v=ae11a112"></script><script src="camera-views.js?v=ae11a112"></script><script src="road-work-window.js?v=ae11a112"></script><script src="frontage-review.js?v=ae11a112"></script><script src="civic-relocation.js?v=ae11a112"></script><script src="blueprint-alternatives.js?v=ae11a112"></script><script src="crossing-review.js?v=ae11a112"></script><script src="town-overview.js?v=ae11a112"></script><script src="road-bands.js?v=ae11a112"></script><script src="basin-start.js?v=ae11a112"></script><script src="road-switchbacks.js?v=ae11a112"></script><script src="frame-pacing.js?v=ae11a112"></script><script src="build-pins.js?v=ae11a112"></script><script src="month-review.js?v=ae11a112"></script><script src="save-checkpoints.js?v=ae11a112"></script><script src="studio.js?v=ae11a112"></script></body></html>

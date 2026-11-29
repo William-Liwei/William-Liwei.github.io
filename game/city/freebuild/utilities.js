@@ -9,6 +9,13 @@
     water:{name:'供水管网',caption:'水管',color:'#68c7ee',cost:23,baseCost:65,capacity:500,range:315,maintenance:.19},
     power:{name:'电力线路',caption:'电线',color:'#f6cf71',cost:18,baseCost:55,capacity:520,range:345,maintenance:.14}
   };
+  const MARKS={balanced:'按需求等比例',homes:'住宅优先',businesses:'非住宅生产经营优先'};
+  const priority=(state,type)=>Object.hasOwn(MARKS,state?.priority?.[type])?state.priority[type]:'balanced';
+  function setPriority(state,type,value){
+    if(!isManaged(state,type)||!Object.hasOwn(MARKS,value))return false;
+    (state.priority??={})[type]=value;return true;
+  }
+  function cohort(lot){return lot.type==='residential'?'homes':['commercial','industrial','office'].includes(lot.type)?'businesses':'other';}
   const EPS=1e-7, LINK_EPS=2e-6, MAX_LINES=2400, MAX_POINTS=180, MAX_LINE_LENGTH=3600;
   const clamp=(n,a=0,b=1)=>Math.max(a,Math.min(b,n));
   const hasType=t=>Object.hasOwn(TYPES,t);
@@ -96,6 +103,7 @@
     }
     state.nextId=Number.isSafeInteger(raw.nextId)?Math.max(next,Math.min(raw.nextId,1e13-1)):next;
     state.bootstrapped=raw.bootstrapped===true;
+    for(const t of Object.keys(TYPES))if(Object.hasOwn(MARKS,raw.priority?.[t]))(state.priority??={})[t]=raw.priority[t];
     for(const t of Object.keys(TYPES))state.managed[t]=raw.managed?.[t]===true||state.lines.some(l=>l.type===t&&!l.legacy);
     return state;
   }
@@ -321,30 +329,42 @@
         const primary=options[0],entry=entries.length>0,part=entry?String(graph.components[entries[0].edge.u]):null;
         if(part!==null)componentDemand[type][part]=(componentDemand[type][part]||0)+demand;
         if(primary)primary.model.stats.requested+=demand;
-        prepared.push({id:lot.id,entry,part,demand,options,assigned:0,score:0,sourceId:primary?.model.id??null,distance:primary?.distance??null});
+        prepared.push({id:lot.id,group:cohort(lot),entry,part,demand,options,assigned:0,score:0,sourceId:primary?.model.id??null,distance:primary?.distance??null});
         summary.demand+=demand;
         if(entry)summary.connectedLots++;
       }
-      for(const item of prepared){
-        const first=item.options[0];if(!first)continue;
-        const {model}=first, fraction=clamp(model.cap/model.stats.requested), assigned=item.demand*fraction;
-        item.assigned=assigned;item.score=assigned*first.strength;model.stats.used+=assigned;
-      }
-      // A nearby overloaded utility can be backed up by a second reachable
-      // source. Initial capacity is shared proportionally, not by lot order.
-      for(const item of prepared){
-        for(const alt of item.options.slice(1)){
+      function allocate(items,requests){
+        const start=new Map(models.map(m=>[m,Math.max(0,m.cap-m.stats.used)]));
+        for(const item of items){
+          const first=item.options[0];if(!first)continue;
+          const {model}=first, fraction=clamp(start.get(model)/requests.get(model)), assigned=item.demand*fraction;
+          item.assigned=assigned;item.score=assigned*first.strength;model.stats.used+=assigned;
+        }
+        // Before starting the lower priority tier, the current tier can use
+        // spare capacity on any second reachable source, not just its nearest.
+        for(const item of items)for(const alt of item.options.slice(1)){
           const need=item.demand-item.assigned,spare=alt.model.cap-alt.model.stats.used;
           if(need<EPS)break;
           if(spare<EPS)continue;
           const n=Math.min(need,spare);
           item.assigned+=n;item.score+=n*alt.strength;alt.model.stats.used+=n;
         }
+      }
+      const policy=summary.managed?priority(util,type):'balanced';
+      if(policy==='balanced')allocate(prepared,new Map(models.map(m=>[m,m.stats.requested])));
+      else for(const tier of [prepared.filter(q=>q.group===policy),prepared.filter(q=>q.group!==policy)]){
+        const requests=new Map();
+        for(const item of tier){
+          const m=item.options[0]?.model;if(m)requests.set(m,(requests.get(m)||0)+item.demand);
+        }
+        allocate(tier,requests);
+      }
+      for(const item of prepared){
         const rawQuality=type==='water'&&item.part!==null?settings.quality?.water?.[item.part]:null;
         const quality=validNumber(rawQuality)?clamp(rawQuality):1;
         const strength=clamp(item.score/item.demand)*quality;
         lots[item.id][type]=strength;
-        details[item.id][type]={strength,quality,component:item.part,connected:!!item.entry,sourceId:item.sourceId,distance:item.distance,reliability:clamp(item.assigned/item.demand),
+        details[item.id][type]={strength,quality,demand:item.demand,assigned:item.assigned,component:item.part,connected:!!item.entry,sourceId:item.sourceId,distance:item.distance,reliability:clamp(item.assigned/item.demand),
           reason:!item.entry?'未接入线路':!item.options.length?'线路未接到有效设施或超出输配范围':item.assigned/item.demand<.98?'设施容量不足':'正常供给'};
         summary.supplied+=item.assigned;
         if(strength>=.25)summary.reliableLots++;
@@ -370,6 +390,37 @@
       types[type]=summary;modelsByType[type]=models;network[type]=graph;
     }
     return {lots,details,sources,lines,types,network,componentDemand,models:modelsByType,lotDistance,maintenance};
+  }
+  function allocationImpact(civic,type,before,after){
+    const rows={};
+    for(const lot of civic.lots||[]){
+      const a=before?.details?.[lot.id]?.[type],b=after?.details?.[lot.id]?.[type];
+      if(!a||!b)continue;
+      const k=cohort(lot),v=rows[k]??={count:0,demand:0,before:0,after:0,reliableBefore:0,reliableAfter:0};
+      v.count++;v.demand+=a.demand;v.before+=a.assigned;v.after+=b.assigned;
+      v.reliableBefore+=Number(a.strength>=.25);v.reliableAfter+=Number(b.strength>=.25);
+    }
+    return rows;
+  }
+  // Keep the demolition readout tied to real detached city allocations,
+  // not component IDs, geographic proximity or estimated future residents.
+  function decommissionImpact(civic,before,after){
+    const byType={},marks=new Map();
+    for(const type of Object.keys(TYPES)){
+      if(!before?.types?.[type]?.managed||!after?.types?.[type]?.managed)continue;
+      const row={reliableBefore:0,reliableAfter:0,unitsBefore:0,unitsAfter:0,changed:false,lost:[]};
+      for(const lot of civic?.lots||[]){
+        const a=before.details?.[lot.id]?.[type],b=after.details?.[lot.id]?.[type];
+        if(!a||!b)continue;
+        const open=a.strength>=.25,closed=b.strength>=.25;
+        row.reliableBefore+=Number(open);row.reliableAfter+=Number(closed);
+        row.unitsBefore+=a.assigned;row.unitsAfter+=b.assigned;
+        if(Math.abs(a.assigned-b.assigned)>EPS||open!==closed)row.changed=true;
+        if(open&&!closed){row.lost.push(lot.id);const pos=point(lot);if(pos)marks.set(lot.id,pos);}
+      }
+      byType[type]=row;
+    }
+    return {byType,marks:[...marks.values()]};
   }
   function at(metrics,type,p){
     if(!hasType(type)||!metrics?.network?.[type])return 0;
@@ -399,5 +450,5 @@
       return Math.min(...targets.map(x=>segmentDistance(model,x)));
     }));
   }
-  return {create,restore,quote,add,remove,bootstrap,isManaged,setManaged,evaluate,connections,routeDistance,at,snapLine,placementTies,TYPES};
+  return {create,restore,quote,add,remove,bootstrap,isManaged,setManaged,MARKS,priority,setPriority,allocationImpact,decommissionImpact,evaluate,connections,routeDistance,at,snapLine,placementTies,TYPES};
 });

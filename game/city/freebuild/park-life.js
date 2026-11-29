@@ -31,7 +31,10 @@ const did=v=>/^D[1-9][0-9]{0,8}$/.test(id(v)),pid=v=>/^Park[1-9][0-9]{0,8}$/.tes
 const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y),copy=p=>({x:p.x,y:p.y}),mix=(a,b,t)=>({x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t});
 const bounds=p=>({left:Math.min(...p.map(v=>v.x)),right:Math.max(...p.map(v=>v.x)),top:Math.min(...p.map(v=>v.y)),bottom:Math.max(...p.map(v=>v.y))});
 const fee=v=>int(v,0,0,20),fund=v=>int(v,100,0,125),cal=v=>Math.max(1,int(v,1));
-const qtyKeys=['demand','visitors','waiting','income','expense','capacity','connectedGates','connectedAttractions','band'];
+const ADMISSIONS=Object.freeze({local:'仅接待本市居民',residentFirst:'居民优先，余位接待来客',visitorFirst:'来客优先，余位接待居民'});
+const admission=v=>typeof v==='string'&&own(ADMISSIONS,v)?v:'local';
+const qtyKeys=['demand','visitors','waiting','income','expense','capacity','connectedGates','connectedAttractions','guestVisitors','guestWaiting','guestTickets','band'];
+const POLICY_HISTORY=512;
 const types=Object.keys(ASSETS);
 const length=p=>p.slice(1).reduce((n,x,i)=>n+dist(p[i],x),0);
 const fail=(reason,more={})=>({ok:false,reason,...more});
@@ -39,7 +42,7 @@ const landOf=o=>typeof o.land==='function'?o.land:typeof o.isBuildable==='functi
 const wetOf=o=>typeof o.water==='function'?o.water:()=>false;
 const zones=c=>arr(c?.districts?.districts).filter(v=>v&&v.type==='park'&&did(v.id)&&Array.isArray(v.points)&&v.points.length>=3&&v.points.length<=48&&v.points.every(valid));
 function create(seed='city-park'){
- return {version:1,seed:String(seed).slice(0,96),next:1,lastMonth:0,parks:[],last:null,history:[]};
+ return {version:1,seed:String(seed).slice(0,96),next:1,lastMonth:0,parks:[],last:null,history:[],admissionHistory:[]};
 }
 function asset(v){
  if(!valid(v)||!pid(v.id)||!own(ASSETS,v.type)||!did(v.districtId))return null;
@@ -66,7 +69,7 @@ function totals(v){
 function districtRow(v){
  if(!v||!did(v.id)||!valid(v.focus)||!Array.isArray(v.points)||v.points.length<3||v.points.length>48||!v.points.every(valid))return null;
  const p=v.points.map(copy),n=Object.fromEntries(qtyKeys.map(k=>[k,int(v[k])]));
- return {id:id(v.id),type:'park',focus:copy(v.focus),points:p,box:bounds(p),budget:fund(v.budget),fee:fee(v.fee),...n,net:n.income-n.expense,
+ return {id:id(v.id),type:'park',focus:copy(v.focus),points:p,box:bounds(p),budget:fund(v.budget),fee:fee(v.fee),admission:admission(v.admission),...n,net:n.income-n.expense,
   park:rnd(clamp(num(v.park))),enjoyment:rnd(clamp(num(v.enjoyment))),safety:rnd(clamp(num(v.safety))),crowding:rnd(clamp(num(v.crowding))),
   theme:own(THEMES,v.theme)?v.theme:'empty',reason:own(REASONS,v.reason)?v.reason:'unbuilt',active:!!v.active,
   assets:arr(v.assets).slice(0,LIMIT.perParkAssets).map(siteStats).filter(Boolean),paths:arr(v.paths).slice(0,LIMIT.perParkPaths).map(pathStats).filter(Boolean)};
@@ -81,6 +84,12 @@ function historic(v){
  const n=totals(v);
  return {month:cal(v.month),parks:n.parks,visitors:n.visitors,demand:n.demand,enjoyment:n.enjoyment,expense:n.expense,income:n.income,net:n.net};
 }
+function admissionReceipt(v){
+ if(!v||!did(v.id)||!Number.isFinite(v.month)||v.month<=0)return null;
+ const visitors=int(v.visitors,0,0,LIMIT.visitors),waiting=int(v.waiting);
+ return {id:id(v.id),month:cal(v.month),admission:admission(v.admission),visitors,waiting,
+  guestVisitors:int(v.guestVisitors,0,0,visitors),guestWaiting:int(v.guestWaiting,0,0,waiting),guestTickets:int(v.guestTickets,0,0,visitors*20)};
+}
 function normalize(raw,seed='city-park'){
  const s=create(typeof raw?.seed==='string'?raw.seed:seed);
  if(raw?.version!==1)return s;
@@ -89,7 +98,7 @@ function normalize(raw,seed='city-park'){
  for(const v of arr(raw.parks).slice(0,LIMIT.parks)){
   if(!v||!did(v.districtId)||areas.has(v.districtId))continue;
   areas.add(v.districtId);
-  const item={id:v.districtId,districtId:v.districtId,budget:fund(v.budget),fee:fee(v.fee),assets:[],paths:[]};
+  const item={id:v.districtId,districtId:v.districtId,budget:fund(v.budget),fee:fee(v.fee),admission:admission(v.admission),assets:[],paths:[]};
   for(const [kind,limit,global,convert] of [['assets',LIMIT.perParkAssets,LIMIT.assets,asset],['paths',LIMIT.perParkPaths,LIMIT.paths,path]]){
    let segments=0;
    for(const a of arr(v[kind]).slice(0,limit)){
@@ -104,12 +113,13 @@ function normalize(raw,seed='city-park'){
  }
  s.history=arr(raw.history).slice(-LIMIT.history).map(historic).filter(Boolean);
  s.last=s.lastMonth?hydrate(raw.last,s.lastMonth):null;
+ s.admissionHistory=arr(raw.admissionHistory).slice(-POLICY_HISTORY).map(admissionReceipt).filter(v=>v&&v.month<=s.lastMonth);
  return s;
 }
 const parkOf=(s,v)=>s.parks.find(x=>x.districtId===id(v));
 function adopt(s,city,v){
  if(!did(v)||parkOf(s,v)||s.parks.length>=LIMIT.parks||!zones(city).some(z=>z.id===id(v)))return null;
- const p={id:id(v),districtId:id(v),budget:100,fee:0,assets:[],paths:[]};s.parks.push(p);return p;
+ const p={id:id(v),districtId:id(v),budget:100,fee:0,admission:'local',assets:[],paths:[]};s.parks.push(p);return p;
 }
 function release(s,v){
  const p=parkOf(s,v);if(!p||p.assets.length||p.paths.length)return false;
@@ -125,6 +135,10 @@ function remove(s,v){
 }
 function setBudget(s,v,x){const p=parkOf(s,v);if(!p||!Number.isFinite(x))return false;p.budget=fund(x);return true;}
 function setFee(s,v,x){const p=parkOf(s,v);if(!p||!Number.isFinite(x))return false;p.fee=fee(x);return true;}
+function setAdmission(s,parkId,mode){
+ const p=parkOf(s,parkId);if(!p||typeof mode!=='string'||!own(ADMISSIONS,mode))return false;
+ p.admission=mode;return true;
+}
 function setGate(s,gateId,open){
  for(const p of s.parks){const a=p.assets.find(v=>v.id===id(gateId)&&v.type==='gate');if(a){a.open=open!==false;return true;}}
  return false;
@@ -359,7 +373,7 @@ function evaluate(s,city,opts={}){
   const f=graph(p,z,q),a=f.assets;
   const served=a.filter(x=>x.connected&&ASSETS[x.type].kind==='attraction'),b=bounds(z.points);
   const world={...f,park:p,districtId:p.districtId,focus:{x:(b.left+b.right)/2,y:(b.top+b.bottom)/2},points:z.points,area:num(z.area,(b.right-b.left)*(b.bottom-b.top)),
-   visitors:0,demand:0,waiting:0,enjoy:0,income:0,connectedGates:f.design.filter(x=>x.choices.length).length,connectedAttractions:served.length,feesLost:0};
+   visitors:0,demand:0,waiting:0,guestVisitors:0,guestWaiting:0,guestTickets:0,enjoy:0,income:0,connectedGates:f.design.filter(x=>x.choices.length).length,connectedAttractions:served.length,feesLost:0};
   const openings=new Map();
   for(const g of f.design)if(g.choices.length){
    const e=g.gate.connect.e;openings.set(e,Math.min(e.capacity,(openings.get(e)||0)+g.gate.throughput));
@@ -370,14 +384,24 @@ function evaluate(s,city,opts={}){
   world.groups=new Set(served.map(v=>v.type)).size;
   models.push(world);
  }
- const done=homes(city,opts).map(h=>({h,key:hash(s.seed+'|'+h.id+'|'+month)})).sort((a,b)=>a.key-b.key||a.h.id.localeCompare(b.h.id));
+ const ordered=rows=>rows.map(h=>({h,key:hash(s.seed+'|'+h.id+'|'+month)})).sort((a,b)=>a.key-b.key||a.h.id.localeCompare(b.h.id)).map(q=>q.h);
+ const residents=ordered(homes(city,opts)),guests=[],seen=new Set();
+ if(models.some(m=>admission(m.park.admission)!=='local')){
+  for(const q of arr(opts.dayVisitorOrigins).slice(0,84)){
+   const key=id(q?.id),count=int(q?.count,0,0,3200);
+   if(!key||seen.has(key)||!valid(q)||!count||Math.abs(num(q.z))>2.5)continue;
+   seen.add(key);const visits=Math.floor(count*.35);
+   if(visits)guests.push({...q,id:'@park-day:'+key,pop:count,visits});
+  }
+ }
  let visitorsMax=LIMIT.visitors;
- for(const {h} of done){
-  if(visitorsMax<=0)break;
+ function admit(h,mode,left,prior=null){
+  if(visitorsMax<=0||!left)return {left,prior};
+  left=Math.min(visitorsMax,left);
   const preferences=[];
   for(const m of models){
-   if(!m.capacity||dist(h,m.focus)>1080)continue;
-   const p=m.park,monthlyIncome=h.payroll/Math.max(1,h.pop),afford=clamp(8+monthlyIncome*.09,6,22);
+   if(!m.capacity||dist(h,m.focus)>1080||mode&&admission(m.park.admission)!==mode)continue;
+   const p=m.park,monthlyIncome=h.payroll/Math.max(1,h.pop),afford=mode?14:clamp(8+monthlyIncome*.09,6,22);
    // Fees affect actual weighted visits and competition, not building counts.
    const draw=clamp(1-p.fee/(afford+16),.12,1);
    for(const g of m.design){
@@ -393,8 +417,8 @@ function evaluate(s,city,opts={}){
    }
   }
   preferences.sort((a,b)=>b.score-a.score||a.m.districtId.localeCompare(b.m.districtId)||a.g.gate.id.localeCompare(b.g.gate.id)||a.a.asset.id.localeCompare(b.a.asset.id));
-  if(!preferences.length)continue;
-  let left=Math.min(visitorsMax,h.visits),got=0,benefit=0;
+  if(!preferences.length)return {left,prior};
+  let got=0,benefit=0;
   const offered=left,seenMove=new Map();
   for(const q of preferences){
    if(!left)break;
@@ -406,6 +430,7 @@ function evaluate(s,city,opts={}){
    g.gate.left-=n;g.gate.visitors+=n;a.asset.left-=n;a.asset.visitors+=n;
    for(const e of a.route.edges){e.left-=n;const path=m.walks.get(e.path);if(path)path.visitors=Math.max(path.visitors,e.capacity-e.left);}
    m.visitors+=n;m.demand+=n;m.income+=m.park.fee*n;
+   if(mode){m.guestVisitors+=n;m.guestTickets+=m.park.fee*n;}
    const squeeze=clamp(Math.max(1-g.gate.left/Math.max(1,g.gate.throughput),1-a.asset.left/Math.max(1,a.asset.throughput)));
    const experience=clamp(enjoyment-.19*Math.max(0,(squeeze-.56)/.44),.14,1);
    m.enjoy+=experience*n;
@@ -416,12 +441,21 @@ function evaluate(s,city,opts={}){
    seenMove.set(m.districtId,old+n);benefit+=experience*n*(1-ext/1050);
    left-=n;got+=n;visitorsMax-=n;
   }
-  if(left){
-   const m=preferences[0].m;m.waiting+=left;m.demand+=left;
-   if(preferences[0].draw<.77)m.feesLost+=left;
-  }
-  if(got)Object.defineProperty(benefitsByLot,h.id,{value:rnd(clamp(benefit/Math.max(1,h.visits))),enumerable:true});
+  if(got&&!mode)Object.defineProperty(benefitsByLot,h.id,{value:rnd(clamp(benefit/Math.max(1,h.visits))),enumerable:true});
+  return {left,prior:preferences[0]};
  }
+ function waiting(result,guest=false){
+  if(result.left&&result.prior){const {m,draw}=result.prior;
+   m.waiting+=result.left;m.demand+=result.left;
+   if(guest)m.guestWaiting+=result.left;
+   if(draw<.77)m.feesLost+=result.left;
+  }
+ }
+ // One shared set of physical slots across phases. A guest not served by a
+ // guest-priority park can try spare resident-priority slots once, never twice.
+ const guestStage=ordered(guests).map(g=>({g,...admit(g,'visitorFirst',g.visits)}));
+ for(const h of residents){if(visitorsMax<=0)break;waiting(admit(h,null,h.visits));}
+ for(const {g,left,prior} of guestStage)waiting(admit(g,'residentFirst',left,prior),true);
  const sum={...totals(),parks:models.length};let enjoyment=0,crowding=0;
  for(const m of models){
   const {park:p,visitors,demand,capacity}=m;
@@ -432,7 +466,7 @@ function evaluate(s,city,opts={}){
   const band=visitors>=140&&m.groups>=4&&enjoy>=.6?3:visitors>=52&&m.groups>=2&&enjoy>=.54?2:visitors?1:0;
   const reason=p.budget<20?'funding':!m.gates.some(g=>g.open)?'noGate':!m.gates.some(g=>g.outside)?'street':!m.gates.some(g=>g.connected)?'path':
    !m.connectedAttractions?'unbuilt':m.waiting>0&&m.feesLost>=m.waiting*.75?'cost':m.waiting>0&&congest>.30?'crowd':'operating';
-  const row=districtRow({...m,id:m.districtId,budget:p.budget,fee:p.fee,band,park:enjoy,active:capacity>0,theme:m.theme,reason,enjoyment:enjoy,safety,crowding:congest});
+  const row=districtRow({...m,id:m.districtId,budget:p.budget,fee:p.fee,admission:p.admission,band,park:enjoy,active:capacity>0,theme:m.theme,reason,enjoyment:enjoy,safety,crowding:congest});
   districts[row.id]=row;
   for(const k of qtyKeys)if(k!=='band')sum[k]+=row[k];
   enjoyment+=row.enjoyment*visitors;crowding+=row.crowding*visitors;
@@ -445,12 +479,14 @@ function advance(s,city,opts={}){
  if(month<=s.lastMonth)return {...report(s),noOp:true};
  const fresh=evaluate(s,city,opts);
  s.lastMonth=month;s.last=fresh;s.history.push(historic({month,...fresh.totals}));s.history=s.history.slice(-LIMIT.history);
+ const newReceipts=Object.values(fresh.districts).filter(r=>r.admission!=='local').map(r=>admissionReceipt({month,...r}));
+ s.admissionHistory=[...s.admissionHistory,...newReceipts].slice(-POLICY_HISTORY);
  return report(s);
 }
 function report(s,city,opts={}){
  const empty={month:s.lastMonth,districts:{},totals:totals(),benefitsByLot:{}};
- if(city)return {...evaluate(s,city,opts),history:s.history,parks:s.parks};
- return {...(s.last||empty),history:s.history,parks:s.parks};
+ if(city)return {...evaluate(s,city,opts),history:s.history,admissionHistory:s.admissionHistory,parks:s.parks};
+ return {...(s.last||empty),history:s.history,admissionHistory:s.admissionHistory,parks:s.parks};
 }
 function sample(r,lot){return clamp(num(r?.benefitsByLot?.[id(typeof lot==='object'?lot?.id:lot)]));}
 function merge(base,parks){
@@ -467,5 +503,5 @@ function merge(base,parks){
  }
  return {...base,districts,total:t,totals:t,airportBoost:base?.airportBoost||{}};
 }
-return {ASSETS,PATHS,THEMES,BANDS,REASONS,LIMIT,create,normalize,adopt,release,plan,add,remove,setBudget,setFee,setGate,evaluate,advance,tick:advance,report,sample,merge};
+return {ASSETS,PATHS,THEMES,BANDS,REASONS,LIMIT,ADMISSIONS,setAdmission,create,normalize,adopt,release,plan,add,remove,setBudget,setFee,setGate,evaluate,advance,tick:advance,report,sample,merge};
 });

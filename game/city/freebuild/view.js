@@ -112,13 +112,14 @@
     paintGround(ctx,w,h) {
       if(!ctx) return;
       const ground=ctx.createLinearGradient(0,0,w,h);
-      const colors=globalThis.CityMaps?.current().color||['#a8bb97','#bfd0a8','#adbf9b'];ground.addColorStop(0,colors[0]);ground.addColorStop(.45,colors[1]);ground.addColorStop(1,colors[2]);
+      const currentMap=globalThis.CityMaps?.current(),closed=currentMap?.waterExtent,waterY=closed?(closed[0]+closed[1])/2:655;
+      const colors=currentMap?.color||['#a8bb97','#bfd0a8','#adbf9b'];ground.addColorStop(0,colors[0]);ground.addColorStop(.45,colors[1]);ground.addColorStop(1,colors[2]);
       ctx.fillStyle=ground;ctx.fillRect(0,0,w,h);
       // Fields, contours and individual crowns are fixed by world coordinates.
       for(let i=0;i<34;i++){
         const x=hash(i,1)*w,y=hash(i,2)*h;
         const clear=86+hash(i,3)*130;
-        if (Math.abs(x-riverX(y))<riverW(y)+37) continue;
+        if ((!closed||riverW(y)>0)&&Math.abs(x-riverX(y))<riverW(y)+37) continue;
         ctx.save();ctx.translate(x,y);ctx.rotate((hash(i,4)-.5)*1.2);
         const g=ctx.createRadialGradient(0,0,0,0,0,clear);
         g.addColorStop(0,i%3?'#647e5724':'#e8e2ae40');g.addColorStop(1,'#ffffff00');
@@ -131,7 +132,7 @@
       }
       for(let y=0;y<h;y+=11)for(let x=0;x<w;x+=11){
         const tx=x+5*hash(x,y,1),ty=y+8*hash(x,y,2),dx=Math.abs(tx-riverX(ty));
-        if(dx<riverW(ty)+13)continue;
+        if((!closed||riverW(ty)>0)&&dx<riverW(ty)+13)continue;
         const wood=(Math.sin(x/97+y/63)+Math.cos(x/60-y/98))*.35+.52;
         const p=hash(x,y,3);
         if(p<wood*.22&&(x<205||x>930||y<110||y>690||p<.027)){
@@ -145,7 +146,12 @@
       }
       const shore=(left, right) => {
         const a=[],b=[];
-        for(let y=-12;y<=h+12;y+=5){const x=riverX(y);a.push({x:x-left-riverW(y)+35,y});b.push({x:x+right+riverW(y)-35,y});}
+        const start=closed?closed[0]:-12,end=closed?closed[1]:h+12;
+        for(let y=start;y<=end;y+=5){
+         const x=riverX(y),w=riverW(y),blend=closed?Math.min(1,w/28):1;
+         a.push({x:x-w-(left-35)*blend,y});b.push({x:x+w+(right-35)*blend,y});
+        }
+        if(closed&&a.at(-1)?.y!==end){a.push({x:riverX(end),y:end});b.push({x:riverX(end),y:end});}
         return a.concat(b.reverse());
       };
       shape(ctx,shore(46,46),'#cbd2ab');
@@ -155,23 +161,23 @@
       shape(ctx,shore(35,35),water);
       for (const side of [-1,1]){
         for(let off=0;off<3;off++){
-          const pts=[];for(let y=0;y<=h;y+=5)pts.push({x:riverX(y)+(riverW(y)-2-off*3)*side,y});
+          const pts=[];for(let y=closed?closed[0]:0;y<=(closed?closed[1]:h);y+=5)if(!closed||riverW(y)>8)pts.push({x:riverX(y)+(riverW(y)-2-off*3)*side,y});
           line(ctx,pts,off===0?'#b1d3c4a6':'#b3d5c345',off===0?1.8:1);
         }
       }
       for(let i=0;i<420;i++){
-        const y=hash(i,25)*h,x=riverX(y)+(hash(i,26)-.5)*(riverW(y)*1.6), len=2+hash(i,27)*6;
+        const y=closed?closed[0]+hash(i,25)*(closed[1]-closed[0]):hash(i,25)*h,x=riverX(y)+(hash(i,26)-.5)*(riverW(y)*1.6), len=2+hash(i,27)*6;
         line(ctx,[{x,y},{x:x+len*.3,y:y+len}],'#d0e5db42',.7);
       }
       const ridge=globalThis.CityMaps?.current().ridge;
-      if(ridge){for(let y=0;y<h;y+=8)for(let x=0;x<w;x+=8){const z=ridge({x,y});if(z>.24){ctx.fillStyle=z>.64?'#535e48a0':z>.43?'#72835b65':'#8b956841';ctx.fillRect(x,y,8,8);}}label(ctx,'青岭保护山脊',150,176,12,'#edf5d7');label(ctx,'南岭保护山脊',1050,610,12,'#edf5d7');}
+      if(ridge){for(let y=0;y<h;y+=8)for(let x=0;x<w;x+=8){const z=ridge({x,y});if(z>.24){ctx.fillStyle=z>.64?'#535e48a0':z>.43?'#72835b65':'#8b956841';ctx.fillRect(x,y,8,8);}}label(ctx,closed?'镜湖北岭':'青岭保护山脊',150,closed?105:176,12,'#edf5d7');label(ctx,closed?'东南岩脊':'南岭保护山脊',1050,610,12,'#edf5d7');}
       // Fine coordinate grid, useful while tracing parcels and curves.
       for(let x=0;x<w;x+=80) line(ctx,[{x,y:0},{x,y:h}],'#30483b11',.65,[2,4]);
       for(let y=0;y<h;y+=80) line(ctx,[{x:0,y},{x:w,y}],'#30483b11',.65,[2,4]);
-      ctx.save();ctx.translate(riverX(657)-1,655);ctx.rotate(1.43);
-      label(ctx,globalThis.CityMaps?.current().nameWater||'弯湾河',0,0,9,'#f1faf0b9',700);ctx.restore();
-      label(ctx,'西岸  /  WEST BANK',153,125,9,'#526c56b8',700);
-      label(ctx,'东岸  /  EAST BANK',1010,677,9,'#526c56b8',700);
+      ctx.save();ctx.translate(riverX(waterY+2)-1,waterY);if(!closed)ctx.rotate(1.43);
+      label(ctx,currentMap?.nameWater||'弯湾河',0,0,closed?14:9,'#f1faf0b9',700);ctx.restore();
+      label(ctx,closed?'西部河谷农地':'西岸  /  WEST BANK',153,closed?555:125,9,'#526c56b8',700);
+      label(ctx,closed?'东部矿业台地':'东岸  /  EAST BANK',1010,closed?442:677,9,'#526c56b8',700);
       line(ctx,[{x:0,y:h-1},{x:w,y:h-1},{x:w,y:1},{x:0,y:1},{x:0,y:h-1}],'#f6f5d357',1.4);
     }
     paintZones(c,zones,overlay,sel) {
@@ -306,7 +312,7 @@
       }
       return {groups:[...groups.values()].sort((a,b)=>a.level-b.level),tunnels,junctions};
     }
-    paintRoadMesh(c,mesh,overlay,load,queue,selected,visible) {
+    paintRoadMesh(c,mesh,overlay,load,queue,selected,visible,roadCut=null) {
       const isSelected=e=>selected.edge===e.id||selected.type==='edge'&&selected.id===e.id;
       const tint=s=>{
         const {i,e,highway,bridge}=s;
@@ -319,9 +325,9 @@
       };
       for(const t of mesh.tunnels)if(visible(t.bb)){
         if(overlay!=='elevation'&&!isSelected(t.e)){for(const p of t.entrances)circle(c,p.x,p.y,3.6,'#43514e','#d3cfc0',.9);continue;}
-        const sel=isSelected(t.e);
-        line(c,t.run,sel?'#ffffdacc':overlay==='elevation'?'#aa73d8':'#c6d2cc65',sel?7:5.5,[5,4]);
-        line(c,t.run,'#364d578c',sel?2.8:1.9,[4,4]);
+        const sel=isSelected(t.e),run=roadCut==='tunnel'?t.run.map(p3):t.run;
+        line(c,run,sel?'#ffffdacc':overlay==='elevation'?'#aa73d8':'#c6d2cc65',sel?7:5.5,[5,4]);
+        line(c,run,'#364d578c',sel?2.8:1.9,[4,4]);
         for(const p of t.entrances)if(Math.abs(p.x-riverX(p.y))>riverW(p.y)+1)circle(c,p.x,p.y,3.2,'#4d5f5b','#dae3cd',.85);
       }
       const pavement=spans=>{
@@ -889,7 +895,8 @@
         const pts=array(e.pts??e.points).map(point);
         if(pts.length<2&&nodes[e.a]&&nodes[e.b])pts.push(nodes[e.a],nodes[e.b]);
         const minX=Math.min(...pts.map(p=>p.x)),maxX=Math.max(...pts.map(p=>p.x));
-        const minY=Math.min(...pts.map(p=>p.y-(p.z||0)*.76)),maxY=Math.max(...pts.map(p=>p.y));
+        const projection=pts.map(p=>p.y-(p.z||0)*.76);
+        const minY=Math.min(...projection),maxY=Math.max(...(city.roadCut==='tunnel'?projection:pts.map(p=>p.y)));
         return [i,e,pts,{minX,maxX,minY,maxY,top:Math.max(0,...pts.map(p=>p.z))}];
       });
       const ids=new Map(edges.map(([,e,pts])=>[String(e.id),pts]));
@@ -938,7 +945,7 @@
       const left=camera.x-this.width/2/camera.zoom-44,right=camera.x+this.width/2/camera.zoom+44;
       const top=camera.y-this.height/2/camera.zoom-44,bottom=camera.y+this.height/2/camera.zoom+44;
       const visible=bb=>bb.maxX>=left&&bb.minX<=right&&bb.maxY>=top&&bb.minY<=bottom;
-      this.paintRoadMesh(c,roadMesh,overlay,load,metrics.queue?.edgeTraffic,selected,visible);
+      if(opts.roadCut!=='tunnel')this.paintRoadMesh(c,roadMesh,overlay,load,metrics.queue?.edgeTraffic,selected,visible);
       if(overlay==='works'){
        const works=city.publicWorks,assets=works?.assets||{},lots=works?.waste?.byLot||{};
        for(const [,e,source,bb] of roads){
@@ -1084,6 +1091,12 @@
         }
       }
       this.paintBuildings(c,buildings,camera,overlay);
+      if(overlay==='soil')for(const v of array(opts.soil)){
+        if(v.x<left-35||v.x>right+35||v.y<top-35||v.y>bottom+35)continue;
+        const intense=cl(v.value/100,0,1),sel=selected.soil===v.id;
+        circle(c,v.x,v.y,11+4*intense,'rgba(147,74,39,'+(.28+.52*intense)+')',sel?'#fff2ab':'#c58c63',sel?2:1);
+        if(sel||camera.zoom>1.3)label(c,Math.round(v.value),v.x,v.y,9,'#fff6e9',850);
+      }
       if(overlay==='traffic'||overlay==='routes'||overlay==='transit'||opts.tool==='bus'){
         for(const bus of busLines)for(const id of array(bus.stops)){
           const node=nodes[id?.node??id?.id??id];if(!node)continue;
@@ -1137,7 +1150,8 @@
           if(camera.zoom>.95)label(c,p.occupied+'/'+p.capacity,x+5,y-5,6.5,'#183952',800,'left');
         }
       }
-      this.paintVehicles(c,edges,busLines,ids,opts.agents??city.agents,t,load);
+      if(opts.roadCut==='tunnel')this.paintRoadMesh(c,roadMesh,'elevation',load,null,selected,visible,'tunnel');
+      else if(!opts.roadCut||opts.roadCut==='all')this.paintVehicles(c,edges,busLines,ids,opts.agents??city.agents,t,load);
       for(const [i, g] of array(opts.batchGhosts).entries()){
         const p=array(g.points).map(point).map(p3);
         if(!p.length)continue;
@@ -1146,8 +1160,10 @@
         else if(p.length>1)line(c,p,focused?'#ffe2a2':'#aadcffc9',Math.max(focused?3.8:1.2,(g.width||8)*.19),[4,3]);
         for(const strip of array(g.strips))line(c,strip.map(p3),'#b7ecba',3.1);
         for(const marker of array(g.impactMarks)){const p=p3(marker);circle(c,p.x,p.y,4.7,'#883445','#ffdcd6',1);}
+        for(const marker of array(g.gainMarks)){const p=p3(marker);circle(c,p.x,p.y,4.7,'#176751','#b7fae5',1);label(c,'+',p.x,p.y,6.7,'#f2fff8',850);}
         for(const parcel of array(g.parcels))shape(c,parcel.map(p3),'#78c8f64d','#aadbff',.8);
         for(const path of array(g.paths))if(path.purpose==='service-access')line(c,array(path.points).map(p3),'#b6ded4',1.65,[3,2]);
+        for(const path of array(g.paths)){if(path.purpose==='service-move')line(c,array(path.points).map(p3),'#f9c673',1.8,[6,4]);else if(path.purpose==='section-before'||path.purpose==='section-after')line(c,array(path.points).map(p3),path.purpose==='section-before'?'#92e4ff':'#ffd387',2.3,[5,3]);}
         const q=p[Math.floor((p.length-1)/2)];
         circle(c,q.x,q.y,focused?6:3.6,focused?'#75531b':'#265179',focused?'#ffe2a2':'#d3eeff',.8);label(c,String(i+1),q.x,q.y,focused?7:4.9,'#fff',850);
       }
@@ -1279,11 +1295,13 @@
         for(const strip of array(preview.strips))line(c,strip.map(p3),ok?'#3d9d70':'#ad6254',3.2);
         for(const parcel of array(preview.parcels))shape(c,parcel.map(p3),ok?'#72d5ac75':'#e6928050',accent,.9);
         for(const path of array(preview.paths))if(path.purpose==='service-access')line(c,array(path.points).map(p3),accent,1.7,[3,2]);
+        for(const path of array(preview.paths)){if(path.purpose==='service-move')line(c,array(path.points).map(p3),'#ac6430',2.2,[6,4]);else if(path.purpose==='switchback-next')line(c,array(path.points).map(p3),'#7be7dc',1.8,[5,4]);else if(path.purpose==='section-before'||path.purpose==='section-after'){const ps=array(path.points).map(p3);line(c,ps,'#183347',5);line(c,ps,path.purpose==='section-before'?'#92e4ff':'#ffd387',2.6);}}
         for(const [i,point] of array(preview.marks).entries()){
           const p=p3(point);circle(c,p.x,p.y,6.4,col,accent,1.2);label(c,String(i+1),p.x,p.y,5.4,accent,850);
         }
         if(preview.snapped){const p=proposed.at(-1);circle(c,p.x,p.y,7.4,null,accent,1.3);}
         for(const marker of array(preview.impactMarks)){const p=p3(marker);circle(c,p.x,p.y,5.4,'#883445','#ffe1d8',1.2);label(c,'!',p.x,p.y,7,'#fff5df',850);}
+        for(const marker of array(preview.gainMarks)){const p=p3(marker);circle(c,p.x,p.y,5.4,'#176751','#b7fae5',1.2);label(c,'+',p.x,p.y,7,'#f2fff8',850);}
         for(const point of array(preview.junctions)){const p=p3(point);circle(c,p.x,p.y,4.5,'#f9ffe9',accent,1.35);}
         for(const {p:raw} of array(preview.overpasses)){const p=p3(raw);circle(c,p.x,p.y,4.5,'#dfedfc','#366a9a',1.35);
           line(c,[{x:p.x-2.1,y:p.y-.85},{x:p.x+2.1,y:p.y-.85}],'#366a9a',.75);

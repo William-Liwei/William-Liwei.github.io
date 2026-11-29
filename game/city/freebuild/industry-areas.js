@@ -33,6 +33,7 @@ const ALPINE={
 const CELL=26, MIN_UTILITY=.22, INPUT_PER_OUTPUT=2, LIMIT={modules:108,cells:9200,policies:90,rows:90,log:96,lots:4000,haul:1100};
 const GOODS=[...new Set(Object.values(TYPES).flatMap(v=>[v.raw,v.product]))];
 const ACTIONS=['extracted','processed','shipped','stored'];
+const RESERVE_LIMIT=80,RESERVE_HISTORY=376;
 const num=(v,d=0)=>Number.isFinite(v)?v:d,clamp=(v,a=0,b=1)=>Math.max(a,Math.min(b,v)),int=(v,d=0,a=0,b=1e9)=>Math.floor(clamp(num(v,d),a,b));
 const round=(v,n=2)=>Math.round(v*10**n)/10**n;
 const id=(v,n=70)=>typeof v==='number'||typeof v==='string'?String(v).slice(0,n):'';
@@ -47,7 +48,7 @@ const key=(type,i,j)=>type+':'+i+':'+j;
 const jobCap=(kind,type)=>Math.round(MODULES[kind].jobs*TYPES[type].employment);
 const moduleCost=(kind,type)=>Math.round(MODULES[kind].cost*TYPES[type].factor);
 function create(seed='city-industry'){
- return {version:1,seed:String(seed).slice(0,96),next:1,lastMonth:0,migrated:false,modules:[],cells:{},policies:{},log:[],last:null};
+ return {version:1,seed:String(seed).slice(0,96),next:1,lastMonth:0,migrated:false,modules:[],cells:{},policies:{},reserves:{},reserveHistory:[],log:[],last:null};
 }
 function moduleRow(v){
  if(!valid(v)||!mid(id(v.id))||!did(id(v.districtId))||!own(MODULES,v.kind)||!own(TYPES,v.type))return null;
@@ -63,6 +64,14 @@ function logRow(v){
  if(!v||!did(id(v.districtId))||!mid(id(v.site))||!ACTIONS.includes(v.action)||!GOODS.includes(v.good))return null;
  return {month:int(v.month),districtId:id(v.districtId),site:id(v.site),action:v.action,good:v.good,count:int(v.count,0,0,1000)};
 }
+function reserveRow(v){
+ const max=LIMIT.modules*RESERVE_LIMIT;
+ return {floor:int(v?.floor,0,0,RESERVE_LIMIT),stores:int(v?.stores,0,0,LIMIT.modules),held:int(v?.held,0,0,max),
+  withheld:int(v?.withheld,0,0,max),fed:int(v?.fed,0,0,LIMIT.modules*MODULES.storage.capacity)};
+}
+function reserveReceipt(v){
+ const key=id(v?.districtId);return did(key)&&Number.isFinite(v?.month)&&v.month>0?{districtId:key,month:int(v.month),...reserveRow(v)}:null;
+}
 function summary(v){
  if(!v||!valid(v.focus)||!own(TYPES,v.type)||!did(id(v.id)))return null;
  const points=arr(v.points).slice(0,48).filter(valid).map(p=>({x:p.x,y:p.y}));if(points.length<3)return null;
@@ -70,7 +79,7 @@ function summary(v){
  return {id:id(v.id),type:v.type,focus:{x:v.focus.x,y:v.focus.y},points,box,policy:policy(v.policy),
   ...metric(v),suitability:clamp(num(v.suitability)),access:clamp(num(v.access)),utility:clamp(num(v.utility)),pollution:clamp(num(v.pollution)),
   reason:own(REASONS,v.reason)?v.reason:'noRoad',active:!!v.active,stock:v.stock==null?null:int(v.stock),maxStock:v.maxStock==null?null:int(v.maxStock),
-  buffer:counts(v.buffer),extractedByGood:counts(v.extractedByGood),consumedByGood:counts(v.consumedByGood),processedByGood:counts(v.processedByGood),shippedByGood:counts(v.shippedByGood)};
+  buffer:counts(v.buffer),reserve:reserveRow(v.reserve),extractedByGood:counts(v.extractedByGood),consumedByGood:counts(v.consumedByGood),processedByGood:counts(v.processedByGood),shippedByGood:counts(v.shippedByGood)};
 }
 function siteSummary(v){
  const m=moduleRow(v);if(!m)return null;
@@ -100,6 +109,8 @@ function normalize(raw,seed='city-industry'){
   if(used>0)s.cells[k]={used,month:int(v.month,0,0,s.lastMonth),care:round(clamp(num(v.care,1),.6,1.6),2)};
  }
  for(const [k,v] of Object.entries(raw.policies||{}).slice(0,LIMIT.policies))if(did(k)&&own(POLICIES,v))s.policies[k]=v;
+ for(const [k,v] of Object.entries(raw.reserves||{}).slice(0,LIMIT.policies))if(did(k)&&Number.isInteger(v)&&v>0&&v<=RESERVE_LIMIT)s.reserves[k]=v;
+ s.reserveHistory=arr(raw.reserveHistory).slice(-RESERVE_HISTORY).map(reserveReceipt).filter(v=>v&&v.month<=s.lastMonth);
  s.log=arr(raw.log).slice(-LIMIT.log).map(logRow).filter(Boolean);s.last=hydrateLast(raw.last,s.lastMonth);
  return s;
 }
@@ -276,13 +287,19 @@ function setPolicy(state,districtId,key){
  if(key==='balanced')delete state.policies[districtId];else state.policies[districtId]=key;
  return true;
 }
+function setReserve(state,districtId,floor){
+ const k=id(districtId);if(!did(k)||!Number.isInteger(floor)||floor<0||floor>RESERVE_LIMIT||
+  floor>0&&!own(state.reserves,k)&&Object.keys(state.reserves).length>=LIMIT.policies)return false;
+ if(!floor)delete state.reserves[k];else state.reserves[k]=floor;
+ return true;
+}
 function blankDistrict(d,opts,s,month){
  const cells=cellsFor(s,d,opts,month),box=bbox(d.points),hasStock=!!TYPES[d.type].stock;
  const focus={x:d.points.reduce((a,p)=>a+p.x,0)/d.points.length,y:d.points.reduce((a,p)=>a+p.y,0)/d.points.length};
  return {id:d.id,type:d.type,focus,box,points:d.points,policy:policy(s.policies[d.id]),...metric(),suitability:cells.length?cells.reduce((q,c)=>q+c.suitability,0)/cells.length:0,
   access:0,utility:0,pollution:0,reason:'noModules',active:false,
   stock:hasStock?cells.reduce((a,c)=>a+c.remaining,0):null,maxStock:hasStock?cells.reduce((a,c)=>a+c.capacity,0):null,
-  buffer:{},extractedByGood:{},consumedByGood:{},processedByGood:{},shippedByGood:{},cells};
+  buffer:{},reserve:{floor:int(s.reserves?.[d.id],0,0,RESERVE_LIMIT),stores:0,held:0,withheld:0,fed:0},extractedByGood:{},consumedByGood:{},processedByGood:{},shippedByGood:{},cells};
 }
 const weight=(o,k,n)=>{if(n>0)o[k]=(o[k]||0)+n;};
 const take=(o,k,n)=>{if(n<=0)return;o[k]=(o[k]||0)-n;if(o[k]<=0)delete o[k];};
@@ -381,6 +398,9 @@ function snapshot(f,month,local,byHome){
    for(const k of cashFields)d[k]+=m[k];
    for(const [k,n] of Object.entries(m.buffer))weight(d.buffer,k,n);
   }
+  const stores=modules.filter(v=>v.kind==='storage');
+  d.reserve.stores=stores.length;
+  d.reserve.held=stores.reduce((sum,w)=>sum+Math.min(d.reserve.floor,w.buffer[TYPES[d.type].raw]||0),0);
   d.access=modules.length?modules.filter(x=>x.connected).length/modules.length:0;
   d.utility=modules.length?modules.reduce((n,x)=>n+x.utility,0)/modules.length:0;
   d.active=modules.some(x=>x.staff&&x.connected);
@@ -394,7 +414,7 @@ function snapshot(f,month,local,byHome){
  aggregate.pollution=round(aggregate.pollution,3);
  return {month,districts,modules:f.modules.map(siteSummary),local,total:aggregate,byHome};
 }
-function attach(r,s){return {...r,totals:r.total,log:s.log};}
+function attach(r,s){return {...r,totals:r.total,log:s.log,reserveHistory:s.reserveHistory};}
 function report(s,city,opts={}){
  if(s.last&&!city)return attach(s.last,s);
  const empty={month:s.lastMonth,districts:{},modules:[],local:{},byHome:{},total:{...metric(),pollution:0}};
@@ -473,7 +493,7 @@ function advance(s,city,opts={}){
    const sources=[...extract,...stores].sort((a,b)=>f.route(a,m)-f.route(b,m)||a.id.localeCompare(b.id));
    for(const a of sources){
     const n=Math.min(needed,a.buffer[rules.raw]||0,haul(a,m,30));
-    if(n>0){move(a,m,rules.raw,n);needed-=n;}
+    if(n>0){move(a,m,rules.raw,n);if(a.kind==='storage')d.reserve.fed+=n;needed-=n;}
     if(needed<=0)break;
    }
    const output=Math.min(Math.floor((m.buffer[rules.raw]||0)/INPUT_PER_OUTPUT),Math.floor(27*m.staff/m.jobs*m.utility*pol.rate*.66));
@@ -500,16 +520,22 @@ function advance(s,city,opts={}){
    if(m.kind==='processor'&&g===rules.raw)continue;
    const targets=f.receiver.filter(r=>r.free>0&&r.goods.has(g)).map(r=>({r,c:f.route(m,r)})).filter(v=>Number.isFinite(v.c))
     .sort((a,b)=>a.c-b.c||String(a.r.id).localeCompare(String(b.r.id)));
+   let heldAtSite=0;
+   const floor=m.kind==='storage'&&g===rules.raw?d.reserve.floor:0;
    for(const {r} of targets){
-    const n=Math.min(m.buffer[g]||0,r.free,haul(m,r,MODULES[m.kind].haul));
+    const balance=m.buffer[g]||0,possible=Math.min(balance,r.free,haul(m,r,MODULES[m.kind].haul));
+    const n=Math.min(possible,Math.max(0,balance-floor));
+    // Don't count the same withheld goods against multiple potential buyers.
+    heldAtSite=Math.max(heldAtSite,possible-n);
     if(n>0){
      take(m.buffer,g,n);m.haul-=n;r.free-=n;
      const pair=m.id+'|'+r.id+'|'+(r.kind||'');transport.set(pair,(transport.get(pair)||0)+n);
      m.shipped+=n;weight(d.shippedByGood,g,n);weight(local,g,n);
      m.income+=Math.round(n*E.PRODUCTS[g].value*rules.levy);log(m,'shipped',g,n);
     }
-    if(!(m.buffer[g]>0)||m.haul<=0)break;
+    if((m.buffer[g]||0)<=floor||m.haul<=0)break;
    }
+   d.reserve.withheld+=heldAtSite;
    if(!targets.length&&m.reason==='operating'&&total(m.buffer)>0)m.reason='shipments';
   }
  }
@@ -519,6 +545,8 @@ function advance(s,city,opts={}){
  s.lastMonth=month;
  s.log=s.log.slice(-LIMIT.log);
  s.last=snapshot(f,month,local,byHome);
+ s.reserveHistory=[...s.reserveHistory,...Object.values(s.last.districts).filter(v=>v.reserve.floor>0&&v.reserve.stores)
+  .map(v=>reserveReceipt({districtId:v.id,month,...v.reserve}))].slice(-RESERVE_HISTORY);
  return report(s);
 }
 function traceChain(state,city,moduleId,opts={}){
@@ -543,6 +571,23 @@ function traceChain(state,city,moduleId,opts={}){
    q=>({key:q.kind,label:q.kind==='client'?E.sector(q)?.name||q.id:q.name||q.id,capacity:q.free}))])),
   recipe:{raw:rules.raw,product:rules.product,ratio:INPUT_PER_OUTPUT,inInventory:num(m.buffer[rules.raw])},
   resource:{stock:zone.stock,capacity:zone.maxStock,rule:rules.stock||'none'}};
+}
+function previewReserve(s,city,districtId,floor,opts={}){
+ const zone=zoneRows(city).find(v=>v.id===districtId);
+ if(!zone||!s.modules.some(v=>v.districtId===districtId&&v.kind==='storage')||!Number.isInteger(floor)||floor<0||floor>RESERVE_LIMIT)return null;
+ const from=int(s.reserves?.[districtId],0,0,RESERVE_LIMIT),report=opts.labor;
+ const raw=TYPES[zone.type].raw;
+ if(report?.month!==city.month)return {from,floor,observed:false,raw};
+ const start=Math.max(s.lastMonth,city.month)+1;
+ function trial(selected){
+  const copy=normalize(s,s.seed);if(!setReserve(copy,districtId,selected))return null;
+  const run=(month,interruption)=>advance(copy,{...city,month},{...opts,labor:{...report,month},
+   ...(interruption?{powerAt:m=>m.districtId===districtId&&m.kind==='extractor'?0:opts.powerAt?.(m)}:{})});
+  const clean=r=>{const d=r.districts[districtId];return d?{...d.reserve,rawShipped:d.shippedByGood[raw]||0,production:d.production,output:d.processed,net:d.net}:null;};
+  return {normal:clean(run(start,false)),interrupted:clean(run(start+1,true))};
+ }
+ const current=trial(from),proposed=from===floor?current:trial(floor);
+ return current&&proposed?{from,floor,observed:true,baseline:report.month,start,raw,current,proposed}:null;
 }
 function preview(s,c,opts={}){
  const copy=normalize(s,s.seed),month=Math.max(copy.lastMonth+1,int(c?.month,1));
@@ -570,5 +615,5 @@ function merge(b,r){
  }
  return {...b,districts,total:totalRow,totals:totalRow,airportBoost:b?.airportBoost||{}};
 }
-return {TYPES,MODULES,POLICIES,REASONS,GOODS,CELL,LIMIT,create,normalize,plan,add,remove,setPolicy,resource,report,traceChain,advance,tick:advance,preview,merge,freightLots};
+return {TYPES,MODULES,POLICIES,REASONS,GOODS,CELL,LIMIT,RESERVE_LIMIT,create,normalize,plan,add,remove,setPolicy,setReserve,previewReserve,resource,report,traceChain,advance,tick:advance,preview,merge,freightLots};
 });

@@ -47,3 +47,11 @@ nav a{border-radius:4px}
 .save-actions button{color:#f7e2b9}
 @media(max-width:760px){.save-slots{grid-template-columns:1fr}}
 @media(max-width:365px){.save-grid{grid-template-columns:1fr}}
+
+.backup-tools{margin:1rem 0;padding:1rem;border:1px solid #38485b;border-radius:12px;background:rgba(18,30,46,.65)}
+.backup-tools h3,.backup-tools h4{margin:.25rem 0 .55rem}
+.backup-file{display:inline-flex;gap:.5rem;align-items:center;flex-wrap:wrap;margin:.45rem 0 .45rem .55rem}
+.backup-file input{max-width:100%;min-width:0}
+#backup-rows{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:.65rem;margin:.65rem 0}
+.backup-row{padding:.75rem;border:1px solid #34465e;border-radius:.65rem;overflow-wrap:anywhere}
+.backup-row h5,.backup-row p{margin:0 0 .5rem}

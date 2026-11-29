@@ -9,7 +9,7 @@ const CHECKS=Object.freeze({
  employment:'岗位／居民实际分配',payroll:'居民、企业和实际分配的工资守恒',
  laborTax:'已替换税额与工资税',householdPayroll:'消费模型使用的工资',market:'市场库存守恒',
  cargo:'货运托管、在途及入库守恒',cargoCapacity:'共用码头月度限额',cargoMarket:'货运与市场实际入账',
- cash:'市库现金变动',operating:'营运净额与实际经营调整',credit:'偿还本金、利息与市库扣款',booking:'公交运营替换旧预算',
+ cash:'市库现金变动',operating:'营运净额与实际经营调整',credit:'偿还本息、准备金调用与市库净扣款',booking:'公交运营替换旧预算',
  districts:'特别区预算替换旧预算'
 });
 const REASONS=Object.freeze({
@@ -27,8 +27,8 @@ const HOUSE=['payroll','affordability','spending'];
 const CARGO=['inboundOpening','inbound','escrowOpening','escrow','inFlightImportOpening','inFlightImport','inFlightExportOpening','inFlightExport','closingInventory','arrivedImports','usedImports','committedExports','paidExports','dispatchedImports','dispatchedExports','capacity','used','ordered','queued','inFlight','blocked','fees','exportValue','flowError','unroutable'];
 const MODES=['local','road','rail','sea','air'];
 const MODE=['queued','inFlight','blocked','departed','arrived','capacity','used','imported','exported','fees'];
-const CASH=['opening','closing','contractGrants','otherDelta','operatingNet','openingNet','balanceAdjustment','starter','serviceMatch','pressure','incidentCost','creditDelta','principal','interest','overdue','reserve','debt','actualDelta','expectedDelta'];
-const BOOK=['income','expense','fleetExpense','fareRevenue','taxiRevenue','distanceExpense','net','replaced','oldBus','discount','projectedFare','adjustment','boarded','boardings','passengers','completed','abandoned'];
+const CASH=['opening','closing','contractGrants','otherDelta','operatingNet','openingNet','balanceAdjustment','starter','serviceMatch','pressure','incidentCost','creditDelta','principal','interest','reserveDrawn','overdue','reserve','debt','actualDelta','expectedDelta'];
+const BOOK=['income','expense','fleetExpense','fareRevenue','transferSavings','discountedBoardings','taxiRevenue','distanceExpense','net','replaced','oldBus','discount','projectedFare','adjustment','boarded','boardings','passengers','completed','abandoned'];
 const TRANSIT=['passengers','validLines','inbound','outbound','buses','completed','denied','boarded','boardings','lines','missed','waiting','meanWait','meanTrip','connectedStops','routes','reachedHomes','reachedJobs'];
 const TRAFFIC=['unserved','drivers','walkers','cross','cars','vehicles','delay','meanDelay','completed','queued','spillback','throughput','travelTime','gridlocked'];
 const SERVICE=['reach','funded','spent','need','served','sites'];
@@ -126,7 +126,7 @@ function treasuryView(v,b,c){
  const operatingNet=n(b?.net),creditDelta=n(c?.cashDelta);
  return {opening,closing,contractGrants,otherDelta,operatingNet,openingNet:n(b?.baseNet),balanceAdjustment:n(b?.adjustment),
   starter:n(b?.starter),serviceMatch:n(b?.serviceMatch),pressure:n(b?.pressure),incidentCost:n(b?.incidentCost),
-  creditDelta,principal:n(c?.principal),interest:n(c?.interest),overdue:n(c?.overdue),reserve:n(c?.reserve),debt:n(c?.debt),
+  creditDelta,principal:n(c?.principal),interest:n(c?.interest),reserveDrawn:n(c?.reserveDrawn),overdue:n(c?.overdue),reserve:n(c?.reserve),debt:n(c?.debt),
   actualDelta:difference(closing,opening),expectedDelta:sum([operatingNet,creditDelta,contractGrants,otherDelta])};
 }
 function cargoMarketChecks(h,m){
@@ -191,7 +191,7 @@ function snapshot(m,e={}){
   cargoMarket:market.integrationReady?agreement(cargo.usedImports,market.imports,[eq(cargo.committedExports,market.exports),...cargoMarketChecks(h,p)]):eq(null,null),
   cash:eq(treasury.actualDelta,treasury.expectedDelta,.01),
   operating:eq(treasury.operatingNet,sum([treasury.openingNet,treasury.balanceAdjustment,finite(treasury.incidentCost)?-treasury.incidentCost:null]),.01),
-  credit:agreement(treasury.creditDelta,finite(c?.paid)?-c.paid:null,
+  credit:agreement(treasury.creditDelta,finite(c?.paid)?(treasury.reserveDrawn||0)-c.paid:null,
    [eq(c?.paid,sum([treasury.principal,treasury.interest]),.01),eq(c?.operatingNet,treasury.operatingNet,.01)]),
   booking:agreement(serviceBooking.adjustment,sum([difference(serviceBooking.net,serviceBooking.replaced),serviceBooking.discount]),
    [eq(serviceBooking.net,difference(serviceBooking.income,serviceBooking.expense),.01)]),

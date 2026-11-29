@@ -34,15 +34,15 @@ const own=(o,k)=>Object.hasOwn(o,k);
 const valid=v=>v&&Number.isFinite(v.x)&&Number.isFinite(v.y)&&v.x>=0&&v.x<=2000&&v.y>=0&&v.y<=1400;
 const blank=(keys)=>Object.fromEntries(keys.map(k=>[k,0]));
 const hydrate=(raw,keys,max=1e9)=>Object.fromEntries(keys.map(k=>[k,int(raw?.[k],0,0,max)]));
-const totalFields=['population','students','adults','workers','jobs','employed','unemployed','vacancies','hired','separated','retained','graduatesHired','payroll','walking','driving','publicTransit','parkRide'];
-const homeFields=['population','students','adults','workers','employed','unemployed','payroll','hired','retained','graduatesHired'];
+const totalFields=['population','students','adults','workers','jobs','employed','unemployed','vacancies','hired','separated','retained','graduatesHired','payroll','walking','cycling','driving','publicTransit','parkRide','bikeRail','familyActivated','familyJobs'];
+const homeFields=['population','students','adults','workers','employed','unemployed','payroll','hired','retained','graduatesHired','familyActivated','familyJobs'];
 const workFields=['jobs','employees','vacancies','payroll','hired','retained','graduatesHired'];
 const sectorFields=['jobs','employees','vacancies','payroll','hired','graduatesHired'];
 const fiscalFields=['payroll','payrollTax','businessTax','existingBusinessTax','businessAdjustment','adjustment'];
 function create(seed='city-labor'){
  return {version:1,seed:String(seed).slice(0,96),lastMonth:0,assignments:[],log:[],last:null};
 }
-const MOBILITY_MODES=['walk','drive','transit','pr'];
+const MOBILITY_MODES=['walk','bike','drive','transit','pr','bikeRail'];
 const transitLeg=x=>x&&id(x.line,140)&&id(x.from,100)&&id(x.to,100)?{line:id(x.line,140),from:id(x.from,100),to:id(x.to,100)}:null;
 function itinerary(x){
  if(!x||!Array.isArray(x.legs))return null;
@@ -55,8 +55,10 @@ function routeFields(v){
  if(Number.isFinite(v.seconds))route.seconds=int(v.seconds,0,0,3000);
  if(Number.isFinite(v.fare))route.fare=Math.round(clamp(v.fare,0,500)*100)/100;
  if(['day','early','late'].includes(v.shift))route.shift=v.shift;
- if(['pr','transit'].includes(v.mode)){
+ if(['pr','transit','bikeRail'].includes(v.mode)){
   route.outbound=itinerary(v.outbound);route.returnTrip=itinerary(v.returnTrip);
+  const rack=v.bikeRail;
+  if(v.mode==='bikeRail'&&typeof rack?.station==='string'&&/^S[0-9]+$/.test(rack.station)&&typeof rack.platform==='string'&&/^(metro|rail|tram|ferry):S[0-9]+$/.test(rack.platform))route.bikeRail={station:rack.station,platform:rack.platform};
   const p=v.parking;
   if(v.mode==='pr'&&p&&id(p.site)){
    const road=v=>{const fields={seconds:int(v?.seconds,0,0,700),path:arr(v?.roadPath??v?.path).slice(0,150).map(tripEdge).filter(Boolean)};
@@ -369,7 +371,24 @@ function collect(city,opts,econ,state,month){
     const settled=Math.min(ad[g]-newGrad,Math.floor(estimate)+Number(hash(state.seed+'|'+l.id+'|'+g)<estimate%1));
     free[g]=settled+newGrad;fresh[g]=newGrad;r.eligible[g]=free[g];r.workers+=free[g];
    }
-   homes.set(l.id,{r,free,fresh,l});continue;
+   let baseline=null;
+   const offered=opts.familySupport?.[l.id],outside=r.adults-r.workers;
+   let seats=Array.isArray(offered)?new Set(offered.slice(0,12).filter(slot=>Number.isInteger(slot)&&slot>=0&&slot<outside)).size:0;
+   // Use only adults outside the existing labor pool. Allocate proportionally
+   // by spare credential bands with a deterministic remainder, not invented degrees.
+   if(seats){
+    baseline={...free};
+    const available=Object.fromEntries(gradeKeys.map(g=>[g,ad[g]-free[g]])),spare=outside;
+    const allocation=gradeKeys.map(g=>({g,count:Math.floor(seats*available[g]/spare),r:seats*available[g]%spare}));
+    let remaining=seats-allocation.reduce((s,a)=>s+a.count,0);
+    allocation.sort((a,b)=>b.r-a.r);
+    for(const a of allocation){
+     const n=a.count+Number(remaining>0&&a.count<available[a.g]);
+     remaining-=n-a.count;free[a.g]+=n;r.eligible[a.g]+=n;
+    }
+    r.familyActivated=seats;r.workers+=seats;
+   }
+   homes.set(l.id,{r,free,fresh,l,baseline});continue;
   }
   const jobs=int(e.jobs,0,0,LIMIT.people);
   if(!jobs||!own(wages,def.zone))continue;
@@ -530,7 +549,7 @@ function advance(state,city,opts={}){
   f.r.employees+=n;f.r.payroll+=money;f.r.filled[k]+=n;f.r.graduatesHired+=graduates;
   if(retained){h.r.retained+=n;f.r.retained+=n;}
   else{h.r.hired+=n;f.r.hired+=n;}
-  t[({walk:'walking',drive:'driving',transit:'publicTransit',pr:'parkRide'})[route.mode]]+=n;
+  t[({walk:'walking',bike:'cycling',drive:'driving',transit:'publicTransit',pr:'parkRide',bikeRail:'bikeRail'})[route.mode]]+=n;
   return n;
  }
  function place(h,f,g,k,base,n,retained){
@@ -618,6 +637,7 @@ function advance(state,city,opts={}){
  for(const h of people){
   const r=h.r;Object.defineProperty(byHome,r.id,{value:r,enumerable:true,configurable:true,writable:true});
   r.unemployed=r.workers-r.employed;
+  if(h.baseline)r.familyJobs=gradeKeys.reduce((n,g)=>n+Math.max(0,r.eligible[g]-h.free[g]-h.baseline[g]),0);
   for(const g of gradeKeys)if(h.free[g]>0){
    const can=compatible[g],anySlots=[...can].some(k=>activeRoles.has(k)),anyVacancy=[...can].some(k=>vacantRoles.has(k));
    let local=anySlots&&(exact?allFor(h).some(x=>[...can].some(k=>x.f.r.slots[k]>0)):[...can].some(k=>h.reachable?.has(k)));

@@ -8,6 +8,7 @@ const MODES={
  local:{name:'短途道路',travel:1,fee:.35},road:{name:'公路货运',travel:1,fee:.85},
  rail:{name:'货运铁路',travel:2,fee:1.00},sea:{name:'港口货运',travel:3,fee:.67},air:{name:'货运航空',travel:1,fee:3.70}
 };
+const ROUTE_RULES=Object.freeze({balanced:'按商品平衡',quickest:'最短在途优先',cheapest:'最低每单位运费优先'});
 const LIMIT={gates:96,queue:96,shipments:192,history:112,inbound:1800,inboundProduct:520,escrow:740,escrowProduct:300,
  order:430,orderAge:10,lane:2600,travel:12};
 const REASONS={closed:'线路停运，货物等待恢复或换线',terminal:'端站吞吐量不足',storage:'入库区空间不足',wait:'等待本月运输额度',
@@ -33,8 +34,13 @@ const stock=(v,max=LIMIT.inbound)=>{let free=max;return Object.fromEntries(GOODS
 const add=(o,k,n)=>{if(n>0)o[k]=quant(num(o[k])+n);};
 const take=(o,k,n)=>{const v=quant(num(o[k])-n);if(v)o[k]=v;else delete o[k];};
 const goodFor=(d,k)=>GOODS.includes(k)&&!!E.PRODUCTS[k]?.[d==='import'?'importable':'exportable'];
+function routeRules(raw){return Object.fromEntries(dirs.map(k=>[k,own(ROUTE_RULES,raw?.[k])?raw[k]:'balanced']));}
+function setRouteRule(s,direction,rule){
+ if(!s||!dirs.includes(direction)||!own(ROUTE_RULES,rule)||routeRules(s.routeRules)[direction]===rule)return false;
+ s.routeRules={...routeRules(s.routeRules),[direction]:rule};s.revision++;return true;
+}
 function create(seed='city-cargo'){
- return {version:1,seed:String(seed).slice(0,100),next:1,revision:0,month:0,inbound:{},orders:[],shipments:[],last:null,history:[]};
+ return {version:1,seed:String(seed).slice(0,100),next:1,revision:0,month:0,routeRules:routeRules(),inbound:{},orders:[],shipments:[],last:null,history:[]};
 }
 function orderRow(v){
  if(!v||!jobId(v.id)||!dirs.includes(v.direction)||!goodFor(v.direction,v.product))return null;
@@ -82,7 +88,7 @@ function modal(v){
 }
 function statement(v){
  if(!v||typeof v!=='object')return null;
- return {month:calendar(v.month),...Object.fromEntries(marketKeys.map(k=>[k,pick(v[k],k==='exports'?EXP:GOODS,900000,k==='exports')])),
+ return {month:calendar(v.month),routeRules:dirs.every(k=>own(ROUTE_RULES,v.routeRules?.[k]))?routeRules(v.routeRules):null,...Object.fromEntries(marketKeys.map(k=>[k,pick(v[k],k==='exports'?EXP:GOODS,900000,k==='exports')])),
   fees:money(v.fees),exportValue:money(v.exportValue),totals:measures(v.totals),modes:modal(v.modes),
   gateways:arr(v.gateways).slice(0,LIMIT.gates).map(marketGateway).filter(Boolean),
   terminals:arr(v.terminals).slice(0,LIMIT.gates).filter(t=>t&&legalId(t.id)).map(t=>({id:id(t.id),capacity:quant(t.capacity),used:quant(t.used),remaining:quant(t.remaining)}))};
@@ -90,7 +96,7 @@ function statement(v){
 function normalize(raw,seed='city-cargo'){
  const s=create(typeof raw?.seed==='string'?raw.seed:seed);
  if(raw?.version!==1)return s;
- s.revision=int(raw.revision);s.month=int(raw.month);s.inbound=stock(raw.inbound);
+ s.revision=int(raw.revision);s.month=int(raw.month);s.inbound=stock(raw.inbound);s.routeRules=routeRules(raw.routeRules);
  const seen=new Set(),held={},ordered={},escrow={};let free=LIMIT.escrow;
  for(const v of arr(raw.orders).slice(0,LIMIT.queue)){
   const a=orderRow(v);if(!a||seen.has(a.id))continue;seen.add(a.id);
@@ -157,10 +163,15 @@ function preference(g,product){
  const bonus=heavy?(g.mode==='sea'?1.9:g.mode==='rail'?1.55:0):quick&&g.mode==='air'?1.65:0;
  return g.travel+.23*g.fee-bonus;
 }
-function ranked(gates,direction,good,onlyOpen=true){
+function ranked(gates,direction,good,onlyOpen=true,rule='balanced'){
  const k=direction==='import'?'importCapacity':'exportCapacity';
  return gates.filter(v=>(!onlyOpen||v.connected)&&v[k]>0&&(!v.goods||v.goods.includes(good)))
-  .sort((a,b)=>preference(a,good)-preference(b,good)||a.id.localeCompare(b.id));
+  .sort((a,b)=>(rule==='quickest'?a.travel-b.travel||a.fee-b.fee:rule==='cheapest'?a.fee-b.fee||a.travel-b.travel:preference(a,good)-preference(b,good))||a.id.localeCompare(b.id));
+}
+function routeQuote(input,direction,good,rule){
+ if(!dirs.includes(direction)||!goodFor(direction,good)||!own(ROUTE_RULES,rule))return null;
+ const gates=gateList({gateways:input}),b=budget(gates);
+ return ranked(gates,direction,good,true,rule).map(g=>({id:g.id,mode:g.mode,travel:g.travel,fee:g.fee,capacity:b.free(g.id,direction)})).filter(g=>g.capacity>0);
 }
 function nextId(f){return f.next>=1000000000?'':'C'+f.next++;}
 function append(f,o,action,quantity,value=0){
@@ -169,7 +180,7 @@ function append(f,o,action,quantity,value=0){
 function setup(s,city,opts){
  const month=calendar(opts.month??city?.month??s.month+1),gates=gateList(opts),caps=bound(opts),b=budget(gates);
  const inbound={...s.inbound},orders=s.orders.map(v=>({...v})),shipments=s.shipments.map(v=>({...v})),escrow=byProduct(orders,'export');
- return {month,gates,caps,b,next:s.next,inbound,orders,shipments,logs:[],arrivedImports:{},paidExports:{},
+ return {month,gates,caps,b,routeRules:routeRules(s.routeRules),next:s.next,inbound,orders,shipments,logs:[],arrivedImports:{},paidExports:{},
   usedImports:{},newExports:{},dispatchedImports:{},dispatchedExports:{},requestedImports:{},unroutable:{},
   exportValue:0,fees:0,modes:modal({}),
   opening:{inboundOpening:total(inbound),escrowOpening:total(escrow),
@@ -219,7 +230,7 @@ function arrivals(f){
 }
 function serialized(g){return g.map(k=>[k.id,k.mode,k.connected,k.travel,k.importCapacity,k.exportCapacity,k.terminalId,k.terminalCapacity,k.hasShared,k.fee,k.goods]);}
 function signature(s,f,rows){
- const a=JSON.stringify([s.revision,f.month,serialized(f.gates),f.caps,f.imports,rows]);let h=2166136261;
+ const a=JSON.stringify([s.revision,f.month,serialized(f.gates),f.caps,f.imports,f.routeRules,rows]);let h=2166136261;
  for(const c of a)h=Math.imul(h^c.charCodeAt(0),16777619);
  return (h>>>0).toString(36);
 }
@@ -285,7 +296,7 @@ function dispatch(f,prices){
  const pending=f.orders.slice().sort((a,b)=>a.created-b.created||(+a.id.slice(1))-(+b.id.slice(1)));
  for(const a of pending){
   if(f.shipments.length>=LIMIT.shipments)break;
-  for(const g of ranked(f.gates,a.direction,a.product)){
+  for(const g of ranked(f.gates,a.direction,a.product,true,f.routeRules[a.direction])){
    const cap=Math.max(0,LIMIT.order*4-num(flying[a.direction][a.product]));
    const qty=quant(Math.min(a.quantity,cap,f.b.free(g.id,a.direction)));
    if(qty>0){
@@ -317,7 +328,7 @@ function output(f){
   }
  }
  for(const v of f.orders){
-  const best=ranked(f.gates,v.direction,v.product)[0]||ranked(f.gates,v.direction,v.product,false)[0];
+  const best=ranked(f.gates,v.direction,v.product,true,f.routeRules[v.direction])[0]||ranked(f.gates,v.direction,v.product,false,f.routeRules[v.direction])[0];
   if(best)f.modes[best.mode].queued=quant(f.modes[best.mode].queued+v.quantity);
  }
  for(const g of f.b.per.values()){
@@ -329,7 +340,7 @@ function output(f){
   dispatchedImports=total(f.dispatchedImports),dispatchedExports=total(f.dispatchedExports),ordered=total(f.requestedImports);
  const o=f.opening,openingQty=o.inboundOpening+o.escrowOpening+o.inFlightImportOpening+o.inFlightExportOpening;
  const flowError=signed(openingQty+dispatchedImports+committedExports-usedImports-paidExports-closingInventory);
- return statement({month:f.month,imports:f.imports,arrivedImports:f.arrivedImports,usedImports:f.usedImports,
+ return statement({month:f.month,routeRules:f.routeRules,imports:f.imports,arrivedImports:f.arrivedImports,usedImports:f.usedImports,
   exports:f.newExports,paidExports:f.paidExports,dispatchedImports:f.dispatchedImports,dispatchedExports:f.dispatchedExports,
   requestedImports:f.requestedImports,unroutable:f.unroutable,fees:f.fees,exportValue:f.exportValue,modes:f.modes,
   gateways:[...f.b.per.values()].map(marketGateway),terminals:[...f.b.terminal].map(([id,t])=>({id,capacity:t.total,used:quant(t.total-t.left),remaining:t.left})),
@@ -337,7 +348,7 @@ function output(f){
    dispatchedImports,dispatchedExports,ordered,flowError,queued,inFlight,blocked,capacity:[...f.b.terminal.values()].reduce((n,v)=>n+v.total,0),used:[...f.b.terminal.values()].reduce((n,v)=>n+v.total-v.left,0),fees:f.fees,exportValue:f.exportValue}});
 }
 function report(s){
- return {month:s.month,revision:s.revision,inbound:{...s.inbound},escrow:byProduct(s.orders,'export'),orders:s.orders,shipments:s.shipments,
+ return {month:s.month,revision:s.revision,routeRules:routeRules(s.routeRules),inbound:{...s.inbound},escrow:byProduct(s.orders,'export'),orders:s.orders,shipments:s.shipments,
   last:s.last,history:s.history};
 }
 function advance(s,city,opts={}){
@@ -374,5 +385,5 @@ function advance(s,city,opts={}){
  s.history=[...s.history,...f.logs].slice(-LIMIT.history);
  return {...settled,...report(s),ok:true};
 }
-return {MODES,LIMIT,REASONS,GOODS,create,normalize,begin,plan,advance,tick:advance,report};
+return {MODES,LIMIT,REASONS,GOODS,ROUTE_RULES,setRouteRule,routeQuote,create,normalize,begin,plan,advance,tick:advance,report};
 });

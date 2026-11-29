@@ -151,8 +151,10 @@
       const offset=Math.min(kind==='bus'?5:11,interval*1.1)*phase;
       const profile=Object.hasOwn(PROFILES,desc.profile)?desc.profile:'steady';
       return {kind,path,total,cruise,phase,stops,continuous,interval,oneShot,terminal:id(desc.terminal??''),terminalDwell:number(desc.terminalDwell,0,0,420),busId:line?.id??desc.busId??null,
+        electric:kind==='bus'&&desc.electric===true,
         journeyId:oneShot&&typeof desc.journeyId==='string'?desc.journeyId:null,
         parkingSite:oneShot&&typeof desc.parkingSite==='string'?desc.parkingSite:null,
+        transferParking:oneShot&&desc.transferParking===true,
         needsParking:Boolean(park&&kind==='car'&&desc.parking===true),parkDwell:number(desc.parkDwell,0,0,1500),profile,credit:0,tag:typeof desc.tag==='string'?desc.tag.slice(0,72):null,
         at:number(desc.departAt,offset,0,1e7),pending:0,active:0,rnd,i};
     }
@@ -302,7 +304,27 @@
         if(a.ready)candidates.push(a);
       }
     }
+    const priorityNodes=new Set(),HOLD=2.4;
+    const priorityRow=n=>n.busReport??={grants:0,buses:0,others:0,wait:0,extra:0};
+    function priorityClock(node){
+      const cycle=node.cycle||signalCycle,ew=cycle*node.ew;
+      let q=node.priorityClock;
+      if(!q){
+        const t=((seconds+node.offset)%cycle+cycle)%cycle,phase=t<ew?0:1,end=seconds+(phase?cycle:ew)-t;
+        return {phase,end,original:end,used:false};
+      }
+      if(seconds>=q.end){
+        const phase=1-q.phase,end=q.end+(phase?cycle-ew:ew);
+        q=node.priorityClock={phase,end,original:end,used:false};
+      }
+      return q;
+    }
     function signalState(node){
+      if(node.priority&&node.priorityClock){
+        const q=priorityClock(node),remaining=q.end-seconds;
+        return remaining<=allRed?{axis:-1,remaining}:{axis:q.phase,remaining:remaining-allRed,extended:q.used&&seconds+EPS>=q.original-allRed};
+      }
+
       const cycle=node.cycle||signalCycle, t=((seconds+node.offset)%cycle+cycle)%cycle;
       const ew=cycle*node.ew, half=t<ew?0:1, end=half?cycle:ew;
       return end-t<=allRed?{axis:-1,remaining:end-t}:{axis:half,remaining:end-t-allRed};
@@ -314,6 +336,29 @@
         node.cycle=number(state.cycle,signalCycle,6,100);
         node.offset=number(state.offset,node.offset,-100,100);
       }else node.signal=Boolean(state);
+      node.priority=node.signal&&state?.priority===true;node.priorityClock=null;
+      if(node.priority)priorityNodes.add(node.id);else priorityNodes.delete(node.id);
+    }
+    function requestPriority(){
+      if(!priorityNodes.size)return;
+      for(const lane of lanes){
+        const a=lane.vehicles.at(-1),route=a?.route;
+        if(a?.kind!=='bus'||a.busDwellUntil!==null&&a.busDwellUntil>seconds+EPS)continue;
+        const from=route.path[a.index];
+        if(!priorityNodes.has(from.to))continue;
+        const next=route.path[a.index+1]||(route.continuous?route.path[0]:null);
+        if(!next)continue;
+        const n=nodes.get(from.to),clock=priorityClock(n),sig=signalState(n);
+        if(clock.used||sig.axis!==axis(from.arrival)||sig.remaining>2.0)continue;
+        const distance=Math.max(0,stopAt(lane,lengthOf(a))-a.s);
+        if(distance>15)continue;
+        const eta=distance/Math.max(2,a.speed);
+        if(eta+.55<sig.remaining||eta>sig.remaining+HOLD||!laneChoices(next,'bus',lane).length)continue;
+        // Extend only the green already displayed, never jump over clearance,
+        // and do not steal the opposing direction's normal allocation.
+        clock.end+=HOLD;clock.used=true;n.priorityClock=clock;
+        const row=priorityRow(n);row.grants++;row.extra+=HOLD;
+      }
     }
     for(const [node,config] of Object.entries(options.signals||{}))if(nodes.has(node))configureSignal(nodes.get(node),config);
     function compatible(a,b){
@@ -362,7 +407,7 @@
           const tail=l.vehicles[0];return tail&&Math.min(tail.s,tail.prevS)-start<(lengthOf(a)+lengthOf(tail))*.5+GAP;
         });
         if(full){a.blockCause='space';a.blockedBy=to.e.rawId;own.spaceBlocked=true;own.blockedBy=to.e.rawId;}
-        else if(node.signal&&signalState(node).axis!==axis(from.arrival))a.blockCause='signal';
+        else if(node.signal&&signalState(node).axis!==axis(from.arrival)){a.blockCause='signal';if(a.kind==='bus')priorityRow(node).wait+=dt;}
         else a.blockCause='conflict';
         if(full||node.signal&&signalState(node).axis!==axis(from.arrival))continue;
         const straight=angleDiff(from.arrival,to.departure)<PI*.26;
@@ -384,6 +429,7 @@
           cooldown.set(key,seconds+Math.max(duration,junctionTime*(straight?.73:1)));
           a.cross={start,end,entry,exit,begin:seconds,duration,lane,wrap};
           a.queued=false;a.ready=false;a.blockCause=null;a.blockedBy=null;a.lateral=null;a.speed=gap/duration;transfers.add(a);
+          if(node.signal&&node.priority&&signalState(node).extended)priorityRow(node)[a.kind==='bus'?'buses':'others']++;
           transferred++;counters[from.e.rawId]=(counters[from.e.rawId]||0)+1;
           break;
         }
@@ -411,6 +457,7 @@
       switchLanes();
       for(const lane of lanes){lane.spaceBlocked=false;lane.blockedBy=null;updateLane(lane);}
       finishTransfers();
+      requestPriority();
       crossing();
       departures();
       let queue=0,spill=0,parkQueue=0;
@@ -466,7 +513,8 @@
         }
         frame.push({...p,id:a.id,kind:a.kind==='truck'?'truck':a.kind,edge:seg.e.rawId,lane:a.lane.index,
           reverse:seg.reverse,speed:a.speed,queued:a.queued,dwell:a.busDwellUntil!==null&&a.busDwellUntil>seconds,
-          color:a.kind==='bus'?'#f7d274':PALETTE[a.chosenVar]});
+          electric:a.route.electric,
+          color:a.kind==='bus'?(a.route.electric?'#63ddbd':'#f7d274'):PALETTE[a.chosenVar]});
       }
       for(const r of walkers){
         let d=(seconds*r.cruise+r.phase*r.total)%r.total;
@@ -478,7 +526,7 @@
     }
     function stats(){
       const edgeQueues=dict(),edgeOccupancy=dict(),edgeSpeed=dict(),edgeCapacity=dict(),junctionQueues=dict(),edgeTraffic=dict();
-      const directions=dict(), causes={signal:0,space:0,conflict:0,queue:0,parking:0},parkingCauses={unconnected:0,price:0,full:0,entry:0};
+      const directions=dict(), causes={signal:0,space:0,conflict:0,queue:0,parking:0},parkingCauses={unconnected:0,price:0,full:0,entry:0,allocation:0};
       let queued=0,dwell=0,waitActive=0,backlog=0,moving=transfers.size,spillback=0,blockedApproaches=0;
       for(const a of transfers)waitActive+=a.wait;
       for(const q of demands)backlog+=q.pending;
@@ -518,6 +566,7 @@
         edgeQueues,edgeOccupancy,edgeSpeed,edgeCapacity,edgeTraffic,junctionQueues,directions,causes,spillback,blockedApproaches,rolling,
         waitSeconds,pendingSeconds,maxQueue,maxSpill,laneChanges,byExit:{...byExit},bySource:{...bySource},edgePassed:{...counters},
         parking:park?{...park.report(),wait:parkingWait,waiting:causes.parking,causes:parkingCauses,peakWaiting:peakParkingQueue}:null,
+        busPriority:Object.fromEntries([...nodes.values()].filter(n=>n.busReport||n.priority).map(n=>[n.id,{...priorityRow(n),enabled:!!n.priority}])),
         period:PERIODS[profileIndex()],periodName:WINDOW_NAMES[profileIndex()],profileMode};
     }
     function setSignal(nodeId,state=true){
@@ -527,7 +576,7 @@
     function signals(){
       return [...nodes.values()].filter(n=>n.signal).map(n=>{
         const t=signalState(n);
-        return {node:n.id,phase:t.axis<0?'all-red':t.axis===0?'east-west':'north-south',remaining:t.remaining,ew:n.ew,cycle:n.cycle||signalCycle};
+        return {node:n.id,phase:t.axis<0?'all-red':t.axis===0?'east-west':'north-south',remaining:t.remaining,ew:n.ew,cycle:n.cycle||signalCycle,offset:n.offset,priority:!!n.priority,extended:!!t.extended};
       });
     }
     for(let left=number(options.warmupSeconds,0,0,20);left>EPS;left-=2)step(Math.min(left,2));

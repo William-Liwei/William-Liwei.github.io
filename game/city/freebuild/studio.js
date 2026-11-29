@@ -5,23 +5,25 @@ const parameters=new URLSearchParams(location.search),map=M.select(parameters.ge
 const systemContext='city-'+mapId+(sandbox?'-sandbox':'-career'),scenarioRunner=parameters.get('ledger-runner')==='1'&&parent!==window;
 let scenarioOverride=null,scenarioControl='';
 const constructionHistory=CH.create({contextId:systemContext});let editSaving=false,strokeHistory=[],panHeld=false,snapHeld=false;
-const canvas=$('map'),view=new CityView(canvas,{width:1200,height:800}),storeKey=M.storage(mapId,sandbox),prefKey='city.blueprint.settings.1',format=new Intl.NumberFormat('zh-CN',{maximumFractionDigits:0});
-let prefs={};if(!scenarioRunner)try{prefs=JSON.parse(localStorage.getItem(prefKey))||{};localStorage.setItem('city.blueprint.map.1',mapId);localStorage.setItem('city.blueprint.mode.1',sandbox?'sandbox':'career')}catch{}
-const drawProfiles={eco:{dpr:1,fps:20,actors:56},normal:{dpr:2,fps:30,actors:285},high:{dpr:2,fps:45,actors:420}};
+const canvas=$('map'),view=new CityView(canvas,{width:1200,height:800}),storeKey=M.storage(mapId,sandbox),prefKey=CityPreferences.key,format=new Intl.NumberFormat('zh-CN',{maximumFractionDigits:0});
+let prefs={};if(!scenarioRunner)try{prefs=CityPreferences.read(localStorage);localStorage.setItem('city.blueprint.map.1',mapId);localStorage.setItem('city.blueprint.mode.1',sandbox?'sandbox':'career')}catch{}
+const graphicsPacer=FramePacing;let adaptiveDraw=graphicsPacer.create(performance.now());
+const drawProfiles={eco:{dpr:1,fps:20,actors:56},normal:{dpr:2,fps:30,actors:285},high:{dpr:2,fps:45,actors:420},adaptive:graphicsPacer.tiers[1]};
 let picture=Object.hasOwn(drawProfiles,prefs.picture)?prefs.picture:'normal';
-view.dprCap=drawProfiles[picture].dpr;
+const activeDraw=()=>picture==='adaptive'?graphicsPacer.quality(adaptiveDraw):drawProfiles[picture];
+view.dprCap=activeDraw().dpr;
 $('map-name').textContent=map.name;document.querySelector('.brand p').textContent=(sandbox?'规划沙盒':'自由经营')+' · '+map.name;
 const serviceNames={fire:'消防',police:'警务',water:'供水',power:'电力',health:'医疗',clinic:'医疗',education:'教育',school:'教育',waste:'环卫站',park:'绿地',library:'图书馆',plaza:'市民广场',logistics:'物流中心'};
 const labels={residential:'住宅',commercial:'商业',office:'办公',industrial:'工业'};
 const techLabels={earthworks:'整地',arterial:'六/八车道路',signals:'交通信号',highway:'高速公路',bridge:'高架与桥梁',tunnel:'隧道',tram:'有轨电车',busLane:'公交专用车道',metro:'地铁',rail:'客运铁路',cargoRail:'货运铁路',cargoPort:'货运港口',cargoYard:'货物转运场',airport:'客运机场',cargoAirport:'货运机场',vocational:'职业学校',research:'科研院所',university:'大学',universityArea:'大学特别区',hospital:'综合医院',elder:'养老院',crematorium:'火葬场',industryProcessor:'产业加工厂',industryStorage:'产业仓库',mine:'采矿区',oil:'石油区',industryIntensive:'集约采集政策'};
-const defaults={gridAsset:'solar',campusDistrict:'',campusAsset:'engineering',parkDistrict:'',parkMode:'asset',parkAsset:'gate',parkPath:'trail',socialType:"cemetery",industryKind:"extractor",earthMode:"level",earthRadius:42,earthAmount:5,earthTarget:10,earthSmooth:60,frontageMode:"route",careType:"fire",justiceType:"police",schoolType:'primary',schoolFunding:100,activeType:'sidewalk',activeAction:'build',activeHeight:6,activeApproach:'stairs',profile:'r2',oneway:false,bus:false,startZ:0,endZ:0,shape:'line',roadBearing:'free',signalAction:'switch',signalEW:50,signalCycle:26,signalOffset:0,parkingType:'small',parkingFee:0,parkingMode:'build',snap:true,flip:false,zone:'residential',density:2,depth:38,side:'both',service:'fire',utilityType:'water',utilitySnap:true,stationType:'tramStop',trackMode:'tram',trackStart:0,trackEnd:0,transitMode:'tram',districtType:'farm'};
+const defaults={gridAsset:'solar',campusDistrict:'',campusAsset:'engineering',parkDistrict:'',parkMode:'asset',parkAsset:'gate',parkPath:'trail',socialType:"cemetery",industryKind:"extractor",earthMode:"level",earthRadius:42,earthAmount:5,earthTarget:10,earthSmooth:60,frontageMode:"route",careType:"fire",justiceType:"police",schoolType:'primary',schoolFunding:100,activeType:'sidewalk',activeAction:'build',activeHeight:6,activeApproach:'stairs',profile:'r2',oneway:false,bus:false,startZ:0,endZ:0,shape:'line',roadBearing:'free',signalAction:'switch',signalPriority:'on',signalEW:50,signalCycle:26,signalOffset:0,parkingType:'small',parkingFee:0,parkingMode:'build',parkingShare:'shared',snap:true,flip:false,zone:'residential',density:2,depth:38,side:'both',service:'fire',utilityType:'water',utilitySnap:true,utilityShape:'straight',stationType:'tramStop',trackMode:'tram',trackStart:0,trackEnd:0,transitMode:'tram',districtType:'farm'};
 function normalizeSignals(input,nodes){
  const valid=new Set(nodes.map(n=>n.id));
  if(!input||typeof input!=='object')return {};
  return Object.fromEntries(Object.entries(input).flatMap(([k,v])=>{
   if(!valid.has(k)||!/^n[0-9]+$/.test(k))return [];
   if(typeof v==='boolean')return [[k,v]];
-  if(v&&typeof v==='object'&&[v.ew,v.cycle,v.offset].every(Number.isFinite))return [[k,{enabled:v.enabled!==false,ew:N.clamp(v.ew,.2,.8),cycle:N.clamp(v.cycle,12,80),offset:N.clamp(v.offset,-80,80)}]];
+  if(v&&typeof v==='object'&&[v.ew,v.cycle,v.offset].every(Number.isFinite))return [[k,{enabled:v.enabled!==false,ew:N.clamp(v.ew,.2,.8),cycle:N.clamp(v.cycle,12,80),offset:N.clamp(v.offset,-80,80),...(v.priority===true?{priority:true}:{})}]];
   return [];
  }));
 }
@@ -36,18 +38,35 @@ function restoreWellbeingApplied(v,month){
  if(v?.month!==month)return {month:0,byLot:{}};
  return {month,byLot:Object.fromEntries(Object.entries(v.byLot||{}).slice(0,4000).filter(([,q])=>q&&[q.extra,q.before,q.base,q.actual].every(x=>Number.isFinite(x)&&Math.abs(x)<=10000)))};
 }
-const stateStore={make:()=>({version:1,network:N.create(),civic:C.create(17),mapId,sandbox,utilities:U.create(),transit:T.create(),districts:D.create(),economy:E.create(),parking:P.normalize(),activeTravel:A.create(),civicEvents:I.create(44017),education:Q.create(mapId),justice:J.create(mapId),care:K.create(mapId),labor:L.create(mapId),transitService:S.normalize(),terrain:F.create(mapId),industry:X.create(mapId),social:R.create(mapId),progression:G.create({mapId,sandbox}),balance:B.create({sandbox,mode:startDifficulty}),market:W.create(mapId),cargo:H.create(mapId),wellbeing:WB.create(mapId),careers:CR.create(mapId),parks:PL.create(mapId),campus:CL.create(mapId),systemLedger:SL.create(systemContext),workMobility:mobilityState(null,0),publicWorks:PW.create(mapId),grid:GR.create(mapId),gridDrill:null,mobilityPolicy:{staggered:false},careerProduction:{month:0,products:{}},wellbeingApplied:{month:0,byLot:{}},credit:V.create({month:1}),signals:{},month:1,contracts:{},history:[],finance:{tax:9,debt:0,frequency:"normal"}}),restore(raw){
+const RACK_FEES=Object.freeze({0:0,4:24,12:62,24:110});
+const bikeStation=s=>s&&/^(metroStation|railStation|tramStop|ferryTerminal)$/.test(s.type);
+function normalizeBikeHubs(raw,transit){
+ return Object.fromEntries((transit?.stations||[]).filter(bikeStation).filter(s=>Number.isInteger(raw?.[s.id])&&raw[s.id]>0&&Object.hasOwn(RACK_FEES,raw[s.id])).map(s=>[s.id,raw[s.id]]));
+}
+function bikeHubOptions(tr,routeMap){
+ return (tr.transit.stations||[]).filter(bikeStation).map(s=>{
+  const mode=T.FACILITIES[s.type].mode,platform=mode+':'+s.id;
+  const dirs=(routeMap?.lines||[]).filter(l=>l.stops.includes(platform));
+  const usable=!!routeMap?.stops?.[platform]?.accessible&&dirs.some(l=>l.stops.indexOf(platform)<l.stops.length-1&&!l.noBoard?.includes(platform))&&dirs.some(l=>l.stops.indexOf(platform)>0);
+  return {...s,id:'bike:'+s.id,station:s.id,platform,spots:tr.bikeHubs[s.id]||0,fee:0,usable};
+ });
+}
+const stateStore={make:()=>({version:1,network:N.create(),civic:C.create(17),mapId,sandbox,utilities:U.create(),transit:T.create(),bikeHubs:{},regionalPassengerQuotas:{},regionalPassengerRecord:null,districts:D.create(),economy:E.create(),parking:P.normalize(),activeTravel:A.create(),civicEvents:I.create(44017),education:Q.create(mapId),justice:J.create(mapId),care:K.create(mapId),labor:L.create(mapId),transitService:S.normalize(),terrain:F.create(mapId),industry:X.create(mapId),soil:SoilRecovery.create(),social:R.create(mapId),progression:G.create({mapId,sandbox}),balance:B.create({sandbox,mode:startDifficulty}),market:W.create(mapId),cargo:H.create(mapId),wellbeing:WB.create(mapId),careers:CR.create(mapId),parks:PL.create(mapId),campus:CL.create(mapId),systemLedger:SL.create(systemContext),workMobility:mobilityState(null,0),housingAid:HousingSupport.create(),publicWorks:PW.create(mapId),grid:GR.create(mapId),gridDrill:null,mobilityPolicy:{staggered:false},careerProduction:{month:0,products:{}},wellbeingApplied:{month:0,byLot:{}},credit:V.create({month:1}),signals:{},roadWorkWindow:null,month:1,contracts:{},history:[],finance:{tax:9,debt:0,frequency:"normal"}}),restore(raw){
  if(raw?.version!==1||!Array.isArray(raw.network?.edges)||!Array.isArray(raw.network?.nodes)||!Array.isArray(raw.network?.buses)||!Array.isArray(raw.civic?.lots)||!Array.isArray(raw.civic?.zones)||!Array.isArray(raw.civic?.services)||!Number.isInteger(raw.month)||raw.month<1||!Number.isFinite(raw.network.cash)||!Number.isInteger(raw.network.next))throw Error('不兼容的城市存档');
  if((raw.mapId||'river')!==mapId||!!raw.sandbox!==sandbox)throw Error('此存档属于其他地图或模式，请先从大厅切换。');
  raw.mapId=mapId;
  const u=raw.utilities?U.restore(raw.utilities):U.create(), tt=raw.transit?T.normalize(raw.transit,{water:N.water}):T.create(), dd=raw.districts?D.normalize(raw.districts,{mapId,water:N.water,isBuildable:p=>M.land(p)}):D.create(), ee=raw.economy?E.restore(raw.economy):E.create();
  if(!u||!tt||!dd||!ee)throw Error('水电、交通、特别分区或产业存档无效');
- Object.assign(raw,{utilities:u,transit:tt,districts:dd,economy:ee,parking:P.normalize(raw.parking),activeTravel:A.normalize(raw.activeTravel),civicEvents:I.normalize(raw.civicEvents,44017),education:Q.normalize(raw.education,mapId),justice:J.normalize(raw.justice,mapId),care:K.normalize(raw.care,mapId),labor:L.normalize(raw.labor,mapId),transitService:(S.sanitize||S.normalize)(raw.transitService),terrain:F.normalize(raw.terrain,mapId),industry:X.normalize(raw.industry,mapId),social:R.normalize(raw.social,mapId),progression:G.normalize(raw.progression,{mapId,sandbox,...(!raw.progression?{legacy:true}:{})}),balance:B.normalize(raw.balance,{sandbox,...(!raw.balance?{legacy:true}:{})}),market:W.normalize(raw.market,mapId),cargo:H.normalize(raw.cargo,mapId),wellbeing:WB.normalize(raw.wellbeing,mapId),careers:CR.normalize(raw.careers,mapId),parks:PL.normalize(raw.parks,mapId),campus:CL.normalize(raw.campus,mapId),systemLedger:SL.normalize(raw.systemLedger,systemContext),workMobility:mobilityState(raw.workMobility,raw.month),publicWorks:PW.normalize(raw.publicWorks,mapId),grid:GR.normalize(raw.grid,mapId),gridDrill:raw.gridDrill&&[raw.month,raw.month+1].includes(raw.gridDrill.month)&&['dry','outage'].includes(raw.gridDrill.kind)?raw.gridDrill:null,mobilityPolicy:{staggered:raw.mobilityPolicy?.staggered===true},careerProduction:careerProduction(raw.careerProduction,raw.month),wellbeingApplied:restoreWellbeingApplied(raw.wellbeingApplied,raw.month),credit:V.normalize(raw.credit,{legacyDebt:raw.finance?.debt,month:raw.month}),signals:normalizeSignals(raw.signals,raw.network.nodes)});
+ Object.assign(raw,{utilities:u,transit:tt,districts:dd,economy:ee,parking:P.normalize(raw.parking),activeTravel:A.normalize(raw.activeTravel),civicEvents:I.normalize(raw.civicEvents,44017),education:Q.normalize(raw.education,mapId),justice:J.normalize(raw.justice,mapId),care:K.normalize(raw.care,mapId),labor:L.normalize(raw.labor,mapId),transitService:(S.sanitize||S.normalize)(raw.transitService),terrain:F.normalize(raw.terrain,mapId),industry:X.normalize(raw.industry,mapId),soil:SoilRecovery.normalize(raw.soil,raw.month),social:R.normalize(raw.social,mapId),progression:G.normalize(raw.progression,{mapId,sandbox,...(!raw.progression?{legacy:true}:{})}),balance:B.normalize(raw.balance,{sandbox,...(!raw.balance?{legacy:true}:{})}),market:W.normalize(raw.market,mapId),cargo:H.normalize(raw.cargo,mapId),wellbeing:WB.normalize(raw.wellbeing,mapId),careers:CR.normalize(raw.careers,mapId),parks:PL.normalize(raw.parks,mapId),campus:CL.normalize(raw.campus,mapId),systemLedger:SL.normalize(raw.systemLedger,systemContext),workMobility:mobilityState(raw.workMobility,raw.month),housingAid:HousingSupport.normalize(raw.housingAid,raw.month),publicWorks:PW.normalize(raw.publicWorks,mapId),grid:GR.normalize(raw.grid,mapId),gridDrill:raw.gridDrill&&[raw.month,raw.month+1].includes(raw.gridDrill.month)&&['dry','outage'].includes(raw.gridDrill.kind)?raw.gridDrill:null,mobilityPolicy:{staggered:raw.mobilityPolicy?.staggered===true},careerProduction:careerProduction(raw.careerProduction,raw.month),wellbeingApplied:restoreWellbeingApplied(raw.wellbeingApplied,raw.month),credit:V.normalize(raw.credit,{legacyDebt:raw.finance?.debt,month:raw.month}),signals:normalizeSignals(raw.signals,raw.network.nodes)});
  const {nodes,edges,buses}=raw.network;
  if(nodes.length>1500||edges.length>1800||buses.length>200||raw.civic.lots.length>4000)throw Error('存档规模超出预览版上限');
  const ids=new Set();for(let n of nodes){if(typeof n.id!=='string'||ids.has(n.id)||![n.x,n.y,n.z].every(Number.isFinite))throw Error('无效节点');ids.add(n.id)}
  const eids=new Set();for(let e of edges){if(typeof e.id!=='string'||eids.has(e.id)||!ids.has(e.a)||!ids.has(e.b)||!Array.isArray(e.pts)||e.pts.length<2||e.pts.length>500||!e.pts.every(p=>[p.x,p.y,p.z].every(Number.isFinite))||![2,3,4,6,8].includes(e.lanes)||!['road','highway','ramp'].includes(e.kind)||!Number.isFinite(e.speed)||e.speed<1)throw Error('无效道路');e.len=N.length(e.pts);eids.add(e.id);}
  if(buses.some(b=>!/^B[0-9]+$/.test(b.id)||!Array.isArray(b.stops)||b.stops.length<2||!b.stops.every(s=>ids.has(s)))||raw.civic.lots.some(l=>!Number.isFinite(l.x)||!Number.isFinite(l.y)||!Object.hasOwn(labels,l.type))||raw.civic.services.some(s=>!Number.isFinite(s.x)||!Number.isFinite(s.y)))throw Error('无效设施或地块');
+ raw.bikeHubs=normalizeBikeHubs(raw.bikeHubs,tt);
+ raw.regionalPassengerQuotas=T.normalizePassengerQuotas(raw.regionalPassengerQuotas);
+ raw.regionalPassengerRecord=RegionalPassengers.restore(raw.regionalPassengerRecord,raw.month);
+ raw.roadWorkWindow=RoadWorkWindow.normalize(raw.roadWorkWindow,raw.network,raw.month);
  raw.finance={tax:N.clamp(Math.round(+raw.finance?.tax||9),5,16),debt:V.report(raw.credit).debt,frequency:raw.finance?.frequency==="frequent"?"frequent":"normal"};
  raw.network.turns=N.normalizedTurns(raw.network);
  U.bootstrap(raw.utilities,raw.civic,N.mapRoads(raw.network));
@@ -69,12 +88,15 @@ const socialLand=(p,pad=0)=>city?.social?.sites.some(s=>{const q=R.TYPES[s.type]
 const roadOpts={isBuildable:p=>onLand(p)&&!parkedLand(p,2.5)&&!campusLand(p,3)&&!justiceLand(p,3)&&!careLand(p,3)&&!socialLand(p,3)};
 let serviceOps=null,serviceClock=0,serviceOwner=null,serviceStopMarks=[],serviceNumbers=0,lastServiceMonth=null;
 let industryReport=null,socialReport=null,selectedTile=null,progressLayerCache=null;
+const reserveFloor=$('industry-reserve-floor'),reserveApply=$('industry-reserve-apply');
+let reserveProof=null;
 let coverageGrid=null,sceneWorld=null,edgeTraffic={},pending=null,utilityMetrics=null,regional=null,transitMetrics=null,districtMetrics=null,econ=null,micro=null,pedestrians=null;
 let surveyPoints=[],pinnedRoadUpgrade=null,driveProbe={ids:[],direction:'there'},opts={...defaults},tool='road',draft=[],hover=null,selected={},layer='none',playing=false,forecast=null,metrics={},load={},trips=[],city=null;
 let renderer3d=null,mode3d=false,orbitTouch=false,scenePrefs={};
 try{scenePrefs=JSON.parse(localStorage.getItem('city.blueprint.scene.1'))||{}}catch{}
 let camera={x:600,y:400,zoom:1}, drag=null,panMode=false, lastAuto=0, clock=0, previous=0;
 function starter(){
+ if(mapId==='basin')return BasinStart.populate(stateStore.make(),sandbox);
  if(mapId==='alpine'){const a=stateStore.make();a.network.cash=sandbox?2600000:map.cash;N.add(a.network,N.plan({x:8,y:470,z:0},{x:205,y:470,z:0}),{profile:'r2'});return a;}
  if(mapId!=='river')return regionalStarter();
  const s=stateStore.make(),n=s.network, xy=(x,y,z=0)=>({x,y,z}), local=(a,b,o={})=>N.add(n,N.plan(a,b),{profile:'r2',...o});
@@ -142,7 +164,13 @@ function save(next=city,replacing=false){
   if(!replacing&&serviceOps&&serviceOwner===city&&(next===city||next.transitService===city.transitService||JSON.stringify(next.transitService)===JSON.stringify(city.transitService)))next.transitService=serviceOps.snapshot();
   const saved=JSON.stringify(next);
   localStorage.setItem(storeKey,saved);if(!editSaving&&(next!==city||replacing))CH.clear(constructionHistory,'已切换存档或修改市政设置');lastStored=saved;recoveryRaw=null;updateRawExport();reportSaveProblem('');return true;
- }catch{reportSaveProblem('保存失败：浏览器无法写入本机存档，请先导出 JSON。');return false;}
+ }catch(e){
+  const quota=CitySaveSlots.isQuotaError(e);
+  reportSaveProblem(quota
+   ?'浏览器本机存储空间不足，原存档未被覆盖。请先导出要保留的进度，再腾出空间后重试。'
+   :'保存失败：浏览器无法写入本机存档，请先导出 JSON。');
+  return false;
+ }
 }
 window.addEventListener('storage',e=>{
  if((e.key===storeKey||e.key===null)&&e.newValue!==lastStored)checkCanSave();
@@ -156,9 +184,9 @@ function loadCity(){
  catch{recoveryRaw=lastStored;return starter();}
 }
 city=loadCity();
-function changeCity(s){if(batch)return false;if(!save(s,true))return false;city=s;comparison=null;draft=[];surveyPoints=[];driveProbe={ids:[],direction:'there'};selected={};playing=false;flowKey='';flowClock=0;showTools();$('auto').setAttribute('aria-pressed','false');$('auto').textContent='▶';refresh();return true;}
-const help={survey:'点击地图测量海拔、地权和坡度。第二点显示两点间的直线剖面；第三点开始新测量。不会施工或扣款。',driveReview:'点选两个真实路口或道路端点，分别查看驾车去程与返程。仅测试目前路网，不扣款、不推进月份。',gridLife:'建发电、水处理、泵站或储备。实体设施接入同类型管线才可用；泵站、净水和污水处理还需要真实电力。',campusLife:'在大学区内建设绑定的大学主楼，再放置配套。校内设施须与大学主楼有实际步行连通，且有合格工作人员。',parkLife:'先画特别公园区；在右侧公园管理启用。建入口，铺数段相通步道，再在步道旁放设施。各项施工均可先放入批量蓝图。',landTitle:"点击地块查看报价，只有与已拥有地块共享边的地块可买。购买也能加入批量蓝图，再接着规划施工。",social:"墓园与火葬场承接真实死亡事件；家庭和养老设施提供有限名额，研究所需要可通勤的合格工作人员。",industry:"先划一个特别产业区，再把采集站、加工厂或仓库建在该区内。加工和出货要用接通的道路、工人、以及必要的水电。",earth:"选择整地方式，指向地图看报价，点击加入蓝图。现有道路、轨道、已开发地块、水域及保护山脊不会被改动。",taxiDepot:"出租车队须有普通道路出入口。有限车辆要先到乘客处接人，再沿合法路线送达；右侧公共交通运营可试叫一辆。",careBuild:"消防队需要装备补给；诊所处理急症，重症按可达道路转到医院，社区中心只为可达住区提供有限走访。",justiceBuild:"建设后由警务、法院和监狱分别处理不同阶段。设施要有普通道路；市政厅可切换政策。返回右侧图层查看拥堵在哪一环。",schoolBuild:'选校种，在普通道路或人行道旁选一块陆地。学位有限，学生必须有通学路线；推进一月才更新实际入学。',active:'选择步行道、自行车道或人行天桥，再点起终点。立体天桥两端要能走到地面，不能作为机动车捷径。也可以用试走检查真正可达。',parking:'普通道路自带有限路侧位，私家车按同一到达节点找位，公交和货车不占位。选择建造或调整收费。别让收费车库挡住路面或占到旧地块。',junction:'点地图上的路口，再选择驶入方向。勾选要禁止的出口；应用后先审核蓝图，不会直接改路。转向规则影响汽车、货车和道路公交，不影响步行。',utility:'选水管或电线，沿地面点起点和终点；同类线相交即接通。可建独立支线，水电不会互串。首次编辑每一类网络会启用真实供给。',station:'先建有道路接驳的车站、港口、机场或车辆段。码头和船坞需要岸边，机场需要完整的陆地跑道。',track:'选地面铁路、地铁或电车轨道，在地图点起点和终点；端点贴近已有轨道、对应站点或车辆段才能接通。地面铁路可接东西边界口。',line:'选择运输方式和站点，依次加入。铁路、地铁、电车需要接通对应车辆段；轮渡和货轮必须有连续水域；飞机可选图外航点。',district:'选择独立特别分区，先打开资源图层找合适位置，然后点至少三个角。资源与运输条件共同决定产出。',signal:'点路口切换信号，或自定东西向时间配额、周期与相位。提高某向配额会压缩另一向；下游没空间时，绿灯也不会放行。',road:'直线点起终点；曲线依次点起点、控制点、终点。可分别调起终点高程。红色预览不可建设，选择「不吸附」可自由落点。',upgrade:'先选新断面，再点击现有同类型道路。单行方向按原路绘制方向。',bus:'按发车顺序在普通道路上点至少两个站，可选路口或路段中间。系统沿可行车方向闭环，遇单行须有回程。',frontage:'选两点自动沿相连普通街道，或点对角框选区域内的街道。可选侧向、纵深、密度；方框不生成独立分区。',polygon:'在地图点至少三个角，完成后按按钮或 Enter。区域不限栅格，地块仍需接近地面道路才能成长。',service:'选择设施，再点地图放置；设施须靠近可服务道路。可在此调服务预算，右侧图层检查实际覆盖。',inspect:'点道路、设施或分区看属性。高架与地面叠在一起时，可用图层辅助识别。',erase:'点击一段道路，确认后才拆除。相交分段有独立路段，断开的公交会暂停。'};
-const toolNames={driveReview:'驾车试路',gridLife:'水电设施',campusLife:'大学校园',parkLife:'公园步道',active:'慢行设施',parking:'停车设施',junction:'路口规则',utility:'水电线路',station:'枢纽设施',track:'轨道',line:'运输线路',district:'特别分区',signal:'交通信号',road:'道路',upgrade:'道路改造',bus:'公交线路',frontage:'沿街分区',polygon:'多边形分区',service:'公共服务',inspect:'查阅',erase:'拆除'};
+function changeCity(s){if(batch)return false;if(!save(s,true))return false;city=s;comparison=null;draft=[];surveyPoints=[];crossingFocus=null;crossingPair=null;driveProbe={ids:[],direction:'there'};selected={};playing=false;flowKey='';flowClock=0;showTools();$('auto').setAttribute('aria-pressed','false');$('auto').textContent='▶';refresh();return true;}
+const help={roadSection:'点现有普通地面道路选分段点；每侧至少 22 m。可微调里程后再审核，不会重铺或增加停车位。',crossing:'查看立体交会、真实节点与地表高程。只读；不能把视觉重叠当成道路相接。',survey:'点击地图测量海拔、地权和坡度。第二点显示两点间的直线剖面；第三点开始新测量。不会施工或扣款。',driveReview:'点选两个真实路口或道路端点，分别查看驾车去程与返程。仅测试目前路网，不扣款、不推进月份。',gridLife:'建发电、水处理、泵站或储备。实体设施接入同类型管线才可用；泵站、净水和污水处理还需要真实电力。',campusLife:'在大学区内建设绑定的大学主楼，再放置配套。校内设施须与大学主楼有实际步行连通，且有合格工作人员。',parkLife:'先画特别公园区；在右侧公园管理启用。建入口，铺数段相通步道，再在步道旁放设施。各项施工均可先放入批量蓝图。',landTitle:"点击地块查看报价，只有与已拥有地块共享边的地块可买。购买也能加入批量蓝图，再接着规划施工。",social:"墓园与火葬场承接真实死亡事件；家庭和养老设施提供有限名额，研究所需要可通勤的合格工作人员。",industry:"先划一个特别产业区，再把采集站、加工厂或仓库建在该区内。加工和出货要用接通的道路、工人、以及必要的水电。",earth:"选择整地方式，指向地图看报价，点击加入蓝图。现有道路、轨道、已开发地块、水域及保护山脊不会被改动。",taxiDepot:"出租车队须有普通道路出入口。有限车辆要先到乘客处接人，再沿合法路线送达；右侧公共交通运营可试叫一辆。",careBuild:"消防队需要装备补给；诊所处理急症，重症按可达道路转到医院，社区中心只为可达住区提供有限走访。",justiceBuild:"建设后由警务、法院和监狱分别处理不同阶段。设施要有普通道路；市政厅可切换政策。返回右侧图层查看拥堵在哪一环。",schoolBuild:'选校种，在普通道路或人行道旁选一块陆地。学位有限，学生必须有通学路线；推进一月才更新实际入学。',active:'选择步行道、自行车道或人行天桥，再点起终点。立体天桥两端要能走到地面，不能作为机动车捷径。也可以用试走检查真正可达。',parking:'普通道路自带有限路侧位，私家车按同一到达节点找位，公交和货车不占位。选择建造、调整收费或安排换乘专用位。别让收费车库挡住路面或占到旧地块。',junction:'点地图上的路口，再选择驶入方向。勾选要禁止的出口；应用后先审核蓝图，不会直接改路。转向规则影响汽车、货车和道路公交，不影响步行。',utility:'选水管或电线，沿地面点起点和终点；同类线相交即接通。可建独立支线，水电不会互串。首次编辑每一类网络会启用真实供给。',station:'先建有道路接驳的车站、港口、机场或车辆段。码头和船坞需要岸边，机场需要完整的陆地跑道。',track:'选地面铁路、地铁或电车轨道，在地图点起点和终点；端点贴近已有轨道、对应站点或车辆段才能接通。地面铁路可接东西边界口。',line:'选择运输方式和站点，依次加入。铁路、地铁、电车需要接通对应车辆段；轮渡和货轮必须有连续水域；飞机可选图外航点。',district:'选择独立特别分区，先打开资源图层找合适位置，然后点至少三个角。资源与运输条件共同决定产出。',signal:'点路口切换信号，或自定东西向时间配额、周期与相位。提高某向配额会压缩另一向；下游没空间时，绿灯也不会放行。',road:'直线点起终点；曲线依次点起点、控制点、终点。可分别调起终点高程。红色预览不可建设，选择「不吸附」可自由落点。',upgrade:'先选新断面，再点击现有同类型道路。单行方向按原路绘制方向。',bus:'按发车顺序在普通道路上点至少两个站，可选路口或路段中间。系统沿可行车方向闭环，遇单行须有回程。',frontage:'选两点自动沿相连普通街道，或点对角框选区域内的街道。可选侧向、纵深、密度。方框不生成独立分区；跳过的位置会显示首个阻挡原因。',polygon:'在地图点至少三个角，完成后按按钮或 Enter。区域不限栅格，地块仍需接近地面道路才能成长。',service:'选择设施，再点地图放置；设施须靠近可服务道路。可在此调服务预算，右侧图层检查实际覆盖。',inspect:'点道路、设施或分区看属性。高架与地面叠在一起时，可用图层辅助识别。',erase:'点击一段道路，确认后才拆除。相交分段有独立路段，断开的公交会暂停。'};
+const toolNames={roadSection:'道路分段',crossing:'道路交会剖面',driveReview:'驾车试路',gridLife:'水电设施',campusLife:'大学校园',parkLife:'公园步道',active:'慢行设施',parking:'停车设施',junction:'路口规则',utility:'水电线路',station:'枢纽设施',track:'轨道',line:'运输线路',district:'特别分区',signal:'交通信号',road:'道路',upgrade:'道路改造',bus:'公交线路',frontage:'沿街分区',polygon:'多边形分区',service:'公共服务',inspect:'查阅',erase:'拆除'};
 const WB_ACTIONS={employment:'检查附近空缺与居民技能，优先增加他们可以到达的岗位。',commute:'检查住区与岗位之间的断路、单行和换乘，优先恢复一条往返通路。',housing:'查看就业工资和市场账本，增加平价住宅与必需品的稳定供给。',environment:'把高噪声装卸区与住宅隔开，改善污废处理。',amenities:'先检查水电，再补近处可达、未超载的学校、诊所或绿地。',safety:'检查消防、医疗与警务覆盖，以及附近的未处理事件。'};
 const WB_COMPONENTS={employment:'就业稳定',commute:'通勤可达',housing:'生活负担',environment:'污染与噪声',amenities:'设施便利',safety:'社区安全'};
 const wellNumber=new Intl.NumberFormat('zh-CN',{maximumFractionDigits:1});
@@ -183,7 +211,9 @@ function wellbeingBuildingInfo(lot){
 }
 function selectWellbeingLot(id){
  const q=WB.report(city.wellbeing).byLot?.[id];if(!q)return;
- $('wellbeing-lot').value=id;focusView(q.x,q.y,1.45);selected={lot:id};renderWellbeingDetail();renderDetails();
+ const chooser=$('wellbeing-lot');
+ if(![...chooser.options].some(x=>x.value===id))chooser.add(new Option('住区 '+id+' · 直接定位',id));
+ chooser.value=id;focusView(q.x,q.y,1.45);selected={lot:id};renderWellbeingDetail();renderDetails();
 }
 function renderWellbeingDetail(){
  const r=WB.report(city.wellbeing),q=r.byLot?.[$('wellbeing-lot').value],t=$('wellbeing-inspect');
@@ -192,6 +222,7 @@ function renderWellbeingDetail(){
  t.innerHTML=lines([['当月满意度／长期幸福度',wellNum(q.satisfaction)+' / '+wellNum(q.happiness)],
   ['主要压力',clean(wellbeingReason(q))],['持续不佳',wellNum(q.badMonths)+' 月'],...Object.entries(WB_COMPONENTS).map(([k,label])=>[label,wellNum(q.components?.[k])+' / 100']),
   ['通勤估计',d.employed&&Number.isFinite(d.commuteMinutes)?wellNum(d.commuteMinutes)+' 分钟':'—'],['没有可达岗位的求职者',wellNum(d.unreachable)+' 人'],['工资用于住房及日常开支',Number.isFinite(d.burden)?wellNum(d.burden*100)+'%':'—'],
+  ...(d.rentSupportPerResident?[['每人参考住房成本／补助后','¥'+wellNum(d.rentPerResident)+'／¥'+wellNum(d.rentAfterSupport)]]:[]),
   ['下月迁居压力',wellNum(v.exitResidents)+' 人迁出 / '+wellNum(v.inResidents)+' 人迁入'],
   ...(actual?[['本月较原增长趋势的净调整',(actual.extra>0?'+':'')+wellNum(actual.extra)+' 人']]:[])]);
  const advice=WB_ACTIONS[q.reason]||WB_ACTIONS[q.reasons?.find(k=>Object.hasOwn(WB_ACTIONS,k))];
@@ -213,12 +244,77 @@ function renderWellbeing(){
   const p=document.createElement('li'),t=h.totals||h;p.textContent='第 '+h.month+' 月：满意度 '+wellNum(t.satisfaction)+'／长期幸福度 '+wellNum(t.happiness);trend.append(p);
  }
 }
-$('wellbeing-show').onclick=()=>setLayer('wellbeing');
+const aidDialog=$('housing-aid-dialog'),aidCap=$('housing-aid-cap');
+ let aidProof=null;
+ const aidKey=()=>JSON.stringify([city.month,city.housingAid.revision,city.network.cash,aidCap.valueAsNumber]);
+ const aidAmount=n=>'¥'+format.format(n);
+ function renderHousingLot(){
+  const r=city.housingAid.last?.byLot?.[$('housing-aid-lot').value],q=r&&WB.report(city.wellbeing).byLot[r.id];
+  const live=r&&city.civic.lots.find(l=>l.type==='residential'&&l.id===r.id);
+  $('housing-aid-locate').disabled=!live||!q;
+  $('housing-aid-lot-detail').innerHTML=r?lines([['实际发放／估算申请',aidAmount(r.paid)+'／'+aidAmount(r.requested)],
+   ['住区受助前负担比',wellNum(r.pressure*100)+'%'],
+   ...(q?[['每人参考住房成本／补助后','¥'+wellNum(q.details.rentPerResident)+'／¥'+wellNum(q.details.rentAfterSupport??q.details.rentPerResident)],
+   ['本月住房负担分项',wellNum(q.components.housing)+' / 100']]:[]),
+   ...(!live?[['地块状态','地块已经不在；历史付款仍保留']]:[])]):'';
+ }
+ function renderHousingAid(){
+  const s=city.housingAid,q=s.last,select=$('housing-aid-lot'),prev=select.value;
+  $('housing-aid-confirm').disabled=!aidProof||aidKey()!==aidProof||aidCap.valueAsNumber===s.cap||!!(pending||batch||saveConflict);
+  $('housing-aid-actual').innerHTML=q?lines([['第 '+q.month+' 月实付',aidAmount(q.spend)],['当时额度／市库允许',aidAmount(q.cap)+'／'+aidAmount(q.cashLimit)],
+   ['领取的住区／居民',q.paidLots+'／'+q.paidResidents],['未足额覆盖住区',q.cap?q.unfilled:'该月未启用']]):'<p>尚无可展示的付款记录。</p>';
+  const hits=Object.values(q?.byLot||{}).sort((a,b)=>b.paid-a.paid||a.id.localeCompare(b.id));
+  select.replaceChildren(...hits.map(r=>new Option(r.id+' · '+aidAmount(r.paid),r.id)));select.disabled=!hits.length;
+  if(hits.some(r=>r.id===prev))select.value=prev;
+  renderHousingLot();
+  $('housing-aid-history').replaceChildren(...s.history.slice(-8).reverse().map(v=>{
+   const li=document.createElement('li');li.textContent='第 '+v.month+' 月 · 实付 '+aidAmount(v.spend)+'／当时额度 '+aidAmount(v.cap)+' · '+v.paidLots+' 处住区';return li;
+  }));
+ }
+ function resetAidPreview(){aidProof=null;$('housing-aid-comparison').replaceChildren();renderHousingAid();}
+ $('housing-aid-open').onclick=()=>{
+  aidCap.value=city.housingAid.cap;resetAidPreview();
+  $('housing-aid-status').textContent='当前每月上限 '+aidAmount(city.housingAid.cap)+'。没有发放前不扣款。';aidDialog.showModal();
+ };
+ $('housing-aid-close').onclick=()=>aidDialog.close();
+ aidCap.oninput=()=>{
+  resetAidPreview();
+  $('housing-aid-status').textContent='仅更改试用额度；市库和实际政策未变。';
+ };
+ $('housing-aid-preview').onclick=()=>{
+  if(!aidCap.reportValidity())return;
+  const last=WB.report(city.wellbeing),live=new Set(city.civic.lots.filter(l=>l.type==='residential'&&l.occupants>0).map(l=>String(l.id)));
+  const q=HousingSupport.quote(aidCap.valueAsNumber,last,city.network.cash,live);
+  const base=HousingSupport.quote(city.housingAid.cap,last,city.network.cash,live);if(!q||!base)return;
+  aidProof=aidKey();
+  $('housing-aid-status').textContent=last.month?'使用第 '+last.month+' 月观察样本与当前市库，只作固定条件比较。新入住、工资和新月余额会影响实付。':'尚未结算住房与工资，暂无可核对住区；可先保存下一期额度，不会预付。';
+  $('housing-aid-comparison').innerHTML=lines([['可核对样本／达条件',q.observed+'／'+q.eligible],
+   ['预计实付',aidAmount(base.spend)+' → '+aidAmount(q.spend)],['预计领款住区',base.paidLots+' → '+q.paidLots],
+   ['预计未足额',base.unfilled+' → '+q.unfilled],['试用额度／受市库限制',aidAmount(q.cap)+'／'+aidAmount(q.cashLimit)]]);
+  const list=document.createElement('ul');
+  for(const r of Object.values(q.byLot).sort((a,b)=>b.pressure-a.pressure||a.id.localeCompare(b.id)).slice(0,6)){const li=document.createElement('li');li.textContent=r.id+' · 预计 '+aidAmount(r.paid)+'／申请 '+aidAmount(r.requested);list.append(li);}
+  if(list.children.length)$('housing-aid-comparison').append(list);
+  renderHousingAid();
+ };
+ $('housing-aid-confirm').onclick=()=>{
+  if(pending||batch||!aidProof||aidKey()!==aidProof||!checkCanSave())return;
+  const tr=structuredClone(city);
+  if(!HousingSupport.configure(tr.housingAid,aidCap.valueAsNumber)||!save(tr)){
+   $('housing-aid-status').textContent=saveError||'未更新住房额度。';return;
+  }
+  city=tr;refresh();resetAidPreview();$('housing-aid-status').textContent='已保存下一期额度；未扣款、未推进月份。';
+ };
+ $('housing-aid-lot').onchange=renderHousingLot;
+ $('housing-aid-locate').onclick=()=>{
+  const k=$('housing-aid-lot').value;if(!city.civic.lots.some(l=>l.id===k&&l.type==='residential'))return;
+  aidDialog.close();setLayer('wellbeing');selectWellbeingLot(k);
+ };
+ $('wellbeing-show').onclick=()=>setLayer('wellbeing');
 $('wellbeing-sort').onchange=renderWellbeing;
 $('wellbeing-lot').onchange=renderWellbeingDetail;
 $('wellbeing-map-score').onchange=()=>{wellMarkerCache=null;lastSignature='';setLayer('wellbeing');};
 $('wellbeing-locate').onclick=()=>selectWellbeingLot($('wellbeing-lot').value);
-const layers={gridLife:['水电设施与稳供','设施标记显示发电、供水、调蓄、备用和处理功能。切换水网和电网图层可看实际供给。'],works:['道路养护与环卫','路面：绿为状态良好、黄为磨损、红为严重磨损。深色的建筑标记表示有待清运垃圾。'],campuses:['大学校园','学校、院系、宿舍、图书馆和实验楼。校内通路断开会影响招生和科研。'],parks:['公园规划','入口和设施须接进真实步道；亮色标记连接，游客必须能从城市走到入口。'],wellbeing:['满意度与幸福度','绿：70 分及以上，黄：50–69 分，珊瑚红：低于 50 分。可切换当月满意度和长期幸福度；点击住区查看原因。'],progress:["土地与科技","经营模式的新城须先购买相邻地块，再动土。科技树按可验证的经营里程碑和科研院所发放点数。老存档原施工范围保持不变。"],social:["市民照护与科研","显示墓园、火葬场、婴幼儿与产后照护中心、养老院和研究所。右侧可查经费、名额、等候与科研点。"],industry:["产业供应链","查看各区的开采、加工、仓储、外运和剩余资源。把采集、加工、仓库和市场用可以往返的道路串起来。"],earth:["海拔与坡度","5 米一条等高线。越密越陡，坡地可先整平；深色山脊受保护。土方可先列入蓝图，取消不扣款。"],serviceOps:["交通运营","读取各线路的容量、班距、待乘人次、车队成本和票款。出租车场按可达道路派车。"],labor:["就业与收入","住宅按就业比例显示颜色，企业点显示岗位是否空缺。右侧可区分交通不通、技能不符和岗位不足。"],care:["消防与医疗","地图显示消防、诊所、医院、社区中心和转诊等候点；绿色表示上月接受过社区走访的住宅。"],justice:["司法与市政","蓝色：调查。紫色：法院候审。橙色：待转送。地块上的点可在司法面板定位；路网单行和封路影响转送。"],schoolAccess:['学位与通学','圆点标出住区：绿色已入学，黄色有人候补，红色有需求但无人入学。校旁显示上月实际用位；切断道路会在下月重新分配。'],incidents:['应急事件','图标是待处理事件；点列表定位，事件优先级会改变有限服务如何派出。风险热区不是已发生事件。'],active:['步行与骑行','淡蓝为步行道，金色为天桥，绿色为自行车道。用「慢行」的试走功能检查连通。'],parking:['停车','P 表示公共场库，数字是已用／总位；红色已满，灰色未接通。小圆点是路侧位，蓝色队尾表示等待停车。'],connections:['对外连接','公路、铁路、港口和航空的城市外接点；铁路必须铺轨连到边界。'],resources:['自然资源','选特别分区类型后查看相应资源。'],districts:['特别分区','显示特别区边界及其用途。'],routes:['铁路、水运和航线','可查看有效线路和已建轨道、车辆段。'],none:['实景','鸟瞰地形、建筑、人车与道路。'],traffic:['道路交通','橙线：该方向正在排队。紫线：队尾堵住上游入口。用查阅工具点击道路查看停在哪、为什么。'],transit:['公共交通','青色标出有效公交线路；断线不发车。'],elevation:['高程／隧道','高架、桥梁与地下通道按高程显色。'],zones:['土地用途','住区、商业、办公与工业分色。'],land:['建设潜力','有道路、基础设施和服务的地块更容易升高密度。'],fire:['消防覆盖','由消防站经路网抵达；互不连通的道路不会跨河覆盖。'],police:['警务覆盖','由警务设施经道路提供。'],water:['供水覆盖','供水设施经道路计算覆盖；本版没有独立管线。'],power:['电力覆盖','电力设施经道路计算覆盖；本版没有独立电网。']};
+const layers={soil:['历史土壤污染','越深的棕色代表较多的矿油残留；标记是真实存量位置，不代表当前排烟。可在产业供应链看治理。'],gridLife:['水电设施与稳供','设施标记显示发电、供水、调蓄、备用和处理功能。切换水网和电网图层可看实际供给。'],works:['道路养护与环卫','路面：绿为状态良好、黄为磨损、红为严重磨损。深色的建筑标记表示有待清运垃圾。'],campuses:['大学校园','学校、院系、宿舍、图书馆和实验楼。校内通路断开会影响招生和科研。'],parks:['公园规划','入口和设施须接进真实步道；亮色标记连接，游客必须能从城市走到入口。'],wellbeing:['满意度与幸福度','绿：70 分及以上，黄：50–69 分，珊瑚红：低于 50 分。可切换当月满意度和长期幸福度；点击住区查看原因。'],progress:["土地与科技","经营模式的新城须先购买相邻地块，再动土。科技树按可验证的经营里程碑和科研院所发放点数。老存档原施工范围保持不变。"],social:["市民照护与科研","显示墓园、火葬场、婴幼儿与产后照护中心、养老院和研究所。右侧可查经费、名额、等候与科研点。"],industry:["产业供应链","查看各区的开采、加工、仓储、外运和剩余资源。把采集、加工、仓库和市场用可以往返的道路串起来。"],earth:["海拔与坡度","5 米一条等高线。越密越陡，坡地可先整平；深色山脊受保护。土方可先列入蓝图，取消不扣款。"],serviceOps:["交通运营","读取各线路的容量、班距、待乘人次、车队成本和票款。出租车场按可达道路派车。"],labor:["就业与收入","住宅按就业比例显示颜色，企业点显示岗位是否空缺。右侧可区分交通不通、技能不符和岗位不足。"],care:["消防与医疗","地图显示消防、诊所、医院、社区中心和转诊等候点；绿色表示上月接受过社区走访的住宅。"],justice:["司法与市政","蓝色：调查。紫色：法院候审。橙色：待转送。地块上的点可在司法面板定位；路网单行和封路影响转送。"],schoolAccess:['学位与通学','圆点标出住区：绿色已入学，黄色有人候补，红色有需求但无人入学。校旁显示上月实际用位；切断道路会在下月重新分配。'],incidents:['应急事件','图标是待处理事件；点列表定位，事件优先级会改变有限服务如何派出。风险热区不是已发生事件。'],active:['步行与骑行','淡蓝为步行道，金色为天桥，绿色为自行车道。用「慢行」的试走功能检查连通。'],parking:['停车','P 表示公共场库，数字是已用／总位；红色已满，灰色未接通。小圆点是路侧位，蓝色队尾表示等待停车。'],connections:['对外连接','公路、铁路、港口和航空的城市外接点；铁路必须铺轨连到边界。'],resources:['自然资源','选特别分区类型后查看相应资源。'],districts:['特别分区','显示特别区边界及其用途。'],routes:['铁路、水运和航线','可查看有效线路和已建轨道、车辆段。'],none:['实景','鸟瞰地形、建筑、人车与道路。'],traffic:['道路交通','橙线：该方向正在排队。紫线：队尾堵住上游入口。用查阅工具点击道路查看停在哪、为什么。'],transit:['公共交通','青色标出有效公交线路；断线不发车。'],elevation:['高程／隧道','高架、桥梁与地下通道按高程显色。'],zones:['土地用途','住区、商业、办公与工业分色。'],land:['建设潜力','有道路、基础设施和服务的地块更容易升高密度。'],fire:['消防覆盖','由消防站经路网抵达；互不连通的道路不会跨河覆盖。'],police:['警务覆盖','由警务设施经道路提供。'],water:['供水覆盖','供水设施经道路计算覆盖；本版没有独立管线。'],power:['电力覆盖','电力设施经道路计算覆盖；本版没有独立电网。']};
 function civicTypes(){return C.SERVICE_TYPES||C.SERVICES||{}}
 function serviceKeys(){let v=civicTypes();return Array.isArray(v)?v.map(x=>typeof x==='string'?x:x.id||x.type):Object.keys(v).length?Object.keys(v):['fire','police','water','power'];}
 for(let k of serviceKeys())if(!layers[k])layers[k]=[(serviceNames[k]||k)+'覆盖','沿可达道路计算服务覆盖，地块得分可用查阅工具查看。'];
@@ -227,14 +323,14 @@ layers.power[1]='金线是电网。异种线路不串联，断开后影响实际
 const layerGroups={
  '总览与规划':['progress','industry','earth','none','zones','districts','elevation','resources'],
  '出行与对外连接':['serviceOps','traffic','transit','routes','parking','active','connections'],
- '水电与环境':['gridLife','water','power','sewage','waste','pollution','noise'],
+ '水电与环境':['gridLife','water','power','sewage','waste','soil','pollution','noise'],
  '市政与生活':['works','campuses','parks','wellbeing','social','labor','care','justice','schoolAccess','incidents','services','fire','police','health','education','clinic','school','park','library','plaza','logistics']
 };
 const grouped=new Set();
 function layerOptions(keys){return keys.filter(k=>Object.hasOwn(layers,k)&&!grouped.has(k)).map(k=>{grouped.add(k);return '<option value="'+k+'">'+layers[k][0]+'</option>';}).join('');}
 $('layer').innerHTML=Object.entries(layerGroups).map(([name,keys])=>{const x=layerOptions(keys);return x?'<optgroup label="'+name+'">'+x+'</optgroup>':'';}).join('')+
  (Object.keys(layers).some(k=>!grouped.has(k))?'<optgroup label="其他服务">'+layerOptions(Object.keys(layers))+'</optgroup>':'');
-let commuteModel=null,commuteMap=null,commuteLast=[],commuteId=0,commuteSchedule=new Map(),commuteDirect=new Map(),commutePairs=new Map(),commuteHistory=new Map();
+let commuteModel=null,commuteMap=null,commuteInputs=null,serviceBase=null,commuteLast=[],commuteId=0,commuteSchedule=new Map(),commuteDirect=new Map(),commutePairs=new Map(),commuteHistory=new Map();
 const justiceStage={investigation:"调查中",court:"等待审理",transfer:"等待转送"};
 let effective=null,careSnapshot=null,justiceCaseCost=0,justiceSnapshot=null,civicEventLoss=0,eventRisk=null,batch=null,buildDepth=0;
 // Compare two non-scenery layers without changing the saved default.
@@ -259,6 +355,9 @@ function setLayer(k){
   recentLayers.unshift(k);recentLayers.splice(2);
  }
  layer=k;paintLayerTools();$('layer').value=k;$('legend').textContent=layers[k][1];$('flow-panel').hidden=!['traffic','parking'].includes(k);if(metrics.graph)paintCoverage();$('commute-panel').hidden=k!=='transit';if(k==='transit'){commuteFill();renderCommute();}if(k==='incidents')renderCivicEvents();$('education-panel').hidden=k!=='schoolAccess';if(k==='schoolAccess')renderEducation();$('justice-panel').hidden=k!=='justice';if(k==='justice')renderJustice();$('care-panel').hidden=k!=='care';if(k==='care')renderCare();$('labor-panel').hidden=k!=='labor';if(k==='labor')renderLabor();$('service-ops').hidden=k!=='serviceOps';if(k==='serviceOps'){fillServiceOps();renderServiceOps();}if(k==='earth')renderEarthInfo();$('earth-panel').hidden=k!=='earth';$('industry-panel').hidden=k!=='industry';if(k==='industry')renderIndustry();$('social-panel').hidden=k!=='social';if(k==='social')renderSocial();$('progress-panel').hidden=k!=='progress';if(k==='progress')renderProgress();$('wellbeing-panel').hidden=k!=='wellbeing';if(k==='wellbeing')renderWellbeing();}
+const admissionStage=$('admission-stage'),admissionMode=$('admission-mode'),admissionBottleneck=$('admission-bottleneck');
+for(const [key,v] of Object.entries(Q.TYPES))admissionStage.add(new Option(v.name,key));
+for(const [key,v] of Object.entries(Q.ADMISSION))admissionMode.add(new Option(v.name,key));
 $('layer').onchange=e=>setLayer(e.target.value);setLayer(Object.hasOwn(layers,prefs.overlay)?prefs.overlay:'none');
 function lines(entries){return entries.map(([k,v])=>'<div class="line"><span>'+k+'</span><span>'+v+'</span></div>').join('');}
 function stats(){
@@ -298,8 +397,8 @@ function transitOpts(net=effective||city.network){
  return {water:N.water,isBuildable:onLand,width:1200,height:800,mapId,centerline:N.river,river:N.river,roadAccess:(p,r)=>proof(p,r).ok,roadEvidence:proof};
 }
 function districtOpts(net=effective||city.network){const stations=city.transit.stations;return {...transitOpts(net),transit:city.transit,waterAt:p=>U.isManaged(city.utilities,'water')?U.at(utilityMetrics,'water',p):1,powerAt:p=>U.isManaged(city.utilities,'power')?U.at(utilityMetrics,'power',p):1,roadAccess:(p,r)=>hasRoad(p,Math.min(76,Number(r)||58),net),seaports:stations.filter(s=>s.type==='cargoPort'||s.type==='ferryTerminal'),airports:stations.filter(s=>s.type==='airport'||s.type==='cargoAirport')};}
-let turnNode=null,turnEnter=null;
-function showTools(){const v=withBuildCity(()=>showToolsWork());renderEditActions();return v;}
+let turnNode=null,turnEnter=null,movingService=null;
+function showTools(){const v=withBuildCity(()=>showToolsWork());renderEditActions();paintQuickBuild();return v;}
 function showToolsWork(){
  $('tools').querySelectorAll('button').forEach(b=>{b.classList.toggle('active',b.dataset.tool===tool);b.setAttribute('aria-pressed',b.dataset.tool===tool);});
  let s='';
@@ -308,28 +407,33 @@ function showToolsWork(){
   if(!dedicated)opts.bus=false;
   s=htmlSel('profile','道路断面',Object.fromEntries(Object.entries(N.profiles).map(([k,v])=>[k,v.name])))+checkbox('oneway','单向通行：起点 → 终点')+(tool==='upgrade'&&opts.oneway?checkbox('flip','单行方向反转'):'' )+(dedicated?checkbox('bus','预留 '+dedicated+' 条公交专用车道'):'<p class="help">公交专用道需在同一方向保留普通车道；可改用单向或更宽的普通道路。</p>');
  }
- if(tool==='road')s+=htmlSel('shape','铺设方式',{line:'任意角度直线',curve:'自由曲线（控制点）'})+(opts.shape==='line'?htmlSel('roadBearing','直线方向',{free:'任意角度',diag:'每 45° 对齐',ortho:'每 90° 对齐'}):'')+'<div class="row">'+value('startZ','起点高程 m',-70,70)+value('endZ','终点高程 m',-70,70)+'</div>'+checkbox('snap','吸附到同层路口／路段')+'<div class="row"><button id="ground">地面</button><button id="bridge">桥 +18 m</button><button id="tunnel">隧道 −16 m</button><button id="grade">上坡 0→18</button></div>';
- if(tool==='frontage')s=htmlSel('frontageMode','选择方式',{route:'两点自动沿路',waypoints:'经指定街道（多点）',region:'框选区域内街道'})+htmlSel('zone','用地',labels)+htmlSel('density','容许密度',{1:'低密 · 低层',2:'中密 · 多层',3:'高密 · 塔楼'})+(tool==='frontage'?value('depth','纵深 m',18,72)+htmlSel('side',opts.frontageMode==='region'?'相对于道路铺设方向':'相对于画线前进方向',{both:'双侧',left:'左侧',right:'右侧'}):'');
+ if(tool==='road')s+=htmlSel('shape','铺设方式',{line:'任意角度直线',curve:'自由曲线（控制点）',switchback:'多点山路（分段标高）'})+(opts.shape==='line'?htmlSel('roadBearing','直线方向',{free:'任意角度',diag:'每 45° 对齐',ortho:'每 90° 对齐'}):'')+'<div class="row">'+value('startZ','起点高程 m',-70,70)+value('endZ',opts.shape==='switchback'?'下一个点高程 m':'终点高程 m',-70,70)+'</div>'+checkbox('snap','吸附到同层路口／路段')+'<div class="row"><button id="ground">地面</button><button id="bridge">桥 +18 m</button><button id="tunnel">隧道 −16 m</button><button id="grade">上坡 0→18</button></div>';
+ if(tool==='roadSection')s='<p id="road-section-summary" class="help" role="status"></p><label class="field">距原起点的沿路里程 m<input id="road-section-distance" type="number" step="any" min="0" required></label><div class="row"><button type="button" id="road-section-review">审核道路分段</button><button type="button" id="road-section-reset">清除选择</button></div>';
+ if(tool==='frontage')s=htmlSel('frontageMode','选择方式',{route:'两点自动沿路',waypoints:'经指定街道（多点）',region:'框选区域内街道',rezone:'改划未开发地块'})+htmlSel('zone','用地',labels)+htmlSel('density','容许密度',{1:'低密 · 低层',2:'中密 · 多层',3:'高密 · 塔楼'})+(opts.frontageMode!=='rezone'?value('depth','纵深 m',18,72)+htmlSel('side',opts.frontageMode==='region'?'相对于道路铺设方向':'相对于画线前进方向',{both:'双侧',left:'左侧',right:'右侧'}):'');
  if(tool==='active'){
-  s=htmlSel('activeAction','慢行操作',{build:'建设慢行设施',walk:'试走步行',bike:'试走骑行'});
+  s=htmlSel('activeAction','慢行操作',{build:'建设慢行设施',walk:'试走步行',stepFree:'无台阶通行对比',bike:'试走骑行',bikeCommute:'骑行通勤评估（往返）'});
   if(opts.activeAction==='build')s+=htmlSel('activeType','设施种类',Object.fromEntries(Object.entries(A.TYPES).map(([k,v])=>[k,v.name])))+
-   (opts.activeType==='bridge'?htmlSel('activeApproach','接入方式',{stairs:'楼梯过街天桥',ramp:'长坡道步行桥（可跨水）'})+value('activeHeight','桥面高程（米）',6,24):'');
+   (opts.activeType==='bridge'?htmlSel('activeApproach','接入方式',{stairs:'楼梯过街天桥',ramp:'普通坡道步行桥（可跨水）',stepFree:'无台阶长坡桥（最大纵坡 1:12）'})+value('activeHeight','桥面高程（米）',6,24):'');
  }
  if(tool==='parking'){
   const variants=Object.fromEntries(Object.entries(P.LOTS).map(([k,v])=>[k,v.label+' · '+v.slots+' 位']));
-  s=htmlSel('parkingMode','停车设施操作',{build:'新建停车场／车库',price:'调整已建设施收费'});
+  s=htmlSel('parkingMode','停车设施操作',{build:'新建停车场／车库',price:'调整已建设施收费',reserve:'安排换乘专用位'});
   if(opts.parkingMode==='build')s+=htmlSel('parkingType','设施规格',variants);
-  s+=value('parkingFee','停车每次收费 ¥',0,12);
+  if(opts.parkingMode==='reserve'){
+   s+=htmlSel('parkingShare','停车位如何分给两类车辆',{shared:'全部共享（默认）','0':'0% 换乘 · 全部普通停车','25':'25% 换乘专用','50':'50% 换乘专用','75':'75% 换乘专用','100':'100% 换乘专用'});
+   s+='<p class="help">点击地图上的停车场可先看位数，再确认。专用位不借给另一类车；会影响下月通勤以及重新计算的实时车辆。不改收费。</p>';
+  }else s+=value('parkingFee','停车每次收费 ¥',0,12);
   if(opts.parkingMode==='build'){const v=P.LOTS[opts.parkingType];s+='<p class="help">造价 ¥'+format.format(v.cost)+' · 养护 ¥'+v.monthly+'／月'+(v.entry?' · 入口间隔 '+v.entry+' 模拟秒':'')+'。收费影响车位选择和出价意愿；抽样收费不直接计入月度财政。</p>';}
  }
  if(tool==='signal'){
-  s=htmlSel('signalAction','信号操作',{switch:'切换信号开关',timing:'自定配时'});
+  s=htmlSel('signalAction','信号操作',{switch:'切换信号开关',timing:'自定配时',busPriority:'公交接近时延长现有绿灯'});
+  if(opts.signalAction==='busPriority')s+=htmlSel('signalPriority','公交优先策略',{on:'启用 · 最多延长 2.4 秒',off:'关闭优先，保留配时'})+'<p class="help">点选已有信号。只在同方向绿灯将尽、公交接近且下游有空位时延长，每次绿灯最多一次；保留全红和冲突检查。可试跑，对其他方向的影响不保证总是减少。</p>';
   if(opts.signalAction==='timing')s+=value('signalEW','东西向时间配额 %',20,80)+value('signalCycle','全周期（秒）',12,80)+value('signalOffset','相位提前（秒）',-80,80);
  }
  if(tool==='gridLife'){
   const d=GR.TYPES[opts.gridAsset];s=htmlSel('gridAsset','水电设施',listOptions(GR.TYPES))+'<p class="help">造价 ¥'+format.format(d.cost)+' · 养护 ¥'+format.format(d.monthly)+'／月</p>';
  }
- if(tool==='utility')s=htmlSel('utilityType','线路类型',{water:'供水管网',power:'输配电网'})+checkbox('utilitySnap','吸附同类线路')+'<p class="help">首段实际建设会启用该类型独立供给；先检查旧有主线。</p>';
+ if(tool==='utility')s=htmlSel('utilityType','线路类型',{water:'供水管网',power:'输配电网'})+htmlSel('utilityShape','线路画法',{straight:'两点直线',waypoints:'手动拐点'})+checkbox('utilitySnap','吸附同类线路')+'<p class="help">首段实际建设会启用该类型独立供给；先检查旧有主线。</p>';
  if(tool==='station')s=htmlSel('stationType','枢纽与配套',listOptions(T.FACILITIES))+'<p class="help">造价 ¥'+format.format(T.FACILITIES[opts.stationType].cost)+' · 月费 ¥'+format.format(T.FACILITIES[opts.stationType].monthly)+'</p>';
  if(tool==='track')s=htmlSel('trackMode','轨道类别',listOptions(Object.fromEntries(Object.entries(T.MODES).filter(([,m])=>m.track))))+(opts.trackMode==='metro'?'<p class="help">地下标准标高 −12 m</p>':'<div class="row">'+value('trackStart','起点高程 m',0,50)+value('trackEnd','终点高程 m',0,50)+'</div>');
  if(tool==='line')s=htmlSel('transitMode','运输方式',listOptions(T.MODES));
@@ -374,22 +478,51 @@ function showToolsWork(){
   s=htmlSel('schoolType','学校种类',listOptions(Q.TYPES))+value('schoolFunding','初始运营经费 %',0,100)+
    '<p class="help">'+q.capacity+' 个标准学位 · 积满 '+q.duration+' 个游戏月完成学段 · 最大步行 '+q.range+' m · 造价 ¥'+format.format(q.cost)+'</p>';
  }
+ if(tool==='serviceMove'){
+  const site=city.civic.services.find(x=>x.id===movingService);
+  s=site?'<p class="help">正在迁移 '+clean(C.SERVICES[site.type].name)+' '+clean(site.id)+'。点地图选新址，审核后才迁移。</p>':'<p class="help">原设施不在当前城市或蓝图内。</p>';
+  s+='<div class="row"><button id="service-move-source" type="button"'+(site?'':' disabled')+'>回到原址</button><button id="service-move-cancel" type="button">退出迁移</button></div>';
+ }
  if(tool==='service')s=htmlSel('service','服务种类',Object.fromEntries(serviceKeys().map(k=>[k,serviceNames[k]||k])))+'<label class="field">运营预算 %<input type="number" id="service-budget" min="25" max="150" step="5" value="'+(city.civic.budgets?.[opts.service]??100)+'"></label>';
  $('options').innerHTML=s;const locked=featureFor(tool).map(key=>G.checkFeature(city.progression,key)).find(q=>!q.ok);$('tool-help').textContent=(help[tool]||'')+(locked?' '+locked.reason:'');
- $('options').querySelectorAll('select,input').forEach(el=>el.addEventListener('change',()=>{if(el.id==='service-budget'){if(batch){showTools();return notify('经营预算不属于施工蓝图，请先完成当前批次',true);}CH.clear(constructionHistory,'已修改公共服务预算');renderEditActions();C.setBudget(city.civic,opts.service,+el.value);refresh();save();return}opts[el.id]=el.type==='checkbox'?el.checked:el.type==='number'?N.clamp(+el.value,+el.min,+el.max):el.value;if(el.id==='service'){showTools();setLayer(opts.service)}
+ if($('service-move-cancel'))$('service-move-cancel').onclick=()=>leaveServiceMove();
+ if($('service-move-source'))$('service-move-source').onclick=()=>withBuildCity(()=>{
+  const q=city.civic.services.find(x=>x.id===movingService);if(q)focusView(q.x,q.y,1.25);
+ });
+ $('options').querySelectorAll('select,input').forEach(el=>el.addEventListener('change',()=>{if(el.id==='road-section-distance'){if(el.value!==''&&el.valueAsNumber>=0&&Number.isFinite(el.valueAsNumber))withBuildCity(()=>roadSectionSet(el.valueAsNumber));return;}if(el.id==='service-budget'){if(batch){showTools();return notify('经营预算不属于施工蓝图，请先完成当前批次',true);}CH.clear(constructionHistory,'已修改公共服务预算');renderEditActions();C.setBudget(city.civic,opts.service,+el.value);refresh();save();return}opts[el.id]=el.type==='checkbox'?el.checked:el.type==='number'?N.clamp(+el.value,+el.min,+el.max):el.value;if(el.id==='service'){showTools();setLayer(opts.service)}
  if(el.id==='profile'||el.id==='oneway'||el.id==='signalAction'||el.id==='parkingMode'||el.id==='parkingType'){showTools();hintDraft();$(el.id)?.focus({preventScroll:true});}
  if(['industryKind','socialType','gridAsset'].includes(el.id))showTools();
  if(['parkDistrict','parkMode','parkPath','parkAsset','campusDistrict','campusAsset'].includes(el.id)){draft=[];showTools();hintDraft();}
  if(el.id==='earthMode'){showTools();$(el.id)?.focus({preventScroll:true});}
  if(el.id==='frontageMode'){draft=[];strokeHistory=[];showTools();hintDraft();$('frontageMode')?.focus({preventScroll:true});}
  if(['schoolType','justiceType','careType'].includes(el.id)){showTools();$(el.id)?.focus({preventScroll:true});}
- if(['activeAction','activeType'].includes(el.id)){draft=[];activeResult=null;showTools();}
+ if(['activeAction','activeType'].includes(el.id)){draft=[];activeResult=null;bikeProof=null;accessProof=null;activeProbe=null;showTools();}
  if(el.id==='shape'){draft=[];strokeHistory=[];showTools();hintDraft();$('shape')?.focus({preventScroll:true});}
- if(el.id==='startZ'){draft=[];hintDraft();}
+ if(el.id==='utilityShape'){draft=[];showTools();$('utilityShape')?.focus({preventScroll:true});}
+ if(el.id==='startZ'&&!usingSwitchback()){draft=[];hintDraft();}
  if(['stationType','trackMode','transitMode','utilityType','districtType'].includes(el.id)){draft=[];showTools();if(el.id==='utilityType')setLayer(opts.utilityType);if(el.id==='districtType')setLayer('resources');}
  updatePreview();}));
- for(let [id,a,b] of [['ground',0,0],['bridge',18,18],['tunnel',-16,-16],['grade',0,18]])if($(id))$(id).onclick=()=>{opts.startZ=a;opts.endZ=b;draft=[];showTools();updatePreview()};
+ if($('road-section-distance')){
+  $('road-section-review').onclick=()=>withBuildCity(roadSectionReview);
+  $('road-section-reset').onclick=()=>{draft=[];strokeHistory=[];withBuildCity(roadSectionPaint);updatePreview();renderEditActions();};
+  withBuildCity(roadSectionPaint);
+ }
+ for(let [id,a,b] of [['ground',0,0],['bridge',18,18],['tunnel',-16,-16],['grade',0,18]])if($(id))$(id).onclick=()=>{opts.startZ=a;opts.endZ=b;if(!usingSwitchback())draft=[];showTools();updatePreview()};
  $('actions').innerHTML=(['bus','frontage','polygon','line','district'].includes(tool)||tool==='parkLife'&&opts.parkMode==='path')?'<button id="finish">完成'+toolNames[tool]+'</button><button id="undo">撤回最后一点</button>':'';
+ if(usingSwitchback()){
+  $('actions').innerHTML='<p id="switchback-summary" class="help" role="status"></p><ol id="switchback-legs"></ol><label class="field">已放道路点<select id="switchback-node"></select></label><label class="field">编辑该点标高 m<input id="switchback-height" type="number" min="-70" max="70" step="any" required></label><div class="row"><button type="button" id="switchback-height-apply">更改此点标高</button><button type="button" id="switchback-undo">撤回最后一点</button><button type="button" id="switchback-review">审核整条山路</button></div>';
+  $('switchback-node').onchange=e=>{switchPointIndex=+e.currentTarget.value;$('switchback-height').value=draft[switchPointIndex]?.z??0;};
+  $('switchback-height-apply').onclick=()=>withBuildCity(()=>{
+   const p=draft[switchPointIndex],v=$('switchback-height');if(pending||!requireFullRoadView()||!p||!v.reportValidity())return;
+   if(Math.abs(p.z-v.valueAsNumber)<1e-7)return;
+   draft[switchPointIndex]=roadSwitch.reheight(p,v.valueAsNumber);strokeHistory=[];updatePreview();
+   notify('标高已改，原平面位置不变；重新挑选可再次吸附。');
+  });
+  $('switchback-undo').onclick=()=>{if(requireFullRoadView())strokeUndo(false);};
+  $('switchback-review').onclick=()=>withBuildCity(switchbackReview);
+  withBuildCity(paintSwitchback);
+ }
+ if(utilityWaypoints())$('actions').innerHTML='<button type="button" id="finish">审核整条线路</button><button type="button" id="undo">撤回最后一点</button><p class="help" id="utility-draft-summary" role="status"></p>';
  if(batch&&$('service-budget'))$('service-budget').disabled=true;
  if(tool==='line'){
   const list=T.stopOptions(city.transit,opts.transitMode,transitOpts());
@@ -408,6 +541,16 @@ function showToolsWork(){
   tr.network.buses=tr.network.buses.filter(b=>b.id!==line.id);
   beginPlan(tr,{ok:true},{points,kind:'erase'},'撤除公交 '+line.id,'bus','取消线路后不再收取运营费');
  }));}
+ if(tool==='active'&&opts.activeAction==='bikeCommute'){
+  $('actions').innerHTML='<div class="row" aria-label="骑行通勤方向"><button type="button" id="bike-there">显示去程</button><button type="button" id="bike-back">显示返程</button></div><p id="bike-proof" class="help" role="status"></p>';
+  for(const direction of ['there','back'])$('bike-'+direction).onclick=()=>{bikeDirection=direction;showBikeProof();updatePreview();};
+  showBikeProof();
+ }
+ if(tool==='active'&&opts.activeAction==='stepFree'){
+  $('actions').innerHTML='<div class="row" aria-label="无台阶路线对比"><button type="button" id="active-ordinary">常规路线</button><button type="button" id="active-stepFree">无台阶路线</button></div><p id="access-proof" class="help" role="status"></p>';
+  for(const key of ['ordinary','stepFree'])$('active-'+key).onclick=()=>setAccessProbe(key);
+  showAccessProof();
+ }
  if(tool==='junction')renderTurnEditor();
  if(tool==='upgrade'&&pinnedRoadUpgrade){
   const target=city.network.edges.find(e=>e.id===pinnedRoadUpgrade);
@@ -418,6 +561,13 @@ function showToolsWork(){
    go.onclick=()=>withBuildCity(()=>{const current=city.network.edges.find(e=>e.id===pinnedRoadUpgrade);if(current)upgradeRoad(current);});
    $('actions').append(p,go);
   }
+ }
+ if(tool==='crossing'){
+  $('actions').innerHTML='<p id="crossing-status" class="help" role="status"></p><label class="field">交会路对<select id="crossing-pair"></select></label><svg id="crossing-section-svg" role="img" aria-label="道路竖向示意" viewBox="0 0 290 122" hidden></svg><p id="crossing-readout" class="help"></p><div class="row"><button type="button" id="crossing-locate">定位交会</button><button type="button" id="crossing-reset">清除测点</button></div>';
+  $('crossing-pair').onchange=e=>{crossingPair=e.currentTarget.value;updatePreview();};
+  $('crossing-locate').onclick=()=>withBuildCity(()=>{const row=showCrossingData();if(row){focusView(row.point.x,row.point.y,1.42);updatePreview();}});
+  $('crossing-reset').onclick=()=>{crossingFocus=null;crossingPair=null;updatePreview();};
+  showCrossingData();
  }
  if(tool==='survey'){
   $('actions').innerHTML='<p id="survey-report" class="help" role="status"></p><div class="row"><button type="button" id="survey-locate">定位最大坡度</button><button type="button" id="survey-reset">重新测量</button></div>';
@@ -434,9 +584,9 @@ function showToolsWork(){
   $('drive-back').onclick=()=>{driveProbe.direction='back';updatePreview();};
   $('drive-reset').onclick=()=>{driveProbe={ids:[],direction:'there'};updatePreview();};
  }
- if($('finish')){$('finish').onclick=finish;$('undo').onclick=()=>{if(tool==='frontage')strokeUndo(false);else{draft.pop();updatePreview();hintDraft();}};if(tool==='frontage')hintDraft();}
+ if($('finish')){$('finish').onclick=finish;$('undo').onclick=()=>{if(tool==='frontage')strokeUndo(false);else{draft.pop();updatePreview();hintDraft();}};if(tool==='frontage'||utilityWaypoints())hintDraft();}
 }
-$('tools').onclick=e=>{let b=e.target.closest('[data-tool]');if(!b)return;if(b.dataset.tool!==tool){tool=b.dataset.tool;pinnedRoadUpgrade=null;strokeHistory=[];draft=[];selected={};turnNode=null;turnEnter=null;turnPreview=null;if(tool==='bus')setLayer('transit');if(tool==='line'||tool==='track'||tool==='station')setLayer('routes');if(tool==='utility')setLayer(opts.utilityType);if(tool==='district')setLayer('resources');if(tool==='signal'||tool==='junction'||tool==='driveReview')setLayer('traffic');if(tool==='survey'){surveyPoints=[];setLayer('earth');}if(tool==='driveReview')driveProbe={ids:[],direction:'there'};if(tool==='parking')setLayer('parking');if(tool==='active'){activeResult=null;setLayer('active');}if(tool==='service')setLayer(opts.service);if(tool==='schoolBuild')setLayer('schoolAccess');if(tool==='justiceBuild')setLayer('justice');if(tool==='careBuild')setLayer('care');if(tool==='taxiDepot')setLayer('serviceOps');if(tool==='earth')setLayer('earth');if(tool==='industry')setLayer('industry');if(tool==='social')setLayer('social');if(tool==='landTitle')setLayer('progress');if(tool==='polygon'||tool==='frontage')setLayer('zones');showTools();updatePreview()}};
+$('tools').onclick=e=>{let b=e.target.closest('[data-tool]');if(!b||!requireFullRoadView())return;if(b.dataset.tool!==tool){tool=b.dataset.tool;pinnedRoadUpgrade=null;strokeHistory=[];draft=[];selected={};turnNode=null;turnEnter=null;turnPreview=null;if(tool==='bus')setLayer('transit');if(tool==='line'||tool==='track'||tool==='station')setLayer('routes');if(tool==='utility')setLayer(opts.utilityType);if(tool==='district')setLayer('resources');if(tool==='signal'||tool==='junction'||tool==='driveReview')setLayer('traffic');if(tool==='crossing'){crossingFocus=null;crossingPair=null;}if(tool==='survey'){surveyPoints=[];setLayer('earth');}if(tool==='driveReview')driveProbe={ids:[],direction:'there'};if(tool==='parking')setLayer('parking');if(tool==='active'){activeResult=null;bikeProof=null;accessProof=null;setLayer('active');}if(tool==='service')setLayer(opts.service);if(tool==='schoolBuild')setLayer('schoolAccess');if(tool==='justiceBuild')setLayer('justice');if(tool==='careBuild')setLayer('care');if(tool==='taxiDepot')setLayer('serviceOps');if(tool==='earth')setLayer('earth');if(tool==='industry')setLayer('industry');if(tool==='social')setLayer('social');if(tool==='landTitle')setLayer('progress');if(tool==='polygon'||tool==='frontage')setLayer('zones');showTools();updatePreview()}};
 const turnPoint=(e,n)=>{
  const f=Math.min(.45,(16+N.crossSection(e).width*.24)/Math.max(e.len,1));
  return N.sample(e.pts,e.a===n.id?f:1-f);
@@ -492,9 +642,17 @@ function joinStop(s){if(!s)return notify('请选择站点',true);if(draft.some(p
 function hintDraft(){
  const n=draft.length,$h=$('tool-help');let details=help[tool]||'';
  if(tool==='frontage'){
-  details=opts.frontageMode==='waypoints'?'按顺序点选 2–12 个沿街位置，指定途经街道；点「完成」打开施工确认。':opts.frontageMode==='region'?'点选矩形对角，只为框内的现有地面街道划地。':'点选起点和终点，系统自动沿连通街道规划。';
+  details=opts.frontageMode==='rezone'?'点选矩形两角，按地块中心选择。只改划未开发的临街地块；改变用途按新用途正常划地费计价，只改密度免费。':opts.frontageMode==='waypoints'?'按顺序点选 2–12 个沿街位置，指定途经街道；点「完成」打开施工确认。':opts.frontageMode==='region'?'点选矩形对角，只为框内的现有地面街道划地。':'点选起点和终点，系统自动沿连通街道规划。';
   if($('finish'))$('finish').disabled=!!pending||n<2;
   if($('undo'))$('undo').disabled=!!pending||!n;
+ }
+ if(usingSwitchback())details='依次点地图放下转折点。每点可独立调整标高（相对地面）；拖动地图不会落点。看分段纵坡后一次审核，不会提前扣款。';
+ if(utilityWaypoints()){
+  details='依次点选起点和拐点（最多 '+UTILITY_WAYPOINT_LIMIT+' 点）。点「审核整条线路」才生成蓝图；折线按整条计一次基础费。';
+  const q=n>=2?utilityDraft(draft):null, summary=$('utility-draft-summary');
+  if($('finish'))$('finish').disabled=!!pending||!q?.ok;
+  if($('undo'))$('undo').disabled=!!pending||!n;
+  if(summary)summary.textContent=q?.ok?'已落点报价 ¥'+format.format(q.cost)+' · '+q.info:q?.reason||'至少选择两点；不扣款。';
  }
  $h.textContent=details+(n?' 已选 '+n+' 点。':'');
 }
@@ -503,14 +661,21 @@ const roadsAt=()=>getRoads();
 let flowMode='auto',flowClock=0,flowKey='';
 let trafficStats={cross:0,unserved:0};let grant=0,edgeFlows={},comparison=null,incident={},activeRoads=[],roadIdentity=null,roadClosure='';
 function applyIncident(){
- incident=map.rain?CityEvents.status(city):{phase:'normal',name:'区域运输',detail:'青岭走廊不受周期汛期封桥影响；外部铁路的运力更重要。',closed:[]};if(scenarioOverride?.kind==='road')incident={...incident,closed:[...new Set([...(incident.closed||[]),scenarioOverride.id])]};const blocked=new Set(incident.closed||[]);
+ incident=map.rain?CityEvents.status(city):{phase:'normal',name:'区域运输',detail:mapId==='basin'?'镜湖是内陆闭水湖。对外通道走公路、铁路与空域；湖上只能通本地航线。':'此地图不受周期汛期封桥影响；外部铁路的运力更重要。',closed:[]};if(scenarioOverride?.kind==='road')incident={...incident,closed:[...new Set([...(incident.closed||[]),scenarioOverride.id])]};if(city.roadWorkWindow&&(city.roadWorkWindow.until===city.month+1||city.roadWorkWindow.until===city.month)){
+  const edge=city.roadWorkWindow.edge;
+  incident={...incident,roadwork:edge,otherClosures:incident.closed,closed:[...new Set([...(incident.closed||[]),edge])],detail:incident.detail+' · '+edge+' 施工封闭，次月结算后自动开放。'};
+ }
+ const blocked=new Set(incident.closed||[]);
  const n=city.network, closure=JSON.stringify([incident.closed||[],city.publicWorks.revision]);
  if(roadIdentity===n&&closure===roadClosure)return;
  roadIdentity=n;roadClosure=closure;
- const source=blocked.size?{...n,edges:n.edges.filter(e=>!blocked.has(e.id))}:n;
- effective=PW.applyNetwork(city.publicWorks,source);
- if(blocked.size||effective!==n){effective={...effective,buses:n.buses.map(b=>({...b}))};N.rebuildBuses(effective);}
+ effective=operatingNetwork(n,blocked);
  activeRoads=N.mapRoads(effective);
+}
+function operatingNetwork(n,blocked){
+ const source=blocked.size?{...n,edges:n.edges.filter(e=>!blocked.has(e.id))}:n,actual=PW.applyNetwork(city.publicWorks,source);
+ if(!blocked.size&&actual===n)return n;
+ const rebuilt={...actual,buses:n.buses.map(b=>({...b}))};N.rebuildBuses(rebuilt);return rebuilt;
 }
 function buildTraffic(){
  const n=effective||city.network,g=N.graph(n,'car',load),walk=N.graph(n,'walk'),byId=new Map(n.edges.map(e=>[e.id,e])),nodes=new Map(n.nodes.map(x=>[x.id,x]));
@@ -526,7 +691,8 @@ function buildTraffic(){
  const urbanDemand=new Map(),pairs=new Map(),walkPairs=new Map(),bt=new Map(),l=city.civic.lots;
  const modeNode=lot=>{const direct=byId.get(metrics.lots?.[lot.id]?.roadId);if(direct)return N.dist(nodes.get(direct.a),lot)<N.dist(nodes.get(direct.b),lot)?direct.a:direct.b;const hit=N.snap(n,{x:lot.x,y:lot.y,z:0},110,true);if(hit?.node)return hit.node;if(hit?.edge){let e=byId.get(hit.edge);if(!e)return null;return N.dist(nodes.get(e.a),lot)<N.dist(nodes.get(e.b),lot)?e.a:e.b;}return null;};
  const home=l.filter(x=>x.type==='residential'&&x.level>0).map(l=>({l,node:modeNode(l)}));
- const sites=l.filter(x=>x.type!=='residential'&&x.level>0).map(l=>({l,node:modeNode(l),left:Math.max(1,Math.round(l.occupants||metrics.lots?.[l.id]?.capacity||1))})).filter(x=>x.node);
+ const developedJobs=l.filter(x=>x.type!=='residential'&&x.level>0).map(l=>({l,node:modeNode(l),left:Math.max(1,Math.round(l.occupants||metrics.lots?.[l.id]?.capacity||1))}));
+ const sites=developedJobs.filter(x=>x.node);
  const pools=new Map();for(const job of sites){if(!pools.has(job.node))pools.set(job.node,[]);pools.get(job.node).push(job);}
  const trees=new Map(),buses=n.buses.filter(x=>!x.broken&&x.path.length);
  const busGraph=N.graph(n,'bus'),busDepots=city.transit.stations.filter(s=>s.type==='busDepot'&&hasRoad(s,55,n)).map(s=>n.nodes.filter(a=>N.dist(a,s)<100).sort((a,b)=>N.dist(a,s)-N.dist(b,s))[0]).filter(Boolean);
@@ -556,20 +722,51 @@ function buildTraffic(){
  }
  const employment=L.report(city.labor),workUnits=[],bookedModes=city.workMobility?.month===employment.month&&employment.month>0;
  if(employment.month){
-  const homeBy=new Map(home.map(r=>[String(r.l.id),r])),workBy=new Map(sites.map(r=>[String(r.l.id),r])),groups=new Map();
+  const homeBy=new Map(home.map(r=>[String(r.l.id),r])),workBy=new Map(developedJobs.map(r=>[String(r.l.id),r])),groups=new Map();
   for(const q of employment.assignments){
-   const key=JSON.stringify([q.home,q.work,q.mode,q.parking?.site,q.outbound?.legs,q.returnTrip?.legs,q.parking?.driveOut?.path,q.parking?.driveBack?.path]);let entry=groups.get(key);
+   const key=JSON.stringify([q.home,q.work,q.mode,q.parking?.site,q.bikeRail?.station,q.outbound?.legs,q.returnTrip?.legs,q.parking?.driveOut?.path,q.parking?.driveBack?.path]);let entry=groups.get(key);
    if(!entry){const h=homeBy.get(q.home),dst=workBy.get(q.work);if(!h||!dst)continue;entry={...h,dst,mode:q.mode,assignment:q,total:0};groups.set(key,entry);}
    entry.total+=q.count;
   }
   for(const q of groups.values())workUnits.push(q);
   trafficStats.unserved=employment.totals.unemployed;
  }else for(const h of home)workUnits.push({...h,total:Math.max(1,Math.round((h.l.occupants||1)*.56))});
+ const cyclePairs=new Map();bookedBikes=[];
  for(let {l:from,node:a,total,dst:assigned,mode:assignedMode,assignment} of workUnits){
-  if(assigned&&['transit','pr'].includes(assignedMode)){
+  if(assigned&&assignedMode==='bike'){
+   const key=JSON.stringify([from.id,assigned.l.id]);
+   if(!cyclePairs.has(key)&&cyclePairs.size<460)cyclePairs.set(key,walkBike?A.assessBike(walkBike,from,assigned.l,{water:N.water,maxSeconds:250}):null);
+   const trip=cyclePairs.get(key);
+   if(trip?.ok){
+    bookedBikes.push({from,to:assigned.l,people:total,trip});
+    trafficStats.cyclists=(trafficStats.cyclists||0)+total;
+    if((from.x<N.river(from.y))!==(assigned.l.x<N.river(assigned.l.y)))trafficStats.cross+=total;
+    for(const dir of [trip.there,trip.back])if(activeTrips.length<36)activeTrips.push({...dir.path,mode:'bike',start:-activeTrips.length*1700});
+    continue;
+   }
+   trafficStats.disrupted=(trafficStats.disrupted||0)+total;
+   const alternative=walkBike&&N.dist(from,assigned.l)<=280?A.route(walkBike,from,assigned.l,'walk',{water:N.water,radius:36}):null;
+   if(alternative?.meters<=335&&A.route(walkBike,assigned.l,from,'walk',{water:N.water,radius:36})?.meters<=335){
+    trafficStats.walkers+=total;
+    if(activeTrips.length<36)activeTrips.push({...alternative,mode:'walk',start:-activeTrips.length*1700});
+    continue;
+   }
+   if(a&&assigned.node&&route(pairs,g,a,assigned.node)!==null&&route(pairs,g,assigned.node,a)!==null)assignedMode='drive';
+   else{trafficStats.unserved+=total;continue;}
+  }
+
+  let bikeAccess=null;
+  if(assigned&&['transit','pr','bikeRail'].includes(assignedMode)){
    const lines=currentLines(),valid=[assignment.outbound,assignment.returnTrip].every(trip=>validBookedTrip(trip,lines));
+   const rack=assignedMode==='bikeRail'&&city.transit.stations.find(s=>s.id===assignment.bikeRail?.station&&bikeStation(s));
+   if(rack&&city.bikeHubs[rack.id]&&walkBike){
+    const key=JSON.stringify([from.id,'rack',rack.id]);
+    if(!cyclePairs.has(key)&&cyclePairs.size<460)cyclePairs.set(key,A.assessBike(walkBike,from,rack,{water:N.water,maxSeconds:250}));
+    bikeAccess=cyclePairs.get(key);
+   }
+   const canCollect=assignedMode!=='bikeRail'||bikeAccess?.ok;
    const access=assignedMode!=='pr'||(city.parking.lots.some(p=>String(p.id)===String(assignment.parking?.site))&&liveRoadPath(assignment.parking?.driveOut)&&liveRoadPath(assignment.parking?.driveBack));
-   if(!valid||!access){
+   if(!valid||!access||!canCollect){
     trafficStats.disrupted=(trafficStats.disrupted||0)+total;
     const b=assigned.node,near=N.dist(from,assigned.l)<=165;
     if(near&&((route(walkPairs,walk,a,b)!==null&&route(walkPairs,walk,b,a)!==null)||(linked(a,b,'walk')&&linked(b,a,'walk'))))assignedMode='walk';
@@ -577,7 +774,11 @@ function buildTraffic(){
     else {trafficStats.unserved+=total;continue;}
    }
   }
-  if(assigned&&['transit','pr'].includes(assignedMode)){
+  if(assigned&&['transit','pr','bikeRail'].includes(assignedMode)){
+   if(assignedMode==='bikeRail'&&bikeAccess?.ok){
+    trafficStats.bikeRailRiders=(trafficStats.bikeRailRiders||0)+total;
+    for(const dir of [bikeAccess.there,bikeAccess.back])if(activeTrips.length<36)activeTrips.push({...dir.path,mode:'bike',start:-activeTrips.length*1700});
+   }
    const rail=assignment.outbound?.legs?.some(v=>/^(rail|metro|tram|ferry):/.test(v.line));
    if(rail)trafficStats.railRiders=(trafficStats.railRiders||0)+total;else trafficStats.busRiders+=total;
    if((from.x<N.river(from.y))!==(assigned.l.x<N.river(assigned.l.y)))trafficStats.cross+=total;
@@ -668,10 +869,11 @@ function buildTraffic(){
 function resetCommute(n,depotLines){
  const parking=P.build(n,city.parking);
  const p={network:n,transitMetrics,parking:city.parking,parkingConfig:parking,isLand:onLand,extraWalking:city.activeTravel.links.length?((g)=>(a,b)=>A.route(g,a,b,'walk'))(A.build(city.activeTravel,n)):null,loads:load,frequency:city.finance.frequency,depotLines};
- const base=CommuteNetwork.create(p);
+ const base=CommuteNetwork.create(p);serviceBase={lines:base.lines,transfers:base.transfers,network:n};
  if(serviceOps&&serviceOwner===city)city.transitService=serviceOps.snapshot();
  serviceOps=makeService(city,base.lines,n,base.transfers);serviceOwner=city;
  serviceOps.resetLive?.();serviceClock=serviceOps.now();
+ commuteInputs=p;
  commuteMap=CommuteNetwork.create({...p,operatingLines:serviceOps.lines()});
  if(layer==='serviceOps'){fillServiceOps();renderServiceOps();}
  commuteLast=[];commuteSchedule=new Map();commuteDirect=new Map();commutePairs=new Map();commuteHistory=new Map();
@@ -686,7 +888,7 @@ function resetCommute(n,depotLines){
   }
   commuteLast.push(r);if(commuteLast.length>18)commuteLast.shift();
  }});
- for(const l of commuteMap.lines)if(!l.busId)commuteSchedule.set(l.id,l.offset||0);
+ for(const l of commuteMap.lines)if(!l.busId)commuteSchedule.set(l.id,l.span&&l.span!=='all'&&Number.isFinite(l.nextDeparture)?Math.max(0,l.nextDeparture-serviceClock):l.offset||0);
 }
 function commuteParked(e){
  if(commuteDirect.has(e.journeyId)){commuteModel?.arrived(e.journeyId,{...e,lastWalk:commuteDirect.get(e.journeyId)});return;}
@@ -734,7 +936,7 @@ function addCommute(){
  if(!mode){$('commute-note').textContent=method==='car'?'没有可用的驾车路线。':'没有找到可用的公交／地铁接驳。先接通停车入口与车站，并开通线路。';return false;}
  const real=mode.mode,id='journey-'+(++commuteId),at=micro.now(),lastWalk=mode.lastWalk||0;
  const path=real==='car'?carPath:mode.pr?.roadPath;
- if((real==='car'||real==='pr')&&(!path?.length||!micro.offer({p:path,parking:true,parkingSite:mode.pr?.site??null,journeyId:id,parkDwell:real==='pr'?300:60}))){
+ if((real==='car'||real==='pr')&&(!path?.length||!micro.offer({p:path,parking:true,parkingSite:mode.pr?.site??null,transferParking:real==='pr',journeyId:id,parkDwell:real==='pr'?300:60}))){
   $('commute-note').textContent='该出行没有可走的驾车路，或样本出行已达上限。';return false;
  }
  if(!commuteModel.submit({id,at,direct:real==='car',pr:real==='pr',walk:mode.walk||mode.pr?.walk||0,lastWalk,legs:mode.legs,patience:290}))return false;
@@ -749,7 +951,7 @@ function commuteTick(){
  for(const l of commuteMap.lines)if(!l.busId){
   let at=commuteSchedule.get(l.id)??0;
   const step=Math.max(9,l.headway||35);
-  while(at<=now){if(at>=commuteModel.now())commuteModel.departure(l.id,at);at+=step;}
+  while(at<=now){if(at>=commuteModel.now()&&S.spanOpen(l.span,serviceClock+at))commuteModel.departure(l.id,at);at+=step;}
   commuteSchedule.set(l.id,at);
  }
  commuteModel.step(now);
@@ -773,14 +975,16 @@ function advanceCommuteObservation(sec){
 $('commute-fast').onclick=()=>advanceCommuteObservation(30);
 function resetFlow(n=effective||city.network,depotLines){
  const descriptors=trips.filter(t=>t.kind!=='walker');
- const key=JSON.stringify([flowMode,city.activeTravel,city.finance.frequency,n.buses.map(b=>[b.id,b.broken,b.stops,b.path]),city.signals,city.transit.lines,city.transit.stations,city.transit.tracks,n.edges.map(e=>[e.id,e.a,e.b,e.len,e.speed,e.lanes,e.oneway,e.bus,e.kind]),n.turns,city.parking,city.transitService?.settings,city.transitService?.taxiDepots,city.progression.unlocked]);
+ const key=JSON.stringify([flowMode,city.activeTravel,city.finance.frequency,n.buses.map(b=>[b.id,b.broken,b.stops,b.path]),city.signals,city.transit.lines,city.transit.stations,city.transit.tracks,n.edges.map(e=>[e.id,e.a,e.b,e.len,e.speed,e.lanes,e.oneway,e.bus,e.kind]),n.turns,city.parking,city.transitService?.settings,city.transitService?.busChargers,city.transitService?.taxiDepots?.map(({id,x,y})=>[id,x,y]),city.progression.unlocked]);
  const same=micro&&flowKey===key;
  if(!same){flowKey=key;resetCommute(n,depotLines);}
  const options=serviceOps?.report().lines||{},byBus=new Set(),activeDescriptors=[];
  for(const t of descriptors){
   if(t.kind!=='bus'||!options[t.busId]){activeDescriptors.push(t);continue;}
   if(byBus.has(t.busId))continue;byBus.add(t.busId);
-  const q=options[t.busId];for(let i=0;i<q.fleet;i++)activeDescriptors.push({...t,tag:'fleet:'+t.busId+':'+i,phase:i/Math.max(1,q.fleet),interval:q.headway,terminal:t.stops[0],terminalDwell:Math.max(0,(q.headway||0)*q.fleet-q.cycle)});
+  const q=options[t.busId],electric=q.vehicle==='electric';
+  for(let i=0;i<q.fleet;i++)activeDescriptors.push({...t,tag:'fleet:'+t.busId+':'+i,phase:i/Math.max(1,q.fleet),interval:q.headway,terminal:t.stops[0],electric,
+   speed:electric?t.speed*q.speedFactor:t.speed,terminalDwell:Math.max(0,(q.headway||0)*q.fleet-q.cycle)+(electric?S.BUS_CHARGER.turnaround:0)});
  }
  if(same){serviceOwner=city;micro.updateDemand(activeDescriptors);return;}
  micro=Traffic.create(n,activeDescriptors,{seed:17,maxVehicles:180,warmupSeconds:5,signal:true,
@@ -820,9 +1024,11 @@ function renderFlow(s){
  ['时段',name],['近 30 秒 · 到达／完成',w.offered+' / '+w.completed+' 辆'],['在路／候入',s.vehicles+' / '+s.backlog+' 辆'],
  ['实时排队',s.queued+' 辆'],['回堵入口',s.spillback+' 个'],['累计换道',s.laneChanges+' 次'],
  ['本轮未入场',s.lostDemand+' 辆'],
+ ...(layer==='traffic'?Object.entries(s.busPriority||{}).filter(([,q])=>q.enabled).slice(0,10).map(([id,q])=>[
+  '公交优先 '+clean(id),'延长 '+q.grants+' 次／'+wellNum(q.extra)+' 秒 · 额外绿灯过公交 '+q.buses+' 辆、其他 '+q.others+' 辆 · 信号等候 '+wellNum(q.wait)+' 车·秒']):[]),
  ...(s.parking?[['停车已占／总数',s.parking.occupied+' / '+s.parking.capacity+' 位'],['满位点／停车队首',s.parking.full+' 处 / '+s.parking.waiting+' 辆'],
   ['已停车／离位',s.parking.served+' / '+s.parking.released+' 辆'],
-  ['停车等候原因','满位 '+s.parking.causes.full+' · 价高 '+s.parking.causes.price+' · 入口排队 '+s.parking.causes.entry+' · 无接点 '+s.parking.causes.unconnected]]:[])
+  ['停车等候原因','满位 '+s.parking.causes.full+' · 价高 '+s.parking.causes.price+' · 入口排队 '+s.parking.causes.entry+' · 无接点 '+s.parking.causes.unconnected+' · 不合泊位用途 '+s.parking.causes.allocation]]:[])
  ]);
 }
 $('flow-mode').onchange=e=>{flowMode=e.target.value;resetFlow();renderFlow(micro.stats());lastSignature='';};
@@ -861,7 +1067,7 @@ function parkOperatingOptions(tr=city){
   const k=p.x+':'+p.y;if(!c.at.has(k))c.at.set(k,!!A.route(c.g,fp(p),fp(p),'walk',{radius:27,water:wet}));
   return c.at.get(k);
  }
- return {land:onLand,water:wet,gateAccess,labor:L.report(tr.labor),accessFor(home,gate){
+ return {land:onLand,water:wet,gateAccess,labor:L.report(tr.labor),dayVisitorOrigins:regional?.dayVisitorOrigins||[],accessFor(home,gate){
   if(N.dist(home,gate)>490)return Infinity;
   const k=[home.x,home.y,gate.x,gate.y].join(':');
   if(!c.cache.has(k)){
@@ -944,40 +1150,51 @@ function mobilityState(v,month){
  const rows=(data,keys,limit)=>Array.isArray(data)?data.slice(0,limit).map(r=>Object.fromEntries(keys.map(k=>[k,typeof r?.[k]==='string'?r[k].slice(0,150):integer(r?.[k])]))):[];
  const numbers=(keys,r)=>Object.fromEntries(keys.map(k=>[k,integer(r?.[k])]));
  const raw=v?.month===month?v:{};
- return {month:raw.month||0,assigned:numbers(['walk','drive','transit','pr'],raw.assigned),
+ return {month:raw.month||0,assigned:numbers(['walk','bike','bikeRail','drive','transit','pr'],raw.assigned),
   shifts:numbers(['early','day','late'],raw.shifts),reasons:numbers(Object.keys(WM.REASONS),raw.reasons),
-  ...numbers(['operatedLines','total','denied','rejections','pairs','routes'],raw),searchLimit:!!raw.searchLimit,staggered:!!raw.staggered,
+  ...numbers(['operatedLines','total','denied','rejections','pairs','routes'],raw),searchLimit:!!raw.searchLimit,cycleLimited:!!raw.cycleLimited,staggered:!!raw.staggered,
   lines:rows(raw.lines,['line','mode','physicalId','boardings','peakLoad','capacity'],200),
-  lots:rows(raw.lots,['id','peak','capacity','commuters'],120)};
+  lots:rows(raw.lots,['id','peak','capacity','commuters'],120),bikeRacks:rows(raw.bikeRacks,['id','peak','capacity','commuters'],90)};
 }
 function monthlyMobility(){
  const n=effective||city.network;
- if(!n.buses.some(b=>!b.broken&&b.path?.length)&&!Object.values(transitMetrics?.lines||{}).some(l=>l.valid&&['metro','rail','tram','ferry'].includes(l.mode)&&l.points?.filter(p=>!p.external).length>=2))return null;
- const parkingConfig=P.build(n,city.parking),localWalk=city.activeTravel.links.length?A.build(city.activeTravel,n):null;
+ const hasBike=city.activeTravel.links.some(r=>r.type==='bike');
+ const hasTransit=n.buses.some(b=>!b.broken&&b.path?.length)||Object.values(transitMetrics?.lines||{}).some(l=>l.valid&&['metro','rail','tram','ferry'].includes(l.mode)&&l.points?.filter(p=>!p.external).length>=2);
+ if(!hasBike&&!hasTransit)return null;
+ const localWalk=city.activeTravel.links.length?A.build(city.activeTravel,n):null;
+ const cycle=hasBike?(a,b)=>A.assessBike(localWalk,a,b,{water:N.water,maxSeconds:250}):null;
+ const model={network:n,isLand:onLand,loads:load,cycle,config:{staggered:city.mobilityPolicy.staggered,pathBudget:1800}};
+ if(!hasTransit)return WM.create(model);
+ const parkingConfig=P.build(n,city.parking);
  const depots=city.transit.stations.filter(s=>s.type==='busDepot'&&hasRoad(s,55,n));
  const fleetByDepot=new Set(n.buses.filter(b=>depots.some(d=>b.stops.some(id=>{const q=n.nodes.find(x=>x.id===id);return q&&N.dist(q,d)<110;}))).map(b=>b.id));
  const args={network:n,transitMetrics,parking:city.parking,parkingConfig,isLand:onLand,extraWalking:localWalk?(a,b)=>A.route(localWalk,a,b,'walk'):null,loads:load,frequency:city.finance.frequency,depotLines:fleetByDepot,maxWalk:230,maxTransfers:2};
  const base=CommuteNetwork.create(args),service=makeService(city,base.lines,n,base.transfers),lines=service.lines();
- if(!lines.length)return null;
+ if(!lines.length)return hasBike?WM.create(model):null;
  const planner=CommuteNetwork.create({...args,operatingLines:lines});
- return WM.create({planner,lines:planner.lines,network:n,parkingConfig,isLand:onLand,loads:load,config:{staggered:city.mobilityPolicy.staggered,pathBudget:1800}});
+ return WM.create({...model,planner,lines:planner.lines,parkingConfig,bikeSites:hasBike?bikeHubOptions(city,planner).filter(s=>s.usable&&s.spots):[]});
 }
 const GRID_DRILLS={dry:{name:'枯水演练',weather:{drought:1,purity:.6}},outage:{name:'供电中断演练',weather:{solar:.20,wind:.23}}};
 let gridPlan=null,gridFrameMonth=0,gridCost=0,gridFrameDuration=false;
-function advancedUtilityEvaluation(settle){
- const base=U.evaluate(city.utilities,city.civic);
- if(!city.grid.enabled){gridPlan=null;gridCost=0;return base;}
+function utilityScenario(target){
+ const base=U.evaluate(target.utilities,target.civic);
+ if(!target.grid.enabled)return {results:base,plan:null};
  const legacy=Object.values(base.sources).filter(q=>q.active).map(q=>{
-  const p=city.civic.services.find(v=>v.id===q.id);return {...q,x:p.x,y:p.y};
+  const p=target.civic.services.find(v=>v.id===q.id);return {...q,x:p.x,y:p.y};
  });
- const drill=city.gridDrill?.month===city.month?GRID_DRILLS[city.gridDrill.kind]:null;
+ const drill=target.gridDrill?.month===target.month?GRID_DRILLS[target.gridDrill.kind]:null;
  const supply=base.componentDemand,powerKey=Object.entries(supply.power).sort((a,b)=>b[1]-a[1])[0]?.[0]??legacy.find(q=>q.type==='power')?.component;
- const outages=drill&&city.gridDrill.kind==='outage'&&powerKey!=null?{power:{[powerKey]:.82}}:null;
+ const outages=drill&&target.gridDrill.kind==='outage'&&powerKey!=null?{power:{[powerKey]:.82}}:null;
  const geo={legacy,demand:supply,weather:drill?.weather,outages,isLand:onLand,water:N.water,
-  access:(type,p)=>U.isManaged(city.utilities,type)?U.connections(base,p,type)[0]?.component??null:null,
+  access:(type,p)=>U.isManaged(target.utilities,type)?U.connections(base,p,type)[0]?.component??null:null,
   distance:(type,a,b,component)=>U.routeDistance(base,a,b,type,component)};
- const plan=GR.prepare(city.grid,city,geo);
- const results=U.evaluate(city.utilities,city.civic,{syntheticSources:plan.sources,sourceOverrides:plan.overrides,quality:plan.quality,strictComponents:true});
+ const plan=GR.prepare(target.grid,target,geo);
+ const results=U.evaluate(target.utilities,target.civic,{syntheticSources:plan.sources,sourceOverrides:plan.overrides,quality:plan.quality,strictComponents:true});
+ return {results,plan,geo};
+}
+function advancedUtilityEvaluation(settle){
+ const {results,plan,geo}=utilityScenario(city);
+ if(!plan){gridPlan=null;gridCost=0;return results;}
  if(settle){
   const x=GR.advance(city.grid,city,{...geo,plan,usage:results.sources});
   if(!x.ok)console.warn('Grid settlement rejected:',x.reason);
@@ -1023,10 +1240,14 @@ function refresh(settleLabor=false,campusSession=null){
  metrics=C.evaluate(city.civic,activeRoads,civicOptions());
  if(settleLabor){
   const career=CR.prepare(city.careers,city),mobility=monthlyMobility();
-  const employed=L.advance(city.labor,city,{education:Q.report(city.education),economy:econ,civicMetrics:metrics,network:effective||city.network,activeTravel:city.activeTravel,water:N.water,career,mobility,roadLoads:load});
+  const family=(city.social.familyCap||city.social.familyHistory.length)?R.familyPlan(city.social,city,city.month,socialOptions()):null;
+  const employed=L.advance(city.labor,city,{education:Q.report(city.education),economy:econ,civicMetrics:metrics,network:effective||city.network,activeTravel:city.activeTravel,water:N.water,career,mobility,roadLoads:load,familySupport:family?.slotsByHome});
+  R.recordFamily(city.social,family,employed);
   city.workMobility=mobilityState(mobility?{...mobility.report(),month:city.month,staggered:city.mobilityPolicy.staggered}:null,city.month);
-  CR.advance(city.careers,city,employed,career);
+  const transitionAccess=city.careers.transitionCap?Q.workshopAccess(city.education,city,{...campusOptions(),workshopMonth:city.month}):null;
+  CR.advance(city.careers,city,employed,career,{transitionAccess});
   industryReport=X.advance(city.industry,city,industryOptions());
+  SoilRecovery.advance(city.soil,city.month,industryReport,city.network.cash,city.soil.plan?soilAccess():null);
   parksView=PL.advance(city.parks,city,parkOperatingOptions());
   parkVisualTrips=makeParkActors(parksView);
   districtMetrics=CL.merge(PL.merge(X.merge(districtBase,industryReport),parksView),CL.report(city.campus,city.campus.campuses.length?city:undefined,campusOptions()));
@@ -1055,7 +1276,10 @@ function refresh(settleLabor=false,campusSession=null){
   }]))},city.month);
   W.advance(city.market,city,econ,{supply:finalSupply,labor:L.report(city.labor)});
   metrics=C.evaluate(city.civic,activeRoads,civicOptions());
-  WB.advance(city.wellbeing,city,{civicMetrics:wellbeingParkMetrics(),labor:L.report(city.labor),market:W.report(city.market),incidents:I.report(city.civicEvents),industry:industryReport,social:R.report(city.social,city,socialOptions())});
+  const wellbeingSource={civicMetrics:wellbeingParkMetrics(),labor:L.report(city.labor),market:W.report(city.market),incidents:I.report(city.civicEvents),industry:industryReport,social:R.report(city.social,city,socialOptions())};
+  const eligible=city.housingAid.cap>0?WB.forecast(city.wellbeing,city,wellbeingSource):{month:city.month};
+  const housingPaid=HousingSupport.advance(city.housingAid,eligible,city.network.cash);
+  WB.advance(city.wellbeing,city,{...wellbeingSource,rentSupport:housingPaid?.byLot});
  }
  if(settleLabor&&city.labor.last){
   const {byWork,...f}=L.fiscal(city.labor,city,{economy:econ,civicMetrics:metrics});
@@ -1078,12 +1302,14 @@ function refresh(settleLabor=false,campusSession=null){
  const cargoLevy=settledCargo?Math.round((settledCargo.totals.arrivedImports||0)*.75+(settledCargo.totals.paidExports||0)*1.20):0;
  const infra=(utilityMetrics.maintenance||0)+gridCost, transit=Math.round(((transitMetrics.total?.net||0)-virtualCargoIncome)*(map.port+map.air)/2),district=Math.round(districtMetrics.total?.net||0),regionalNet=(regional.net||0)-(regional.freight||0)*17+cargoLevy;
  const parking=city.parking.lots.reduce((v,l)=>v+P.LOTS[l.type].monthly,0);
- const walking=Math.round(city.activeTravel.links.reduce((v,l)=>v+(Number(A.TYPES[l.type].maintenance)||0)*l.length,0));
- const upkeep=techCosts().careUpkeep??1,social=Math.round(R.maintenance(city.social)*upkeep),care=Math.round(K.maintenance(city.care,city,careOpts())*upkeep),justice=J.maintenance(city.justice,city,{network:effective||city.network,water:N.water}),school=Q.maintenance(city.education),chains=Math.round(econ.totals?.taxAdjustment||0),laborTax=L.report(city.labor).month?L.fiscal(city.labor,city,{economy:econ,civicMetrics:metrics}):null;forecast={laborTax,social,care,justice,school,works,road,bus,infra,parking,walking,transit,district,regionalNet,chains,interest,principal,net:grant+(metrics.totals?.net||0)+(works.baseWaste-works.wasteSpend)-road-bus-infra-parking-walking-school-justice-care-social+transit+district+regionalNet+chains+(laborTax?.adjustment||0)};
+ const bikeRackExpense=Object.values(normalizeBikeHubs(city.bikeHubs,city.transit)).reduce((sum,n)=>sum+RACK_FEES[n],0);
+ const walking=Math.round(city.activeTravel.links.reduce((v,l)=>v+(Number(A.TYPES[l.type].maintenance)||0)*l.length,0))+bikeRackExpense;
+ const upkeep=techCosts().careUpkeep??1,social=Math.round(R.maintenance(city.social)*upkeep),care=Math.round(K.maintenance(city.care,city,careOpts())*upkeep),justice=J.maintenance(city.justice,city,{network:effective||city.network,water:N.water}),school=Q.maintenance(city.education),chains=Math.round(econ.totals?.taxAdjustment||0),laborTax=L.report(city.labor).month?L.fiscal(city.labor,city,{economy:econ,civicMetrics:metrics}):null;forecast={laborTax,social,care,justice,school,works,road,bus,infra,parking,walking,bikeRackExpense,transit,district,regionalNet,chains,interest,principal,net:grant+(metrics.totals?.net||0)+(works.baseWaste-works.wasteSpend)-road-bus-infra-parking-walking-school-justice-care-social+transit+district+regionalNet+chains+(laborTax?.adjustment||0)};
  forecast.baseNet=forecast.net;forecast.inputs=balanceInputs();
  forecast.balance=B.forecast(city.balance,city,forecast.inputs);forecast.operatingNet=forecast.balance.net;
  forecast.finance=V.forecast(city.credit,city,{cash:city.network.cash,operatingNet:forecast.operatingNet,month:city.month+1});
- forecast.net=forecast.finance.net;forecast.interest=forecast.finance.interest;forecast.principal=forecast.finance.principal;buildTraffic();sceneWorld=showWorld();paintCoverage();stats();renderOperationsCheck();renderDetails();if(tool==='driveReview'||tool==='survey')updatePreview();}
+ forecast.net=forecast.finance.net;forecast.interest=forecast.finance.interest;forecast.principal=forecast.finance.principal;buildTraffic();sceneWorld=showWorld();paintCoverage();stats();renderOperationsCheck();renderDetails();if(tool==='active'&&opts.activeAction==='bikeCommute'&&bikeProof){bikeProof=null;showBikeProof();updatePreview();}if(tool==='active'&&opts.activeAction==='stepFree'&&accessProof){accessProof=null;activeResult=null;activeProbe=null;showAccessProof();updatePreview();}
+ if(tool==='driveReview'||tool==='survey'||tool==='crossing')updatePreview();}
 const firstCityDialog=$('first-city-dialog');
 function firstCityAction(action){
  if(pending||draft.length)return;
@@ -1155,10 +1381,18 @@ function renderOperationsCheck(){
   };return b;
  }));
 }
-function updateDistrictTransit(){
+function transitDemandLots(){
  const other=Object.fromEntries(Object.entries(districtMetrics.districts).filter(([,d])=>!X.TYPES[d.type]));
- const lots=[...city.civic.lots,...D.freightLots({districts:other}),...X.freightLots(industryReport)];
- transitMetrics=T.evaluate(city.transit,{...city.civic,lots},{...transitOpts(),airportBoost:districtMetrics.airportBoost,railPassenger:G.checkFeature(city.progression,'rail').ok,railCargo:G.checkFeature(city.progression,'cargoRail').ok});
+ return [...city.civic.lots,...D.freightLots({districts:other}),...X.freightLots(industryReport)];
+}
+function passengerNetworkFor(quotas,lots=transitDemandLots()){
+ return T.evaluate(city.transit,{...city.civic,lots},{...transitOpts(),airportBoost:districtMetrics.airportBoost,
+  railPassenger:G.checkFeature(city.progression,'rail').ok,railCargo:G.checkFeature(city.progression,'cargoRail').ok,
+  passengerRailPermit:mapId==='basin'?line=>BasinStart.passengerPermit(city.transit,line):null,passengerQuotas:quotas});
+}
+function updateDistrictTransit(){
+ const lots=transitDemandLots();
+ transitMetrics=passengerNetworkFor(city.regionalPassengerQuotas,lots);
  cargoGateways=HG.collect(effective||city.network,M.gates(mapId),lots,transitMetrics,N,map.freight);
 }
 function supplyOptions(imports={},exports={}){
@@ -1176,7 +1410,7 @@ function publicWorksOptions(){
 }
 function civicOptions(){
  return {...roadOpts,canDevelop:l=>!terrainActive()||foundation(lotFootprint(l)).ok,tax:city.finance.tax,utilityFor(lot,type){if(type==='waste'){const w=PW.sample(city.publicWorks,lot.id);if(w)return w.coverage;}return ['water','power'].includes(type)&&U.isManaged(city.utilities,type)?utilityMetrics?.lots?.[lot.id]?.[type]||0:null;},
- districtFor:lot=>({park:Math.max(D.sample(districtMetrics,'park',lot),PL.sample(parksView,lot)),education:Math.max(D.sample(districtMetrics,'education',lot),CL.sample(CL.report(city.campus),lot)),pollution:D.sample(districtMetrics,'pollution',lot)+(PW.sample(city.publicWorks,lot.id)?.pollution||0)+wastewaterAround(lot)}),
+ districtFor:lot=>({park:Math.max(D.sample(districtMetrics,'park',lot),PL.sample(parksView,lot)),education:Math.max(D.sample(districtMetrics,'education',lot),CL.sample(CL.report(city.campus),lot)),pollution:D.sample(districtMetrics,'pollution',lot)+(PW.sample(city.publicWorks,lot.id)?.pollution||0)+wastewaterAround(lot),soil:SoilRecovery.exposure(city.soil,lot)}),
  sectorFor:lot=>E.modifiers(lot,{...city.finance,economy:city.economy},econ)};
 }
 function justiceEventCity(){
@@ -1294,7 +1528,7 @@ function parkManageAction(kind){
  if(kind==='release')okay=PL.release(tr.parks,id);
  if(kind==='settings'){
   const b=$('park-budget'),f=$('park-fee');if(!b.reportValidity()||!f.reportValidity())return;
-  okay=PL.setBudget(tr.parks,id,+b.value)&&PL.setFee(tr.parks,id,+f.value);
+  okay=PL.setBudget(tr.parks,id,+b.value)&&PL.setFee(tr.parks,id,+f.value)&&PL.setAdmission(tr.parks,id,$('park-admissions').value);
  }
  if(kind==='toggle'){
   const a=p?.assets.find(g=>g.id===$('park-gate').value&&g.type==='gate');if(a)okay=PL.setGate(tr.parks,a.id,!a.open);
@@ -1312,14 +1546,24 @@ function renderParks(){
  $('park-build').disabled=!planned;
  $('park-settings').hidden=!planned;
  $('park-summary').innerHTML=x?lines([['运营状态',PL.REASONS[x.reason]||x.reason],['主题与等级',(PL.THEMES[x.theme]||x.theme)+' · '+(PL.BANDS[x.band]||x.band)],
-  ['预计访客／待入',wellNum(x.visitors)+' / '+wellNum(x.waiting)],['入口／游憩接通',x.connectedGates+' / '+x.connectedAttractions],['预计满意／拥挤',wellNum(x.enjoyment*100)+'% / '+wellNum(x.crowding*100)+'%'],
+  ['预计居民／来客',wellNum(x.visitors-x.guestVisitors)+' / '+wellNum(x.guestVisitors)],['预计访客／待入',wellNum(x.visitors)+' / '+wellNum(x.waiting)],['入口／游憩接通',x.connectedGates+' / '+x.connectedAttractions],['预计满意／拥挤',wellNum(x.enjoyment*100)+'% / '+wellNum(x.crowding*100)+'%'],
   ['预计门票餐饮／养护','¥'+wellNum(x.income)+' / ¥'+wellNum(x.expense)],['已结算上次月报',last?'第 '+book.month+' 月 · '+last.visitors+' 访客 · 净额 '+moneyBadge(last.net):'尚未结算']]):
   id?'此处目前沿用旧公园规则。启用后将按真实入口、路径和设施结算。':'还没有公园区。先用建设工具的「特别分区 → 公园区」绘制边界。';
  if(planned){
-  $('park-budget').value=planned.budget;$('park-fee').value=planned.fee;
+  $('park-budget').value=planned.budget;$('park-fee').value=planned.fee;$('park-admissions').value=planned.admission;
   const gates=planned.assets.filter(v=>v.type==='gate');careerSelect($('park-gate'),gates,v=>v.id+' · '+(v.open?'开放':'关闭'));
   $('park-toggle').disabled=!gates.length||!!(pending||batch);
  }
+ $('park-admissions-actual').innerHTML=last?lines([
+  ['第 '+book.month+' 月接待规则',PL.ADMISSIONS[last.admission]],['居民／来客入园',wellNum(last.visitors-last.guestVisitors)+'／'+wellNum(last.guestVisitors)],
+  ['居民／来客未入园',wellNum(last.waiting-last.guestWaiting)+'／'+wellNum(last.guestWaiting)],['已付来客门票','¥'+wellNum(last.guestTickets)]
+ ]):'<p>尚未结算。市库收入以月报为准。</p>';
+ const history=$('park-admissions-history');
+ history.replaceChildren(...(book.admissionHistory||[]).filter(r=>r.id===id).slice(-6).reverse().map(r=>{
+  const li=document.createElement('li');
+  li.textContent='第 '+r.month+' 月 · '+PL.ADMISSIONS[r.admission]+' · 来客 '+r.guestVisitors+' 人入园 · 门票 ¥'+r.guestTickets;
+  return li;
+ }));
  clearParkPreview();
  renderParkAssets(x);
 }
@@ -1329,13 +1573,15 @@ function clearParkPreview(){
 function showParkPreview(){
  const b=$('park-budget'),f=$('park-fee'),id=$('park-zone').value;
  if(!b.reportValidity()||!f.reportValidity())return;
- const q=ParkOperations.compare(city,id,b.valueAsNumber,f.valueAsNumber,parkOperatingOptions(),parksView);
+ const q=ParkOperations.compare(city,id,b.valueAsNumber,f.valueAsNumber,parkOperatingOptions(),parksView,$('park-admissions').value);
  clearParkPreview();
  if(!q){$('park-compare-status').textContent='该公园的试算当前不可用。';return;}
  const {before,after,cityBefore,cityAfter}=q,n=wellNum,pct=x=>wellNum(x*100)+'%',arrow=(a,b,fmt=n)=>fmt(a)+' → '+fmt(b);
- $('park-compare-status').textContent='同一月份、地图与居民条件：当前 → 试算。没有改设置或动账。';
+ $('park-compare-status').textContent='同一月份、地图、居民和对外道路到达条件：当前 → 试算。没有改设置或动账。';
  $('park-comparison').innerHTML=lines([
   ['公园入园／待入',arrow(before.visitors,after.visitors)+' ／ '+arrow(before.waiting,after.waiting)],
+  ['居民／来客入园',arrow(before.visitors-before.guestVisitors,after.visitors-after.guestVisitors)+' ／ '+arrow(before.guestVisitors,after.guestVisitors)],
+  ['来客未入园／其门票',arrow(before.guestWaiting,after.guestWaiting)+' ／ '+arrow(before.guestTickets,after.guestTickets,moneyBadge)],
   ['公园访客体验／拥挤',arrow(before.enjoyment,after.enjoyment,pct)+' ／ '+arrow(before.crowding,after.crowding,pct)],
   ['公园收入／养护',arrow(before.income,after.income,moneyBadge)+' ／ '+arrow(before.expense,after.expense,moneyBadge)],
   ['公园净额',arrow(before.net,after.net,moneyBadge)],
@@ -1362,6 +1608,7 @@ function renderParkAssets(x=parksView?.districts[$('park-zone').value]){
 }
 $('park-budget').oninput=clearParkPreview;
 $('park-fee').oninput=clearParkPreview;
+$('park-admissions').onchange=clearParkPreview;
 $('park-preview').onclick=showParkPreview;
 $('park-focus').onchange=()=>renderParkAssets();
 $('park-open').onclick=()=>{renderParks();$('park-status').textContent='';$('park-dialog').showModal();};
@@ -1477,8 +1724,8 @@ $('system-kind').onchange=renderSystemScenario;
 $('system-run').onclick=beginSystemStudy;
 function renderMobility(){
  const q=city.workMobility,e=L.report(city.labor),t=q.assigned,list=$('mobility-capacity'),lots=$('mobility-lots');
- $('mobility-status').textContent=q.month?'第 '+q.month+' 月 · '+q.operatedLines+' 个可用于通勤的运营方向 · '+(q.staggered?'采用错峰':'未错峰'):'推进一月且存在可用客运线后会进行真实往返分配。';
- $('mobility-summary').innerHTML=lines([['上班步行／自驾',wellNum(q.month?t.walk:e.totals.walking)+' / '+wellNum(q.month?t.drive:e.totals.driving)],['公交轨道水运／停车换乘',wellNum(t.transit)+' / '+wellNum(t.pr)],['早班／标准／晚班',wellNum(q.shifts.early)+' / '+wellNum(q.shifts.day)+' / '+wellNum(q.shifts.late)],['无可达岗位',wellNum(Object.values(e.byHome).reduce((n,h)=>n+(h.waitingReasons.unreachable||0),0))],['已找到岗位但通勤容量不足',wellNum(Object.values(e.byHome).reduce((n,h)=>n+(h.waitingReasons.capacity||0),0))]]);
+ $('mobility-status').textContent=q.month?'第 '+q.month+' 月 · '+q.operatedLines+' 个可用于通勤的运营方向 · '+(q.staggered?'采用错峰':'未错峰'):'推进一月且存在可用客运线或专用骑行设施后，会进行真实往返分配。';
+ $('mobility-summary').innerHTML=lines([['上班步行／自驾',wellNum(q.month?t.walk:e.totals.walking)+' / '+wellNum(q.month?t.drive:e.totals.driving)],['骑行通勤',wellNum(q.month?t.bike:e.totals.cycling)+' 人'],['自行车转乘',wellNum(t.bikeRail)+' 人'],['公交轨道水运／停车换乘',wellNum(t.transit)+' / '+wellNum(t.pr)],['早班／标准／晚班',wellNum(q.shifts.early)+' / '+wellNum(q.shifts.day)+' / '+wellNum(q.shifts.late)],['无可达岗位',wellNum(Object.values(e.byHome).reduce((n,h)=>n+(h.waitingReasons.unreachable||0),0))],['已找到岗位但通勤容量不足',wellNum(Object.values(e.byHome).reduce((n,h)=>n+(h.waitingReasons.capacity||0),0))]]);
  list.replaceChildren();
  for(const v of q.lines){
   const l=document.createElement('li');l.textContent=(S.MODES[v.mode]?.name||v.mode)+' '+(v.physicalId||v.line)+' · 单班最忙路段 '+v.peakLoad+' / '+v.capacity+' 座 · 去返共计 '+v.boardings+' 次上车';list.append(l);
@@ -1488,10 +1735,63 @@ function renderMobility(){
   const l=document.createElement('li');l.textContent=v.id+' · 同时占位 '+v.peak+' / '+v.capacity+' · 换乘 '+v.commuters+' 人';lots.append(l);
  }
  if(!lots.children.length)lots.textContent='没有被选用的停车换乘场。';
+ const configured=$('mobility-parking-policies');configured.replaceChildren();
+ const connected=new Set(P.build(effective||city.network,city.parking).configs.filter(x=>x.type!=='curb').map(x=>x.id));
+ for(const v of city.parking.lots.filter(v=>P.reservedShare(v.transferShare)!==null)){
+  const l=document.createElement('li');l.textContent=P.LOTS[v.type].label+' '+v.id+' · '+parkingAllocationText(P.allocations(v))+(connected.has(v.id)?'':' · 目前未接通');configured.append(l);
+ }
+ if(!configured.children.length)configured.textContent='暂无专用位，公共场库默认共享。';
  $('mobility-reasons').textContent=Object.entries(q.reasons).filter(([,v])=>v>0).map(([key,v])=>(WM.REASONS[key]||key)+' '+v+' 组').join('；');if(q.searchLimit)$('mobility-reasons').textContent+='。路线搜索已到上限，保留可以验证的路线。';
+ if(q.cycleLimited)$('mobility-reasons').textContent+=' 大城市的骑行核对已达本月搜索上限，未核对者不会被计成骑行。';
  $('mobility-staggered').checked=city.mobilityPolicy.staggered;
  $('mobility-apply').disabled=!!(pending||batch);
+ renderBikeRacks();
 }
+let rackDraft=null;
+function selectedRack(){
+ return bikeHubOptions(city,commuteMap).find(r=>r.station===$('bike-rack-site').value);
+}
+function resetRackQuote(){
+ rackDraft=null;$('bike-rack-save').disabled=true;
+ const r=selectedRack(),n=+$('bike-rack-size').value,status=$('bike-rack-proof');
+ $('bike-rack-preview').disabled=!r||n===r.spots||hasUnconfirmedWork()||!Object.hasOwn(RACK_FEES,n);
+ $('bike-rack-locate').disabled=!r;
+ const row=city.workMobility.bikeRacks.find(q=>q.id===r?.station);
+ status.textContent=!r?'建成客运车站后可查看车架。':
+  (r.usable?'站台当前可上车并返回。':'目前不能证明可从同站往返乘车；检查站点连通、方向和上客。')+
+  ' 现有 '+r.spots+' 位 · ¥'+RACK_FEES[r.spots]+'／月。'+
+  (row?' 第 '+city.workMobility.month+' 月：'+row.commuters+' 人使用，一度占 '+row.peak+'／'+row.capacity+' 位。':' 尚无本站实际使用记录。');
+ if(hasUnconfirmedWork())status.textContent+=' 先完成或取消当前施工。';
+}
+function chooseRack(){const r=selectedRack();$('bike-rack-size').value=String(r?.spots||0);resetRackQuote();}
+function renderBikeRacks(){
+ const el=$('bike-rack-site'),old=el.value,rows=bikeHubOptions(city,commuteMap);
+ el.replaceChildren(...(rows.length?rows.map(r=>new Option(T.FACILITIES[r.type].name+' '+r.station+(r.usable?'':' · 未证实往返'),r.station)):[new Option('无客运车站','')]));
+ if(rows.some(r=>r.station===old))el.value=old;
+ el.disabled=!rows.length;$('bike-rack-size').disabled=!rows.length;chooseRack();
+}
+$('bike-rack-site').onchange=chooseRack;$('bike-rack-size').onchange=resetRackQuote;
+$('bike-rack-preview').onclick=()=>{
+ const r=selectedRack(),n=+$('bike-rack-size').value;if(!r||n===r.spots||hasUnconfirmedWork()||!Object.hasOwn(RACK_FEES,n))return;
+ rackDraft={city,month:city.month,station:r.station,n};
+ $('bike-rack-save').disabled=false;
+ const prior=city.workMobility.bikeRacks.find(q=>q.id===r.station);
+ $('bike-rack-proof').textContent='同一站点车架 '+r.spots+' → '+n+' 位，养护 ¥'+RACK_FEES[r.spots]+' → ¥'+RACK_FEES[n]+'／月。'+
+  (prior&&prior.peak>n?' 新容量低于最近实际同时占用的 '+prior.peak+' 位。':'')+
+  ' 现在不扣费、不会改变本月通勤；下月需要实际自行车往返、同站上车与取车，以及两程列车座位。';
+};
+$('bike-rack-save').onclick=()=>{
+ const d=rackDraft,r=selectedRack();if(!d||d.city!==city||d.month!==city.month||d.station!==r?.station||d.n!==+$('bike-rack-size').value||hasUnconfirmedWork())return;
+ if(!checkCanSave()){$('bike-rack-proof').textContent=saveError;return;}
+ const trial=structuredClone(city);trial.bikeHubs=normalizeBikeHubs({...trial.bikeHubs,[d.station]:d.n},trial.transit);
+ if(!save(trial)){$('bike-rack-proof').textContent=saveError||'车架方案没有保存。';return;}
+ city=trial;refresh();renderMobility();
+ $('bike-rack-proof').textContent='已保存 '+d.n+' 位，养护 ¥'+RACK_FEES[d.n]+'／月。下月才分配实际通勤。';
+};
+$('bike-rack-locate').onclick=()=>{
+ const r=selectedRack();if(!r)return;
+ $('mobility-dialog').close();setLayer('routes');focusView(r.x,r.y,1.35);(mode3d?$('map3d'):canvas).focus({preventScroll:true});
+};
 $('mobility-open').onclick=()=>{renderMobility();$('mobility-policy-status').textContent='';$('mobility-dialog').showModal();};
 $('mobility-close').onclick=()=>$('mobility-dialog').close();
 $('mobility-apply').onclick=()=>{
@@ -1510,7 +1810,18 @@ function renderWorksDetail(){
   ['当前限速估计',wellNum(e.speed*PW.factors(c).speed)+' km/h'],['当前通行能力',wellNum(PW.factors(c).capacity*100)+'%']]):'';
  $('works-priority').value=String(r.assets[id]?.priority||0);
  const q=e&&PW.quoteRepair(city.publicWorks,city,id);$('works-repair').disabled=!q?.ok;
- $('works-repair').textContent=q?.ok?'审核大修 · ¥'+wellNum(q.cost):'审核大修';
+ $('works-repair').textContent=q?.ok?'审核不停路大修 · ¥'+wellNum(q.cost):'审核不停路大修';
+ const current=city.roadWorkWindow,normal=e&&PW.quoteRepair(city.publicWorks,city,id,{cash:1e9}),offer=roadWindowOffer(normal);
+ $('works-window-current').textContent=current?'正在封闭 '+current.edge+' · 第 '+current.until+' 月结算后自动开放。已付 ¥'+wellNum(current.cost)+'；提前开放补差 ¥'+wellNum(current.extra)+'。':'目前没有封闭大修。';
+ const activeTarget=current?.edge===e?.id&&!!current,weather=(incident.closed||[]).includes(id)&&!activeTarget;
+ $('works-window-proof').textContent=activeTarget?'可重新比较当前路网下的绕行。':current?'同一时间只安排一段封闭大修。':
+  weather?'该路段已因其他事件关闭。':!offer&&e?'路况尚未达到大修门槛。':'';
+ $('works-window-check').disabled=!offer&&!activeTarget;
+ $('works-window-repair').disabled=!offer||city.network.cash<offer.cost;
+ $('works-window-repair').textContent=offer?'审核封路大修 · ¥'+wellNum(offer.cost):'审核封路大修';
+ $('works-window-open').hidden=!current;
+ $('works-window-open').disabled=!current||city.network.cash<current.extra||!!(pending||batch);
+ $('works-window-open').textContent=current?'审核提前开放 '+current.edge+' · ¥'+wellNum(current.extra):'审核提前开放';
  $('works-where').disabled=!e;$('works-priority-apply').disabled=!e||!!(pending||batch);
 }
 function renderWorks(){
@@ -1526,11 +1837,64 @@ function renderWorks(){
  renderWorksDetail();
  const list=$('works-waste-sites');list.replaceChildren();
  for(const [id,site] of Object.entries(w.bySite||{})){
-  const li=document.createElement('li');li.textContent=id+' · '+(site.connected?'清运 '+wellNum(site.collected)+' / '+wellNum(site.capacity):'没接通往返清运路线');list.append(li);
+  const li=document.createElement('li');li.textContent=id+' · '+(site.connected?'清运 '+wellNum(site.collected)+' / '+wellNum(site.capacity)+(site.recovered?' · 实收回收物 '+wellNum(site.recovered):''):'没接通往返清运路线');list.append(li);
  }
  if(!list.children.length)list.textContent='没有可统计的环卫站。';
  renderWasteTriage(r);
+ renderRecycling(r);
 }
+let recyclingQuote=null;
+const recyclingChoice=$('works-recycling-mode');
+const recyclingKey=()=>JSON.stringify([city.month,city.publicWorks.revision,recyclingChoice.value]);
+const formatRecoveryCash=n=>(n<0?'−':n>0?'+':'')+'¥'+wellNum(Math.abs(n));
+function renderRecycling(r=PW.report(city.publicWorks),reset=false){
+ if(reset||recyclingChoice.dataset.policy!==r.recycling){
+  recyclingChoice.dataset.policy=r.recycling;recyclingChoice.value=r.recycling;
+  recyclingQuote=null;$('works-recycling-compare').replaceChildren();
+ }else if(recyclingQuote&&recyclingQuote.key!==recyclingKey()){
+  recyclingQuote=null;$('works-recycling-compare').replaceChildren();
+  $('works-recycling-status').textContent='结算或运营设置已变动，请重新比较。';
+ }
+ $('works-recycling-apply').disabled=!recyclingQuote||recyclingQuote.key!==recyclingKey()||recyclingChoice.value===r.recycling||!!(pending||batch||saveConflict);
+ const old=r.month?r.waste.recycling:null;
+ $('works-recycling-actual').innerHTML=old?lines([
+  ['第 '+r.month+' 月实际执行',PW.RECYCLING[old.mode]],['分拣清运／普通处置',wellNum(old.recovered)+'／'+wellNum(old.disposed)],
+  ['新产可回收物／参与环卫站',wellNum(old.eligible)+'／'+wellNum(old.stations)],
+  ['分拣支出／销售收入','¥'+wellNum(old.processing)+'／¥'+wellNum(old.revenue)],
+  ['计入市库净额',formatRecoveryCash(old.net)],
+  ...r.history.slice(-5,-1).reverse().map(x=>['第 '+x.month+' 月',PW.RECYCLING[x.recycling.mode]+' · '+wellNum(x.recycling.recovered)+' 回收 · '+formatRecoveryCash(x.recycling.net)])
+ ]):'<p>尚未结算清运。</p>';
+}
+function resetRecyclingQuote(){
+ recyclingQuote=null;$('works-recycling-compare').replaceChildren();renderRecycling();
+}
+recyclingChoice.onchange=()=>{
+ resetRecyclingQuote();
+ $('works-recycling-status').textContent='仅更改试用范围；当前执行「'+PW.RECYCLING[city.publicWorks.recycling]+'」。';
+};
+$('works-recycling-check').onclick=()=>{
+ const q=PW.compareRecycling(city.publicWorks,city,recyclingChoice.value,publicWorksOptions());if(!q)return;
+ recyclingQuote={key:recyclingKey()};
+ const pair=f=>f(q.from)+' → '+f(q.to);
+ $('works-recycling-status').textContent='按当前道路、垃圾量与经费试算一次，不推进月份。下月天气、发展和路网变动可能改变结果。';
+ $('works-recycling-compare').innerHTML=lines([
+  ['现行 → 所选',pair(x=>PW.RECYCLING[x.mode])],
+  ['回收／普通处置',pair(x=>wellNum(x.recovered)+'／'+wellNum(x.disposed))],
+  ['未运走的积存／散失',pair(x=>wellNum(x.backlog)+'／'+wellNum(x.escaped))],
+  ['分拣支出／收入',pair(x=>'¥'+wellNum(x.processing)+'／¥'+wellNum(x.revenue))],
+  ['回收净额',pair(x=>formatRecoveryCash(x.net))]
+ ]);
+ renderRecycling();
+};
+$('works-recycling-apply').onclick=()=>{
+ if(pending||batch||!recyclingQuote||recyclingQuote.key!==recyclingKey()||!checkCanSave())return;
+ const tr=structuredClone(city);
+ if(!PW.setRecycling(tr.publicWorks,recyclingChoice.value)||!save(tr)){
+  $('works-recycling-status').textContent=saveError||'未保存分类范围。';return;
+ }
+ city=tr;refresh();renderRecycling(PW.report(city.publicWorks),true);
+ $('works-recycling-status').textContent='已保存下一期运营范围；现在未扣款、没有推进月份。';
+};
 let wasteTriage=null;
 function renderWasteTriage(report=PW.report(city.publicWorks)){
  const filter=$('works-waste-filter'),old=filter.value,lot=$('works-waste-lot'),oldLot=lot.value,catalog=x=>PW.REASONS[x]||'原因无记录';
@@ -1585,16 +1949,95 @@ function previewWorksRepair(){return withBuildCity(()=>{
  trial.network.cash+=book.cashDelta;$('works-dialog').close();
  return beginPlan(trial,q,{kind:'road',points:e.pts,width:N.crossSection(e).width},'大修 '+e.id,'worksRepair','恢复到 100 分；路段宽度、车道与转向不改动');
 });}
-$('works-open').onclick=()=>{renderWorks();$('works-status').textContent='';$('works-dialog').showModal();};
+$('works-open').onclick=()=>{renderWorks();renderRecycling(PW.report(city.publicWorks),true);$('works-status').textContent='';
+ $('works-recycling-status').textContent='当前执行「'+PW.RECYCLING[city.publicWorks.recycling]+'」。';$('works-dialog').showModal();};
 $('works-close').onclick=()=>$('works-dialog').close();
 $('works-roads-layer').onclick=()=>{$('works-dialog').close();setLayer('works');};
 $('works-funding-apply').onclick=()=>setWorksPolicy('budget');
 $('works-road').onchange=renderWorksDetail;
 $('works-priority-apply').onclick=()=>setWorksPolicy('priority');
 $('works-repair').onclick=previewWorksRepair;
+
+function roadWindowOffer(quote){
+ if(batch||pending||!quote?.ok)return null;
+ return RoadWorkWindow.start(city.network,city.month,quote,city.roadWorkWindow,incident.closed||[]);
+}
+function roadWindowEvidence(q){
+ const length=r=>r?wellNum(r.metres)+' 米':'无可行路线';
+ const movement=x=>length(x.before)+' → '+length(x.after);
+ const members=a=>a.slice(0,6).join('、')+(a.length>6?' 等':'');
+ return '端点双向驾车：去程 '+movement(q.there)+'，返程 '+movement(q.back)+'；公交 '+q.rerouted.length+' 条改道'+(q.rerouted.length?'（'+members(q.rerouted)+'）':'')+'，'+q.stopped.length+' 条暂停'+(q.stopped.length?'（'+members(q.stopped)+'）':'')+'。';
+}
+function inspectRoadWindow(){
+ const id=$('works-road').value,normal=PW.quoteRepair(city.publicWorks,city,id,{cash:1e9}),offer=roadWindowOffer(normal);
+ const active=city.roadWorkWindow?.edge===id;
+ if(active){
+  const network=operatingNetwork(city.network,new Set(incident.otherClosures||[])),q=RoadWorkWindow.reassess(network,id);
+  $('works-window-proof').textContent=q?roadWindowEvidence(q)+' 按当前路网重算。检查没有开放道路。':'该路段还有其他封路原因；提前结束大修不会解除它们。';
+  return null;
+ }
+ const q=offer&&RoadWorkWindow.reassess(effective||city.network,id);
+ if(q)$('works-window-proof').textContent=roadWindowEvidence(q)+' 不停路 ¥'+wellNum(normal.cost)+'；封路 ¥'+wellNum(offer.cost)+'，节省 ¥'+wellNum(offer.extra)+'。只比较当前路网，城市没有更改。';
+ return q?{q,normal,offer}:null;
+}
+function previewRoadWindow(){
+ if(!checkCanSave())return;
+ const detail=inspectRoadWindow();
+ if(!detail||city.network.cash<detail.offer.cost)return;
+ const {q,normal,offer}=detail,trial=structuredClone(city),e=trial.network.edges.find(x=>x.id===offer.edge);
+ if(!PW.applyRepair(trial.publicWorks,trial,normal,{cash:1e9}).ok)return;
+ trial.network.cash-=offer.cost;trial.roadWorkWindow=offer;
+ $('works-dialog').close();
+ const detour=q.there.after?.points||q.back.after?.points;
+ beginPlan(trial,{ok:true},{kind:'road',points:e.pts,width:N.crossSection(e).width,detour},'封路大修 '+e.id,'worksRepair',roadWindowEvidence(q)+' 第 '+offer.until+' 月结算后自动开放');
+}
+function previewRoadWindowOpening(){
+ const w=city.roadWorkWindow;
+ if(!w||batch||pending||!checkCanSave()||city.network.cash<w.extra)return;
+ const e=city.network.edges.find(x=>x.id===w.edge);if(!e)return;
+ const trial=structuredClone(city);trial.roadWorkWindow=null;trial.network.cash-=w.extra;
+ $('works-dialog').close();beginPlan(trial,{ok:true},{kind:'road',points:e.pts,width:N.crossSection(e).width},'提前开放 '+e.id,'worksRepair','补交原有折扣，恢复正常路网；汛期、单行和转向规则仍然有效');
+}
+$('works-window-check').onclick=inspectRoadWindow;
+$('works-window-repair').onclick=previewRoadWindow;
+$('works-window-open').onclick=previewRoadWindowOpening;
+
 $('works-where').onclick=()=>{
  const e=city.network.edges.find(q=>q.id===$('works-road').value),p=e?.pts[Math.floor(e.pts.length/2)];if(!p)return;
  $('works-dialog').close();setLayer('works');selected={edge:e.id};focusView(p.x,p.y,1.5);renderDetails();
+};
+const gridCohorts={homes:'住宅',businesses:'商业、工业与办公',other:'其他地块'};
+function showGridPriority(reset=false){
+ const t=$('grid-priority-type').value,mode=$('grid-priority-mode'),status=$('grid-priority-status'),out=$('grid-priority-comparison'),b=$('grid-priority-apply');
+ const current=U.priority(city.utilities,t),enabled=U.isManaged(city.utilities,t);
+ if(reset)mode.value=current;
+ b.disabled=!enabled||mode.value===current||!!(pending||batch);
+ mode.disabled=!enabled;
+ if(!enabled){out.replaceChildren();status.textContent='这个网络还是兼容供给；建实体线路后可设置。';return;}
+ const trial=U.restore(city.utilities);
+ if(!trial||!U.setPriority(trial,t,mode.value))return;
+ const done=mode.value===current?utilityMetrics:U.evaluate(trial,city.civic,gridPlan?{
+  syntheticSources:gridPlan.sources,sourceOverrides:gridPlan.overrides,quality:gridPlan.quality,strictComponents:true
+ }:{});
+ const rows=U.allocationImpact(city.civic,t,utilityMetrics,done);
+ if(!Object.keys(rows).length){out.replaceChildren();status.textContent='当前：'+U.MARKS[current]+'；还没有地块需求。';return;}
+ status.textContent='当前：'+U.MARKS[current]+' · 可用设施与线路保持不变。'+(current===mode.value?'当前供给／需求、稳定供给地块数。':'当前 → 试用，不写设置、不改月结。');
+ const compare=(a,b,fmt=wellNum)=>current===mode.value?fmt(a):fmt(a)+' → '+fmt(b);
+ const total=Object.values(rows).reduce((n,v)=>[n[0]+v.before,n[1]+v.after,n[2]+v.demand],[0,0,0]);
+ out.innerHTML=lines(Object.entries(rows).map(([k,v])=>[gridCohorts[k],compare(v.before,v.after)+' / '+wellNum(v.demand)+' 单位 · '+compare(v.reliableBefore,v.reliableAfter)+' / '+v.count+' 宗稳定供给']).concat([
+  ['全市实际分配／需求',compare(total[0],total[1])+' / '+wellNum(total[2])+' 单位']
+ ]));
+}
+$('grid-priority').ontoggle=()=>{if($('grid-priority').open)showGridPriority(true);};
+$('grid-priority-type').onchange=()=>showGridPriority(true);
+$('grid-priority-mode').onchange=()=>showGridPriority();
+$('grid-priority-apply').onclick=()=>{
+ const t=$('grid-priority-type').value,mode=$('grid-priority-mode').value;
+ if(pending||batch||!checkCanSave()||mode===U.priority(city.utilities,t))return;
+ const tr=structuredClone(city);if(!U.setPriority(tr.utilities,t,mode))return;
+ if(!save(tr))return $('grid-status').textContent=saveError;
+ city=tr;refresh();renderGrid();
+ $('grid-status').textContent='已保存 '+U.TYPES[t].name+' 的分配顺序，已结算月份不变。';
 };
 function renderGrid(){
  const g=GR.report(city.grid),q=gridPlan,w=g.last?.weather||q?.weather||{},p=g.totals,s=utilityMetrics?.types||{};
@@ -1615,17 +2058,99 @@ function renderGrid(){
   const li=document.createElement('li');li.textContent=(type==='water'?'水网':'电网')+' '+id+' · 已供 '+wellNum(x.used)+' ／需求 '+wellNum(x.need)+(type==='water'?' · 水质 '+wellNum(x.waterQuality*100)+'%':'');islands.append(li);
  }}
  renderGridSite();
+ if($('grid-priority').open)showGridPriority(true);
 }
 function renderGridSite(){
  const id=$('grid-site').value,r=GR.report(city.grid),s=city.grid.sites.find(v=>v.id===id),q=gridPlan?.byAsset?.[id],monthly=r.byAsset[id];
  $('grid-funding').value=s?.funding??100;$('grid-fund').disabled=!s||!!(batch||pending);$('grid-locate').disabled=!s;
  $('grid-site-detail').innerHTML=s?lines([['当前连接',q?.connected?'已接通 '+q.component:'未接通实体网络'],['设施状态',gridError(q?.reason)],['上次月结供出',wellNum(monthly?.used)],['本月可储量',wellNum(r.storage[id])]]):'可从「建设 → 水电设施」新建。';
+ showGridReserve(true);renderBackupPolicy(s);
 }
+function showGridReserve(reset=false){
+ const id=$('grid-site').value,r=GR.report(city.grid),s=r.sites.find(v=>v.id===id),q=gridPlan?.byAsset?.[id],box=$('grid-reserve');
+ box.hidden=!s||!GR.TYPES[s.kind].storage;
+ if(box.hidden){box.open=false;$('grid-reserve-comparison').replaceChildren();$('grid-reserve-history').replaceChildren();return;}
+ const floor=$('grid-reserve-floor'),em=$('grid-reserve-emergency'),current=GR.reservePolicy(s);
+ if(reset){floor.value=String(current.floor);em.checked=current.emergency;}
+ if(+floor.value===0)em.checked=false;
+ em.disabled=+floor.value===0;
+ const changed=current.floor!==+floor.value||current.emergency!==em.checked,stock=r.storage[id]||0;
+ $('grid-reserve-apply').disabled=!changed||!!(pending||batch);
+ const proposed={...s,reserveFloor:+floor.value,reserveEmergency:em.checked};
+ const active=q?.connected&&s.funding>0,stress=q?.reserveStress===1;
+ const a=GR.reserveDispatch(s,stock,stress,active),b=GR.reserveDispatch(proposed,stock,stress,active);
+ const compare=(x,y)=>changed?wellNum(x)+' → '+wellNum(y):wellNum(x);
+ $('grid-reserve-comparison').innerHTML=lines([
+  ['当前库存',wellNum(stock)],
+  ['最低储备目标',compare(a.threshold,b.threshold)],
+  ['当前可动用库存（未扣出力限制）',compare(a.available,b.available)],
+  ['计算条件',!q?.connected?'未接通实体网络，不能供出':s.funding===0?'无运营经费，不能供出':stress?'本分区当前符合严重扰动阈值':'当前没有达到严重扰动阈值'],
+  ['策略状态',changed?'所选试用值未保存，库存与已结算账不变。':b.released?'按设置可动用保留量，实际供出以月结为准。':'已保存，只有实际出库才扣储量。']
+ ]);
+ const m=r.byAsset[id];
+ $('grid-reserve-history').innerHTML=m?lines([
+  ['第 '+r.month+' 月实际出库／期末库存',wellNum(m.discharged)+' / '+wellNum(m.closing)],
+  ['该月开库时保留量',wellNum(m.reserveHeld)+(m.reserveReleased?' · 严重扰动允许使用保留量':'')]
+ ]):'<p class="help">推进一个月后查看实际出库与库存。</p>';
+}
+const backupBox=$('grid-backup'),backupCap=$('grid-backup-cap'),backupOnly=$('grid-backup-only');
+let backupQuoteKey=null;
+const backupKey=()=>JSON.stringify([city.month,city.grid.revision,$('grid-site').value,backupCap.valueAsNumber,backupOnly.checked]);
+function clearBackupQuote(){
+ backupQuoteKey=null;$('grid-backup-apply').disabled=true;$('grid-backup-quote').replaceChildren();
+}
+function backupScope(r){return r.backupToWaterOnly?'仅水设备':'一般供电';}
+function renderBackupPolicy(site){
+ backupBox.hidden=site?.kind!=='backup';clearBackupQuote();
+ if(backupBox.hidden){backupBox.open=false;return;}
+ const g=GR.report(city.grid),live=GR.backupPolicy(site),r=g.byAsset[site.id];
+ backupCap.value=live.cap;backupOnly.checked=live.waterOnly;
+ const key=live.cap<0?'不限额':wellNum(live.cap);
+ $('grid-backup-status').textContent='已保存上限 '+key+' · '+(live.waterOnly?'仅供相连水设备':'可向一般地块供电')+'。';
+ $('grid-backup-history').innerHTML=r?lines([
+  ['第 '+g.month+' 月实际出力／水设备占用',wellNum(r.used)+'／'+wellNum(r.internal)],
+  ['该站实际燃料／供电范围','¥'+wellNum(r.fuelCost)+'／'+backupScope(r)],
+  ...g.backupHistory.filter(v=>v.id===site.id&&v.month!==g.month).slice(-4).reverse().map(v=>['第 '+v.month+' 月',wellNum(v.used)+' 发电 · '+wellNum(v.internal)+' 供水设备 · ¥'+wellNum(v.fuelCost)])
+ ]):'推进月份后查看实际分账。';
+}
+backupCap.oninput=backupOnly.onchange=()=>{
+ clearBackupQuote();$('grid-backup-status').textContent='选项未保存，已结算结果与库存不变。';
+};
+function backupTrial(id,cap,only){
+ const target={...city,month:city.month+1,grid:structuredClone(city.grid)};
+ if(cap!==null&&!GR.setBackupPolicy(target.grid,id,cap,only))return null;
+ const {results,plan,geo}=utilityScenario(target);if(!plan)return null;
+ const result=GR.advance(target.grid,target,{...geo,plan,usage:results.sources});
+ return result.ok?{result,row:result.byAsset[id]}:null;
+}
+$('grid-backup-preview').onclick=()=>{
+ if(!backupCap.reportValidity())return;
+ const id=$('grid-site').value,a=backupTrial(id,null,false),b=backupTrial(id,backupCap.valueAsNumber,backupOnly.checked);
+ if(!a?.row||!b?.row){$('grid-backup-status').textContent='当前结构不足以比较该站。';return;}
+ const old=GR.backupPolicy(city.grid.sites.find(x=>x.id===id)),arrow=fn=>wellNum(fn(a))+' → '+wellNum(fn(b));
+ backupQuoteKey=backupKey();$('grid-backup-apply').disabled=!!(pending||batch||saveConflict)||(old.cap===backupCap.valueAsNumber&&old.waterOnly===backupOnly.checked);
+ $('grid-backup-status').textContent='固定当前道路、地块与管线，按下一月天气和已排定演练试算，不改库存。';
+ $('grid-backup-quote').innerHTML=lines([
+  ['本电站出力／供水设备',arrow(v=>v.row.used)+' ／ '+arrow(v=>v.row.internal)],
+  ['本电站燃料费用','¥'+arrow(v=>v.row.fuelCost)],['全市燃料费用','¥'+arrow(v=>v.result.totals.fuel)],
+  ['电网地块供电／缺供',arrow(v=>v.result.totals.powerSupplied)+' ／ '+arrow(v=>v.result.totals.powerShortage)],
+  ['全市供水／缺供',arrow(v=>v.result.totals.waterSupplied)+' ／ '+arrow(v=>v.result.totals.waterShortage)]
+ ]);
+};
+$('grid-backup-apply').onclick=()=>{
+ if(!backupQuoteKey||backupKey()!==backupQuoteKey||pending||batch||!checkCanSave())return;
+ const tr=structuredClone(city);if(!GR.setBackupPolicy(tr.grid,$('grid-site').value,backupCap.valueAsNumber,backupOnly.checked)||!save(tr)){
+  $('grid-backup-status').textContent=saveError||'未保存此电站策略。';return;
+ }
+ city=tr;refresh();renderGrid();$('grid-backup-status').textContent='已保存，只有实际发电才记下月燃料；未扣款或重算历史。';
+};
 function gridChange(kind,arg){
  if(pending||batch||!checkCanSave())return;
  const tr=structuredClone(city);
  if(kind==='fund'){
   if(!$('grid-funding').reportValidity()||!GR.setFunding(tr.grid,$('grid-site').value,+$('grid-funding').value))return;
+ }else if(kind==='reserve'){
+  if(!GR.setReservePolicy(tr.grid,$('grid-site').value,+$('grid-reserve-floor').value,$('grid-reserve-emergency').checked))return;
  }else{
   if(!sandbox||!tr.grid.enabled)return;
   tr.gridDrill=arg?{kind:arg,month:city.month+1}:null;
@@ -1637,6 +2162,9 @@ $('grid-open').onclick=()=>{renderGrid();$('grid-status').textContent='';$('grid
 $('grid-close').onclick=()=>$('grid-dialog').close();
 $('grid-site').onchange=renderGridSite;
 $('grid-fund').onclick=()=>gridChange('fund');
+$('grid-reserve-floor').onchange=()=>showGridReserve();
+$('grid-reserve-emergency').onchange=()=>showGridReserve();
+$('grid-reserve-apply').onclick=()=>gridChange('reserve');
 $('grid-dry').onclick=()=>gridChange('drill','dry');
 $('grid-outage').onclick=()=>gridChange('drill','outage');
 $('grid-drill-cancel').onclick=()=>gridChange('drill',null);
@@ -1659,12 +2187,13 @@ function renderCampus(){
   ['主楼',p.siteId],['下期增设学位',wellNum(available?.bonus)+' 位'],['真实通学扩展',wellNum(available?.rangeBonus)+' 米'],
   ['已结算入学／毕业',wellNum(v?.enrolled)+' / '+wellNum(v?.graduates)],['设有专业的毕业生',wellNum(v?.specializedGraduates)],
   ['宿舍入住／可用床位',wellNum(v?.bedsUsed)+' / '+wellNum(v?.beds)],['教职到岗／需求',wellNum(v?.staff)+' / '+wellNum(v?.jobs)],
-  ['本月研究产出',wellNum(v?.research)],['校园累计科研点',wellNum(q.points)],['校园收支净额',moneyBadge(v?.net)],
+  ['本月总产出／用于产业委托',wellNum(v?.research)+' / '+wellNum(v?.commissionPoints)],['校园累计公开科研点',wellNum(q.points)],['校园收支净额',moneyBadge(v?.net)],
   ['说明',v?'第 '+q.month+' 月结算。设施要实际接通、有人运营。':'先推进一月，让已连通设施分配教职。']]);
  const program=$('campus-programs');program.innerHTML=p?lines(Object.entries(CL.DISCIPLINES).map(([k,d])=>{
   const u=v?.byProgram?.[k],a=v?.byDegree?.[k],n=typeof u==='number'?u:u?.enrolled,graduated=typeof a==='number'?a:a?.graduates;
   return [d.name,wellNum(n)+' 在读 · '+wellNum(graduated)+' 毕业 · 本地行业需求 '+wellNum(q.industryDemand?.[k])];
  })):'';
+ renderCampusCommission(p,q);
  const labs=$('campus-buildings');labs.replaceChildren();
  for(const a of (p?.assets||[])){
   const status=v?.assets?.find(x=>x.id===a.id),li=document.createElement('li'),b=document.createElement('button');
@@ -1673,6 +2202,53 @@ function renderCampus(){
   li.append(b);labs.append(li);
  }
 }
+const commissionSelect=$('campus-commission-mode'),commissionButton=$('campus-commission-apply');
+commissionSelect.replaceChildren(new Option('不承接，全部保留为公开研究','off'),
+ ...Object.entries(CL.DISCIPLINES).map(([k,d])=>new Option(d.name,k)));
+let commissionDraft=null;
+const commissionKey=()=>JSON.stringify([city.month,$('campus-zone').value,commissionSelect.value]);
+function renderCampusCommission(c,q){
+ commissionDraft=null;$('campus-commission-compare').replaceChildren();commissionButton.disabled=true;
+ commissionSelect.value=c?.commission||'off';
+ $('campus-commission-status').textContent='下一期：'+(CL.DISCIPLINES[commissionSelect.value]?.name||'全量公开研究')+'。不另收签约费。';
+ const list=$('campus-commission-history');
+ const recent=(q.commissionHistory||[]).filter(r=>r.districtId===c?.id).slice(-6).reverse();
+ list.replaceChildren(...recent.map(r=>{
+  const li=document.createElement('li'),why=CL.COMMISSION_REASON[r.reason];
+  li.textContent='第 '+r.month+' 月 · '+CL.DISCIPLINES[r.discipline].name+' · 本地雇主 '+r.partners+' · 交付 '+r.points+' 点 · 实收 ¥'+format.format(r.income)+(r.points?'':' · '+why);
+  return li;
+ }));
+ if(!recent.length)list.textContent='尚未结算委托。';
+}
+commissionSelect.onchange=()=>{
+ commissionDraft=null;commissionButton.disabled=true;$('campus-commission-compare').replaceChildren();
+ $('campus-commission-status').textContent='仅修改试用方向；此前配置及已结算记录没有变化。';
+};
+$('campus-commission-preview').onclick=()=>{
+ const id=$('campus-zone').value,kind=commissionSelect.value,old=city.campus.campuses.find(c=>c.id===id);
+ const quote=CL.quoteCommission(city.campus,city,id,kind,{...campusOptions(),labor:L.report(city.labor)});
+ if(!quote){$('campus-commission-status').textContent='没有可承接的实际校区。';return;}
+ commissionDraft=commissionKey();
+ const pair=f=>f(quote.original)+' → '+f(quote.proposed);
+ const names=o=>CL.DISCIPLINES[o.discipline]?.name||'公开研究';
+ $('campus-commission-status').textContent=quote.baselineMonth?'按第 '+quote.baselineMonth+' 月科研产出和当前可运营校区估算。下月按实际师生、雇主和共享额度重新结算。':'尚无已结算研究，试算暂为零；可先保存下一期方向。';
+ $('campus-commission-compare').innerHTML=lines([
+  ['当前 → 试用方向',pair(names)],['有真实在岗人员的本地雇主',pair(o=>wellNum(o.partners))],['校区可用的共享额度',pair(o=>wellNum(o.available))],
+  ['原学科产出／可转委托',pair(o=>wellNum(o.produced)+'／'+wellNum(o.points))],
+  ['额外收入／减少公开研究',pair(o=>'¥'+format.format(o.income)+'／'+wellNum(o.points)+' 点')],
+  ['试用结果',!quote.proposed.ready&&kind!=='off'?'校区暂无可用实验室':CL.COMMISSION_REASON[quote.proposed.reason]]
+ ]);
+ commissionButton.disabled=kind===(old?.commission||'off')||!!(pending||batch||saveConflict);
+};
+commissionButton.onclick=()=>{
+ if(pending||batch||!commissionDraft||commissionDraft!==commissionKey()||!checkCanSave())return;
+ const tr=structuredClone(city),id=$('campus-zone').value;
+ if(!CL.setCommission(tr.campus,id,commissionSelect.value)||!save(tr)){
+  $('campus-commission-status').textContent=saveError||'未保存委托方向。';return;
+ }
+ city=tr;refresh();renderCampus();
+ $('campus-commission-status').textContent='已保存下一期方向；未预收、未扣科研点，也未推进月份。';
+};
 function updateCampus(kind){
  if(pending||batch||!checkCanSave())return $('campus-status').textContent='请先处理当前蓝图。';
  const id=$('campus-zone').value,tr=structuredClone(city);let ok=false;
@@ -1734,7 +2310,7 @@ function renderCareers(){
   const li=document.createElement('li');li.textContent='第 '+h.month+' 月 · '+(h.action==='promoted'?'晋升':'见习')+' '+h.count+' 人 · '+(E.SECTORS[h.sector]?.name||h.work)+' · '+L.ROLES[h.role].name;history.append(li);
  }
  if(!history.children.length)history.textContent='尚无见习或晋升记录。';
- renderCareerDetails();
+ renderCareerDetails();renderTransition();
 }
 function locateCareer(id){
  const q=city.civic.lots.find(x=>x.id===id);if(!q)return;
@@ -1752,6 +2328,51 @@ $('career-policy-apply').onclick=()=>{
  if(!CR.setPolicy(tr.careers,k))return;
  if(!save(tr))return $('career-feedback').textContent=saveError;
  city=tr;refresh();renderCareers();$('career-feedback').textContent='已保存，下月结算生效；本月工资和岗位不变。';
+};
+let transitionQuote=null;
+const transitionCapLabel=v=>v?'每月最多 '+v+' 人':'未启用';
+function resetTransitionQuote(){
+ transitionQuote=null;$('transition-quote').replaceChildren();$('transition-note').textContent='';$('transition-apply').disabled=true;
+}
+function transitionRows(node,rows){
+ node.replaceChildren();
+ for(const v of rows){
+  const d=document.createElement('div'),title=document.createElement('span'),where=document.createElement('button');
+  d.className='school-entry';title.textContent=v.home+' · 原厂 '+v.work+' · 职校 '+v.school+' · '+v.count+' 人';
+  where.type='button';where.textContent='定位';where.setAttribute('aria-label','定位参训住区 '+v.home);
+  where.onclick=()=>{
+   $('career-dialog').close();setLayer('labor');focusView(v.x,v.y,1.45);
+   selected=city.civic.lots.some(q=>String(q.id)===v.home)?{lot:v.home}:null;renderDetails();
+  };
+  d.append(title,where);node.append(d);
+ }
+}
+function renderTransition(){
+ resetTransitionQuote();const s=city.careers;$('transition-cap').value=String(s.transitionCap);
+ $('transition-status').textContent='当前政策：'+transitionCapLabel(s.transitionCap)+'。';
+ const logs=$('transition-history');logs.replaceChildren();
+ for(const v of s.transitionHistory.slice().reverse()){
+  const li=document.createElement('li');li.textContent='第 '+v.month+' 月 · 符合 '+v.eligible+' 人 · 空位 '+v.seats+' · 实训 '+v.enrolled+' 人 · 支出 ¥'+format.format(v.cost);logs.append(li);
+ }
+ if(!logs.children.length)logs.textContent='暂无结算。旧存档不默认启用。';
+ transitionRows($('transition-details'),s.transitionHistory.at(-1)?.rows||[]);
+}
+$('transition-cap').onchange=resetTransitionQuote;
+$('transition-preview').onclick=()=>{
+ const cap=+$('transition-cap').value;resetTransitionQuote();
+ const a=Q.workshopAccess(city.education,city,campusOptions()),p=CR.compareTransition(city.careers,city,cap,a);if(!p)return;
+ transitionQuote={cap,month:city.month};
+ const d=document.createElement('p'),div=document.createElement('div');d.textContent='上限：原岗位已关闭 '+p.proposed.eligible+' 人 · 职校可用 '+p.proposed.seats+' 席 · 当前 '+p.current.enrolled+' → 所选 '+p.proposed.enrolled+' 人 · 最多支出 ¥'+format.format(p.proposed.cost);
+ $('transition-quote').append(d,div);transitionRows(div,p.proposed.rows);
+ $('transition-note').textContent='按现有路网和上次职校留位估算。实际会先分配正常岗位和学生座位，只有仍未获聘且走得到职校的人才参训。';
+ $('transition-apply').disabled=!!(pending||batch)||cap===city.careers.transitionCap;
+};
+$('transition-apply').onclick=()=>{
+ const p=transitionQuote;if(pending||batch||!p||p.cap!==+$('transition-cap').value)return;
+ if(p.month!==city.month){resetTransitionQuote();$('transition-note').textContent='城市已推进月份，请重新比较。';return;}
+ const tr=structuredClone(city);if(!CR.setTransitionCap(tr.careers,p.cap))return;
+ if(!save(tr)){$('transition-note').textContent=saveError;return;}
+ city=tr;refresh();renderTransition();$('transition-note').textContent='已保存，下次结算只按实际参训扣款。';
 };
 $('labor-show').onclick=()=>setLayer('labor');
 function makeService(tr,lines=commuteMap?.lines||[],n=tr.network,transfers=commuteMap?.transfers||[]){
@@ -1771,13 +2392,66 @@ function fillServiceOps(){
  serviceLineForm();
 }
 const regionalPassengerDialog=$('regional-passengers-dialog');
-let regionalPassengerRows=[];
+let regionalPassengerRows=[],passengerQuotaProof=null;
 function regionalPassengerFocus(point,layerName){
  regionalPassengerDialog.close();setLayer(layerName);focusView(point.x,point.y,1.4);
  const surface=mode3d?$('map3d'):canvas;surface.scrollIntoView({block:'nearest',behavior:'instant'});surface.focus({preventScroll:true});
 }
+function selectedPassengerGateway(){return regionalPassengerRows.find(x=>x.id===$('regional-passengers-gate').value);}
+const quotaInput=key=>$('regional-quota-'+key);
+function currentPassengerQuote(){
+ const gate=selectedPassengerGateway(),inbound=quotaInput('inbound'),outbound=quotaInput('outbound');
+ if(!gate||!inbound.validity.valid||!outbound.validity.valid)return null;
+ return {id:gate.id,inbound:inbound.valueAsNumber,outbound:outbound.valueAsNumber};
+}
+function passengerChanges(a,b){return !!(a&&b&&(a.inbound!==b.inbound||a.outbound!==b.outbound));}
+function clearPassengerProof(){
+ passengerQuotaProof=null;$('regional-quota-comparison').replaceChildren();$('regional-quota-save').disabled=true;
+ const q=currentPassengerQuote(),gate=selectedPassengerGateway();
+ $('regional-quota-preview').disabled=!q||!passengerChanges(q,gate.quota)||hasUnconfirmedWork();
+ $('regional-quota-feedback').textContent=hasUnconfirmedWork()?'先收尾或取消未确认的施工，再比较配额。':'';
+}
+function resetPassengerForm(){
+ const gate=selectedPassengerGateway(),q=gate?.quota,book=city.regionalPassengerRecord,r=book?.rows?.[gate?.id];
+ for(const k of ['inbound','outbound']){
+  const n=quotaInput(k);n.value=q?.[k]??'';n.disabled=!gate;
+ }
+ $('regional-quota-history').textContent=r?'第 '+book.month+' 月快照 · 配额 '+r.quota.inbound+' 入／'+r.quota.outbound+' 出，分配 '+r.inbound+' 入／'+r.outbound+' 出。':'此口岸尚无按月保存的客流分配快照。';
+ clearPassengerProof();
+}
+for(const k of ['inbound','outbound'])quotaInput(k).oninput=clearPassengerProof;
+$('regional-quota-preview').onclick=()=>{
+ const q=currentPassengerQuote(),gate=selectedPassengerGateway();
+ if(!q||!passengerChanges(q,gate.quota)||hasUnconfirmedWork())return;
+ const lots=transitDemandLots(),old=passengerNetworkFor(city.regionalPassengerQuotas,lots);
+ const quotas=T.normalizePassengerQuotas({...city.regionalPassengerQuotas,[q.id]:q}),after=passengerNetworkFor(quotas,lots);
+ const beforeRows=RegionalPassengers.collect(old),rows=RegionalPassengers.collect(after);
+ const delta=rows.find(x=>x.id===q.id),base=beforeRows.find(x=>x.id===q.id);
+ if(!delta||!base)return;
+ const shifted=rows.filter(r=>r.id!==q.id&&passengerChanges(r,beforeRows.find(x=>x.id===r.id)));
+ const fmt=format.format.bind(format),trip=x=>fmt(x.inbound)+' 入／'+fmt(x.outbound)+' 出';
+ const list=[
+  ['选中口岸的实际分配',trip(base)+' → '+trip(delta)],
+  ['所有外联口岸的实际分配',trip(old.total)+' → '+trip(after.total)],
+  ['本地客运',fmt(old.total.localPassengers)+' → '+fmt(after.total.localPassengers)+' 人'],
+  ['航班月度票款推演','¥'+fmt(RegionalPassengers.airFare(old))+' → ¥'+fmt(RegionalPassengers.airFare(after))],
+  ...shifted.map(r=>[r.name+'的联动',trip(beforeRows.find(x=>x.id===r.id))+' → '+trip(r)])
+ ];
+ $('regional-quota-comparison').replaceChildren(...list.map(([key,value])=>{const row=document.createElement('li');row.textContent=key+'：'+value;return row;}));
+ passengerQuotaProof={owner:city,month:city.month,selection:q,quotas};
+ $('regional-quota-save').disabled=false;$('regional-quota-feedback').textContent='使用相同市况比较，未保存。配额不是乘客保证，铁路实际票款仍由完成的行程计。';
+};
+$('regional-quota-save').onclick=()=>{
+ const q=currentPassengerQuote(),p=passengerQuotaProof,status=$('regional-quota-feedback');
+ if(!p||q?.id!==p.selection.id||passengerChanges(q,p.selection)||p.owner!==city||p.month!==city.month||hasUnconfirmedWork()){status.textContent='市况或选项已变，请重新比较。';return;}
+ if(!checkCanSave()){status.textContent=saveError||'存档不可写。';return;}
+ const tr=structuredClone(city);tr.regionalPassengerQuotas=p.quotas;
+ if(!save(tr)){status.textContent=saveError||'未保存配额。';return;}
+ city=tr;refresh();regionalPassengerRows=RegionalPassengers.collect(transitMetrics);renderRegionalPassenger();
+ status.textContent='配额已保存，不收费。显示的是新计划，已安排的样本行程不取消，已保存的月度快照不改。';
+};
 function renderRegionalPassenger(){
- const gate=regionalPassengerRows.find(g=>g.id===$('regional-passengers-gate').value),out=$('regional-passengers-results');
+ const gate=selectedPassengerGateway(),out=$('regional-passengers-results');
  $('regional-passengers-status').textContent=!gate?'此地图没有可查的客运外联。':!gate.services.length?'尚未有已保存的客运线路连到此口岸。':
   '月度推演 · 入城 '+format.format(gate.inbound)+' 人／出城 '+format.format(gate.outbound)+' 人。此处只统计此口岸。';
  $('regional-passengers-find').disabled=!gate;
@@ -1801,6 +2475,7 @@ function renderRegionalPassenger(){
   }
   return row;
  }));
+ resetPassengerForm();
 }
 $('regional-passengers-open').onclick=()=>{
  if(modalOpen())return;
@@ -1812,6 +2487,7 @@ $('regional-passengers-open').onclick=()=>{
  renderRegionalPassenger();regionalPassengerDialog.showModal();select.focus({preventScroll:true});
 };
 $('regional-passengers-close').onclick=()=>regionalPassengerDialog.close();
+regionalPassengerDialog.addEventListener('close',()=>{passengerQuotaProof=null;});
 $('regional-passengers-gate').onchange=renderRegionalPassenger;
 const transitDirectoryDialog=$('transit-directory-dialog');
 let transitDirectoryRows=[];
@@ -1865,8 +2541,17 @@ function renderStationTrip(){
  results.replaceChildren();$('station-trip-swap').disabled=!from||!to||from===to;
  if(!from||!to){status.textContent='需要至少两座可达站点和正在营运的客运线路。';return;}
  if(from===to){status.textContent='请选择两个不同站点。';return;}
- const resultsBy=stationTrip.model.compare(from,to);
- if(!resultsBy?.fastest){status.textContent='找不到从此站出发、在所选站下车的路径。可对调方向检查返程，或换一个站点。';return;}
+ const stepFree=$('station-trip-stepfree').checked;
+ if(stepFree&&!stationTrip.stepFreeModel){
+  const graph=A.build(city.activeTravel,effective||city.network),stops=stationTrip.map.stops;
+  const entrance=k=>{const p=stops[k];return p.mode==='bus'?p.node:{...p,z:0};};
+  stationTrip.stepFreeModel=StationTrip.create({...stationTrip.tripInputs,walkConnection:edge=>{
+   const path=A.route(graph,entrance(edge.from),entrance(edge.to),'walk',{water:N.water,stepFree:true,radius:47,maxSeconds:230});
+   return path&&path.meters<=220?{...edge,metres:path.meters,seconds:path.seconds+2,maxGrade:path.maxGrade}:null;
+  }});
+ }
+ const resultsBy=(stepFree?stationTrip.stepFreeModel:stationTrip.model).compare(from,to);
+ if(!resultsBy?.fastest){status.textContent=stepFree?'未找到经过无台阶街面核对的完整行程。可取消筛选，查看常规换乘。':'找不到从此站出发、在所选站下车的路径。可对调方向检查返程，或换一个站点。';return;}
  const {fastest,direct}=resultsBy,sec=x=>format.format(x)+' 秒';
  status.textContent=direct?(fastest===direct?'目前直达最快；所选方向无需换乘。':
   '直达约 '+sec(direct.total)+'；换乘方案约 '+sec(fastest.total)+'，预计节省 '+sec(direct.total-fastest.total)+'。'):
@@ -1875,11 +2560,14 @@ function renderStationTrip(){
   const article=document.createElement('article'),header=document.createElement('h3'),summary=document.createElement('p'),list=document.createElement('ol');
   header.textContent=title+' · 约 '+sec(route.total)+' · ¥'+serviceFareNumber.format(route.fare)+'／人';
   summary.className='help';const sum=k=>route.legs.reduce((n,q)=>n+q[k],0);
-  summary.textContent='候车约 '+sec(sum('wait'))+' · 乘车约 '+sec(sum('travel'))+' · 换乘走路约 '+sec(sum('walk'))+'，各项分别取整。';
+  summary.textContent='候车约 '+sec(sum('wait'))+' · 乘车约 '+sec(sum('travel'))+' · 换乘走路约 '+sec(sum('walk'))+'，各项分别取整。'+(sum('rebate')>0?' 按当前票制换乘少付 ¥'+serviceFareNumber.format(sum('rebate'))+'／人。':'')+(sum('capSaving')>0?' 整趟封顶再少付 ¥'+serviceFareNumber.format(sum('capSaving'))+'／人。':'');
   for(const [i,v] of route.legs.entries()){
    const li=document.createElement('li');li.dataset.direction=v.line;
    const leg=serviceFormat(v.mode)+' '+v.physical+'：'+stationTripName(v.from)+' → '+stationTripName(v.to);
-   li.textContent=i?(v.walk?'先沿步行路走 '+Math.round(v.metres)+' 米 · ':'同站换乘 · ')+leg:leg;list.append(li);
+   li.textContent=(i?(v.walk?'先沿步行路走 '+Math.round(v.metres)+' 米'+(Number.isFinite(v.maxGrade)?'（最大纵坡 '+(v.maxGrade*100).toFixed(1)+'%）':'')+' · ':'同站换乘 · ')+leg:leg)+' · ¥'+serviceFareNumber.format(v.fare)+(v.rebate?'（抵扣 ¥'+serviceFareNumber.format(v.rebate)+'）':'')+(v.capSaving?'（封顶少付 ¥'+serviceFareNumber.format(v.capSaving)+'）':'');list.append(li);
+  }
+  if(route.legs.some(q=>{const l=stationTrip.map.lines?.find(l=>l.id===q.line);return l&&(l.span&&l.span!=='all'||l.dwell>0); })){
+   summary.textContent+=' 限时段或延长开门按当前尚未发车的班次计算；不猜测途中车辆。';
   }
   article.append(header,summary,list);results.append(article);
  }
@@ -1895,8 +2583,9 @@ function renderStationTrip(){
 }
 $('station-trip-open').onclick=()=>{
  if(modalOpen())return;
- const map=commuteMap||{},model=StationTrip.create(map);
- stationTrip={map,model,facilities:new Map(city.transit.stations.map(q=>[q.id,q]))};
+ const map=commuteMap||{},upcoming=new Map((serviceOps?.lines()||[]).map(l=>[l.id,l.nextDeparture]));
+ const tripInputs={...map,lines:map.lines?.map(l=>({...l,nextDeparture:upcoming.get(l.id)})),at:serviceOps?.now()||0},model=StationTrip.create(tripInputs);
+ stationTrip={map,model,tripInputs,facilities:new Map(city.transit.stations.map(q=>[q.id,q]))};
  const sorted=model.platforms.map(id=>[id,stationTripName(id)]).sort((a,b)=>a[1].localeCompare(b[1],'zh-CN', {numeric:true}));
  for(const key of ['from','to']){
   const sel=$('station-trip-'+key),prev=sel.value;
@@ -1908,7 +2597,7 @@ $('station-trip-open').onclick=()=>{
  renderStationTrip();stationTripDialog.showModal();$('station-trip-from').focus({preventScroll:true});
 };
 $('station-trip-close').onclick=()=>stationTripDialog.close();
-$('station-trip-from').onchange=$('station-trip-to').onchange=renderStationTrip;
+$('station-trip-from').onchange=$('station-trip-to').onchange=$('station-trip-stepfree').onchange=renderStationTrip;
 $('station-trip-swap').onclick=()=>{
  const a=$('station-trip-from'),b=$('station-trip-to'),prev=a.value;a.value=b.value;b.value=prev;renderStationTrip();
 };
@@ -1984,13 +2673,20 @@ $('bus-repair-preview').onclick=()=>{
 function serviceLineForm(){
  const q=serviceOps?.report().lines[$('service-ops-line').value],sel=$('service-ops-vehicle');
  sel.replaceChildren(...Object.entries(S.MODES[q?.mode]?.variants||{}).map(([k,v])=>{
-  const o=new Option(v.name+' · '+v.seats+' 位',k);o.disabled=!!v.garage&&!q.garage;return o;
+  const o=new Option(v.name+' · '+v.seats+' 位',k);o.disabled=v.charge?(!q.chargingOptions?.length&&q.requested?.vehicle!==k):!!v.garage&&!q.garage;return o;
  }));
- if(q)sel.value=q.vehicle;
+ if(q)sel.value=q.requested?.vehicle==='electric'?'electric':q.vehicle;
  $('service-ops-headway').value=q?.designHeadway??q?.headway??45;$('service-ops-fare').value=q?.currentFare??2;
+ $('service-ops-transfer-rebate').value=q?.transferRebate??0;
+ const scheduled=['metro','rail','tram'].includes(q?.mode);
+ $('service-span-wrap').hidden=!scheduled;$('service-span-tip').hidden=!scheduled;$('service-ops-span').value=q?.span||'all';
+ $('service-ops-span').disabled=!scheduled||!q.valid||!!(pending||batch);
+ const canDwell=q?.canDwell===true;
+ $('service-dwell-wrap').hidden=!canDwell;$('service-dwell-help').hidden=!canDwell;
+ $('service-ops-dwell').value=q?.dwell||0;$('service-ops-dwell').disabled=!canDwell||!q?.valid||hasUnconfirmedWork();
  $('service-bus-repair').hidden=q?.mode!=='bus';
  const disabled=!q?.valid||!!(pending||batch);
- for(const id of ['service-ops-vehicle','service-ops-headway','service-ops-fare','service-ops-apply'])$(id).disabled=disabled;
+ for(const id of ['service-ops-vehicle','service-ops-headway','service-ops-fare','service-ops-transfer-rebate','service-ops-apply'])$(id).disabled=disabled;
 }
 function renderServiceOps(){
  if(!serviceOps||layer!=='serviceOps')return;
@@ -2002,9 +2698,16 @@ function renderServiceOps(){
  $('service-ops-line-readout').dataset.state=v&&!v.valid?'paused':'service';
  $('service-ops-line-readout').textContent=!v?'先规划并接通公交、地铁、电车、铁路或轮渡线路。':!v.valid
   ?'暂停营运 · 当前不发车、不占用车队。'+(v.reason||'请检查线路设施与路径。')
-  :[v.fleet+' 辆／组在编',v.capacity+' 位／车','实际计划班距 '+Math.round(v.headway)+' 秒','候车 '+v.waiting+' 人',v.garage?'车辆库容量 '+v.garageCapacity:'基础调度'].join(' · ');
+  :[v.fleet+' 辆／组在编',v.capacity+' 位／车','实际计划班距 '+Math.round(v.headway)+' 秒','候车 '+v.waiting+' 人',v.garage?'车辆库容量 '+v.garageCapacity:'基础调度',...(v.chargerFallback?[busChargeReason(v.chargerFallback)]:v.vehicle==='electric'?['由 '+Object.keys(v.chargedAt).join('、')+' 供给充电位']:[]),...(v.span&&v.span!=='all'?[v.openWindow?'在发车时段':'当前不再发车；途中未取消']:[])].join(' · ');
  $('service-ops-locate').hidden=!v?.issue?.from?.point;
- $('service-ops-taxi').textContent=t.fleet+' 辆可派 · '+t.busy+' 辆在忙 · '+t.waiting+' 单等候；累计完成 '+t.completed+' 单。';
+ $('service-ops-taxi').textContent=t.fleet+' 辆接通 · '+t.idle+' 辆空闲可派 · '+t.busy+' 辆在忙'+(t.retiring?'（其中 '+t.retiring+' 辆回场后退出）':'')+' · '+t.waiting+' 单等候；累计完成 '+t.completed+' 单。';
+ $('taxi-fleet-open').disabled=!t.depots.length||!!(pending||batch);
+ const f=q.localFareLimit?'当前每人单程最多 '+fareLimitLabel(q.localFareLimit)+'；可在「站到站试算」查看合计。':'未封顶；各线独立收费，可叠加已有换乘抵扣。';
+ if($('local-fare-current').textContent!==f)$('local-fare-current').textContent=f;
+ $('local-fare-open').disabled=hasUnconfirmedWork();
+ const ev=q.chargers.length?q.chargers.filter(x=>x.enabled).length+' 处已启用 · '+q.chargers.reduce((n,x)=>n+x.used,0)+' 个有效充电位已配电车；当前养护 ¥'+format.format(q.period.chargerExpense)+'／月。':'先在交通设施中接建公交车场。';
+ if($('bus-charge-current').textContent!==ev)$('bus-charge-current').textContent=ev;
+ $('bus-charge-open').disabled=!q.chargers.length||hasUnconfirmedWork();
  renderServiceActivity();
  renderServiceInterchanges();
  renderServicePressure(p);
@@ -2021,12 +2724,12 @@ function renderServicePressure(current=serviceOps?.report().period){
  if($('service-pressure-reason').textContent!==reason)$('service-pressure-reason').textContent=reason;
  servicePressurePoint=oldest?.point||null;$('service-pressure-focus').hidden=!servicePressurePoint;
  const posted=city.serviceLedger;
- const signature=JSON.stringify([city.month,current.fareRevenue,current.taxiRevenue,current.fleetExpense,current.net,posted?.month,posted?.fareRevenue,posted?.taxiRevenue,posted?.fleetExpense,posted?.net]);
+ const signature=JSON.stringify([city.month,current.fareRevenue,current.taxiRevenue,current.fleetExpense,current.dispatchExpense,current.transferSavings,current.discountedBoardings,current.journeySavings,current.cappedBoardings,current.net,posted?.month,posted?.fareRevenue,posted?.taxiRevenue,posted?.fleetExpense,posted?.dispatchExpense,posted?.transferSavings,posted?.discountedBoardings,posted?.journeySavings,posted?.cappedBoardings,posted?.net]);
  if(signature===lastServicePressureLedger)return;
  lastServicePressureLedger=signature;
- $('service-ops-finance').innerHTML=lines([['已收乘车票款','¥'+format.format(current.fareRevenue)],['已收出租车费','¥'+format.format(current.taxiRevenue)],['按当前配置预计车队养护','¥'+format.format(current.fleetExpense)],['本期待结算净额','¥'+format.format(current.net)]]);
+ $('service-ops-finance').innerHTML=lines([['已收乘车票款','¥'+format.format(current.fareRevenue)],['换乘少收票款（已扣除）','¥'+serviceFareNumber.format(current.transferSavings||0)+' · '+format.format(current.discountedBoardings||0)+' 人次'],['封顶少收票款（已扣除）','¥'+serviceFareNumber.format(current.journeySavings||0)+' · '+format.format(current.cappedBoardings||0)+' 人次'],['已收出租车费','¥'+format.format(current.taxiRevenue)],['按当前配置预计车队养护','¥'+format.format(current.fleetExpense)],['提前发车调度支出','¥'+format.format(current.dispatchExpense||0)],['本期待结算净额','¥'+format.format(current.net)]]);
  const filled=posted&&Number.isInteger(posted.month)&&posted.month<=city.month&&posted.month>0&&[posted.fareRevenue,posted.taxiRevenue,posted.fleetExpense,posted.net].every(Number.isFinite);
- $('service-ops-posted').innerHTML=filled?lines([['已记账月份','第 '+posted.month+' 月'],['乘车票款','¥'+format.format(posted.fareRevenue)],['出租车费','¥'+format.format(posted.taxiRevenue)],['车队养护','¥'+format.format(posted.fleetExpense)],['营运净额','¥'+format.format(posted.net)]]):'<p>还没有可用的公交营运月结。</p>';
+ $('service-ops-posted').innerHTML=filled?lines([['已记账月份','第 '+posted.month+' 月'],['乘车票款','¥'+format.format(posted.fareRevenue)],['已入账换乘少收票款','¥'+serviceFareNumber.format(posted.transferSavings||0)+' · '+format.format(posted.discountedBoardings||0)+' 人次'],['已入账封顶少收票款','¥'+serviceFareNumber.format(posted.journeySavings||0)+' · '+format.format(posted.cappedBoardings||0)+' 人次'],['出租车费','¥'+format.format(posted.taxiRevenue)],['车队养护','¥'+format.format(posted.fleetExpense)],['已入账提前发车调度费','¥'+format.format(posted.dispatchExpense||0)],['营运净额','¥'+format.format(posted.net)]]):'<p>还没有可用的公交营运月结。</p>';
 }
 $('service-pressure').addEventListener('toggle',()=>renderServicePressure());
 $('service-pressure-focus').onclick=()=>serviceCameraPoint(servicePressurePoint);
@@ -2050,7 +2753,16 @@ function renderServiceActivity(){
  const dir=dirs.find(d=>d.id===select.value)||dirs[0];
  const message=dir?(dir.vehicles?'已观测 '+dir.vehicles+' 辆／组 · 车上 '+dir.occupied+' / '+dir.seats+' 位 · 可用 '+Math.max(0,dir.seats-dir.occupied)+' 位':'此方向暂无正在观测的车辆。'):(activity&&!activity.valid?'此线路暂停，没有站点队列或载客。':'暂无可查的营运方向。');
  if($('service-activity-vehicles').textContent!==message)$('service-activity-vehicles').textContent=message;
+ $('stop-gate-open').disabled=!dir?.stops.some(s=>!s.external&&!s.terminal&&s.point)||hasUnconfirmedWork();
  $('service-activity-table').hidden=!dir;
+ const dwell=$('service-activity-dwell'),shown=!!(activity?.dwell||activity?.totals?.dwellCalls||dir?.stops.some(s=>s.doors!==null));
+ dwell.hidden=!shown;
+ if(shown){
+  const active=dir?.stops.find(s=>s.doors!==null);
+  const text='已完成 '+(activity.totals.dwellCalls||0)+' 次延长开门 · '+format.format(activity.totals.dwellSeconds||0)+' 秒 · '+(activity.totals.dwellLate||0)+' 人在常规到站时刻之后赶上。'+
+   (active?' 此方向 '+active.name+' 正开门，关门模拟时间 '+format.format(active.doors)+' 秒。':' 此方向目前没有列车正在延长开门。');
+  if(dwell.textContent!==text)dwell.textContent=text;
+ }
  const signature=(dir?.id||'-')+'|'+JSON.stringify(dir?.stops||[]);
  if(signature===serviceActivitySignature)return;
  serviceActivitySignature=signature;
@@ -2058,17 +2770,68 @@ function renderServiceActivity(){
  body.replaceChildren(...(dir?.stops||[]).map((stop,i)=>{
   const row=document.createElement('tr'),name=document.createElement('th');
   name.scope='row';name.dataset.board=String(stop.board);
-  const title=(i+1)+'. '+stop.name+(stop.external?'（图外）':'')+(stop.board?'':' · 终点');
+  const title=(i+1)+'. '+stop.name+(stop.external?'（图外）':'')+(stop.terminal?' · 终点':stop.closed?' · 只下不上':'')+(stop.plannedDwell?' · 额外开门 '+stop.plannedDwell+' 秒':'')+(stop.doors!==null?' · 正开门':'');
   if(stop.point){
    const button=document.createElement('button');button.type='button';button.textContent=title;button.dataset.activityStop=stop.id;
    button.setAttribute('aria-label','定位 '+title);button.onclick=()=>serviceCameraPoint(stop.point);name.append(button);
   }else name.textContent=title;
   row.append(name);
-  for(const n of [stop.waiting,stop.approaching,stop.scheduled]){const cell=document.createElement('td');cell.textContent=stop.board?String(n):'—';row.append(cell);}
+  for(const n of [stop.waiting,stop.approaching,stop.scheduled]){const cell=document.createElement('td');cell.textContent=stop.terminal?'—':String(n);row.append(cell);}
   return row;
  }));
  if(activeStop)for(const b of body.querySelectorAll('button'))if(b.dataset.activityStop===activeStop){b.focus({preventScroll:true});break;}
 }
+const stopGateDialog=$('stop-gate-dialog');
+let stopGateDraft=null;
+function stopGateReport(){
+ const draft=stopGateDraft,stop=$('stop-gate-site').value,closed=$('stop-gate-mode').value==='closed';
+ const q=draft&&serviceOps?.boardGateQuote(draft.direction,stop,closed),c=q?.counts;
+ $('stop-gate-locate').disabled=!q?.point;
+ $('stop-gate-save').disabled=!q?.ok||q.unchanged;
+ $('stop-gate-proof').textContent=!c?'没有可变更的方向或站点。':
+  (q.was?'目前只下不上。':'目前正常上下客。')+' 此方向已有 '+c.waiting+' 人候车、'+c.approaching+' 人接近站点、'+c.scheduled+' 人尚未出发，另有 '+c.transfers+' 人已安排后续换乘至此。'+
+  (c.paid||c.alighting?' 已付本段待重上 '+c.paid+' 人，车上将在此下车 '+c.alighting+' 人。':'')+
+  ' 同一站台其余可上客方向 '+q.others+' 个，不会一并关闭。'+
+  (q.why==='reservation'?' 本站仍有下班留座；请先取消留座，再限制上客。':'')+
+  (closed?' 原候车不撤票，可等恢复，也可能自然超时；新的通勤、试乘及换乘规划不会从此方向上车。':'');
+ return q;
+}
+function chooseStopGate(){
+ const q=stopGateDraft&&serviceOps?.boardGateQuote(stopGateDraft.direction,$('stop-gate-site').value,false);
+ $('stop-gate-mode').value=q?.was?'closed':'open';$('stop-gate-feedback').textContent='';stopGateReport();
+}
+$('stop-gate-open').onclick=()=>{
+ if(modalOpen()||hasUnconfirmedWork()||!serviceBase||!commuteInputs)return;
+ const physical=$('service-ops-line').value,activity=serviceOps?.lineActivity(physical);
+ const dir=activity?.directions.find(d=>d.id===$('service-activity-direction').value);
+ const sites=dir?.stops.filter(s=>!s.external&&!s.terminal&&s.point)||[];
+ if(!sites.length)return;
+ const el=$('stop-gate-site'),prior=el.value;
+ el.replaceChildren(...sites.map(s=>new Option(s.name+(s.closed?' · 只下不上':''),s.id)));
+ if(sites.some(s=>s.id===prior))el.value=prior;
+ stopGateDraft={owner:city,direction:dir.id};
+ chooseStopGate();stopGateDialog.showModal();el.focus({preventScroll:true});
+};
+$('stop-gate-site').onchange=chooseStopGate;
+$('stop-gate-mode').onchange=()=>{$('stop-gate-feedback').textContent='';stopGateReport();};
+$('stop-gate-cancel').onclick=()=>stopGateDialog.close();
+stopGateDialog.addEventListener('close',()=>{stopGateDraft=null;});
+$('stop-gate-locate').onclick=()=>{const q=stopGateReport();if(q?.point){stopGateDialog.close();serviceCameraPoint(q.point);}};
+$('stop-gate-save').onclick=()=>{
+ if(stopGateDraft?.owner!==city||hasUnconfirmedWork()||!serviceBase||!commuteInputs)return;
+ const status=$('stop-gate-feedback');const q=stopGateReport();
+ if(!q?.ok||q.unchanged)return;
+ if(!checkCanSave()){status.textContent=saveError||'存档不可写。';return;}
+ const trial=structuredClone(city);trial.transitService=serviceOps.snapshot();
+ const next=makeService(trial,serviceBase.lines,serviceBase.network,serviceBase.transfers),fresh=next.setBoardGate(q.id,q.stop,q.closed);
+ if(!fresh.ok){status.textContent='站点状态已变化。请关闭后重新检查。';return;}
+ trial.transitService=next.snapshot();
+ if(!save(trial)){status.textContent=saveError||'无法保存站点设置。';return;}
+ city=trial;serviceOps=next;serviceOwner=city;
+ commuteMap=CommuteNetwork.create({...commuteInputs,operatingLines:next.lines()});commuteModel?.setBoardGate(q.id,q.stop,q.closed);
+ stopGateDialog.close();refresh();renderServiceOps();
+ notify(q.closed?'已设为只下不上。此方向车辆仍按时停靠。':'已恢复此方向站点上客。');
+};
 const interchangeUi={map:null,line:null,stations:[],direction:''};
 function interchangeLabel(id){
  const p=commuteMap?.stops[id],station=city.transit.stations.find(s=>s.id===p?.node&&p.mode!=='bus');
@@ -2125,31 +2888,135 @@ $('service-ops-locate').onclick=()=>{
  const to=serviceOps?.report().lines[$('service-ops-line').value]?.issue?.from?.point;
  serviceCameraPoint(to);
 };
+const dispatchDialog=$('dispatch-dialog');
+let dispatchPending=null;
+const dispatchReasons={window:'当前不在发车时段；不能用提前发车绕过该设置。',soon:'离下一班太近，无需提前。',empty:'始发站当前无人等候；未出发和接近中的行人不计入。',reservation:'本班已有中途站留座安排；先撤销留座才可提前发车。',limit:'模拟车队已达上限，不能发车。',fleet:'当前在途车和另一方向的计划将占用全部配车，不可提前。',unsupported:'此线路没有可提前的定时班次。'};
+function renderDispatchQuote(){
+ const select=$('dispatch-direction'),q=serviceOps?.dispatchQuote(select.value);
+ dispatchPending=q?.ok?{quote:q,owner:city}:null;
+ $('dispatch-evidence').textContent=!q?.due?(dispatchReasons[q?.why]||dispatchReasons.unsupported):
+  '始发站已到 '+q.waiting+' 人 · 本班 '+q.capacity+' 座 · 线路配车 '+q.fleet+' 辆／组。'+(q.ok?'可提前 '+q.advance+' 秒。'+
+   ' 后续原定班次仍在模拟第 '+Math.ceil(q.following)+' 秒。':(dispatchReasons[q.why]||'此时不可提前。'));
+ $('dispatch-cost').textContent=q?.ok?'调度支出 ¥'+format.format(q.expense)+'，月末只记一次；乘客实际登车才收票款。尚未发车。':'';
+ $('dispatch-confirm').disabled=!dispatchPending;
+}
+$('dispatch-open').onclick=()=>{
+ if(modalOpen()||pending||batch||!serviceOps)return;
+ const physical=$('service-ops-line').value,list=serviceOps.lineActivity(physical)?.directions||[];
+ const rows=list.filter(d=>serviceOps.dispatchQuote(d.id).why!=='unsupported');
+ const select=$('dispatch-direction'),prev=select.value;
+ select.replaceChildren(...(rows.length?rows.map(d=>new Option(d.stops[0].name+' → '+d.stops.at(-1).name,d.id)):[new Option('此线路没有定时班次','')]));
+ if(rows.some(d=>d.id===prev))select.value=prev;select.disabled=!rows.length;
+ renderDispatchQuote();dispatchDialog.showModal();$('dispatch-cancel').focus({preventScroll:true});
+};
+$('dispatch-direction').onchange=renderDispatchQuote;
+$('dispatch-cancel').onclick=()=>dispatchDialog.close();
+dispatchDialog.addEventListener('close',()=>{dispatchPending=null;});
+$('dispatch-confirm').onclick=()=>{
+ const p=dispatchPending;
+ if(!p||p.owner!==city||!serviceBase||!serviceOps||pending||batch)return;
+ if(!checkCanSave()){$('dispatch-evidence').textContent=saveError||'存档不可写；没有发车。';return;}
+ const tr=structuredClone(city);tr.transitService=serviceOps.snapshot();
+ const proof=makeService(tr,serviceBase.lines,serviceBase.network,serviceBase.transfers);
+ const result=proof.dispatchEarly(p.quote.id,p.quote);
+ if(!result.ok){renderDispatchQuote();return;}
+ tr.transitService=proof.snapshot();
+ if(!save(tr)){$('dispatch-evidence').textContent=saveError||'保存失败，未提前发车。';return;}
+ city=tr;serviceOps=proof;serviceOwner=city;refresh();dispatchDialog.close();
+ $('dispatch-receipt').textContent='已提前 '+result.advance+' 秒发车；始发站实际登车 '+result.boarded+' 人 · 调度 ¥'+format.format(result.expense)+' 待本月结算。';
+};
+const reserveDialog=$('reserve-dialog');
+let reserveDirections=[],reservePending=null;
+function reserveText(q){
+ if(!q||q.why==='unsupported')return '本线路没有合用的定时方向或本地可上车的中途站。';
+ const at='模拟第 '+Math.ceil(q.due)+' 秒发车；总计 '+q.capacity+' 座。';
+ if(q.planned){
+  const name=reserveDirections.find(x=>x.id===q.id)?.stops.find(x=>x.id===q.planned.stop)?.name||'已选中途站';
+  return '已安排本班为「'+name+'」保留 '+q.planned.seats+' 座。'+at;
+ }
+ const present='目前所选站候车 '+q.atStop+' 人，上游合计 '+q.upstream+' 人。';
+ const active=q.inTransit?' 上一次留座车辆正在运行，只能为下一班另作安排。':'';
+ if(q.why==='seats')return at+present+'请输入 1–'+q.limit+' 个座位。'+active;
+ return at+present+'在到达所选站前，本班最多开放 '+(q.capacity-q.seats)+' 个座位。'+active;
+}
+function renderReserveQuote(){
+ const direction=$('reserve-direction'),stop=$('reserve-stop'),field=$('reserve-seats');
+ const q=serviceOps?.seatQuote(direction.value,stop.value,field.valueAsNumber);
+ const available=q&&q.why!=='unsupported';
+ reservePending=available?{quote:q,owner:city}:null;
+ field.max=available?q.limit:1;
+ field.disabled=!available||!!q.planned;
+ stop.disabled=!available||!!q.planned;
+ $('reserve-confirm').disabled=!q?.ok;
+ $('reserve-cancel').hidden=!q?.planned;
+ $('reserve-evidence').textContent=reserveText(q);
+}
+function fillReserveStops(){
+ const direction=reserveDirections.find(d=>d.id===$('reserve-direction').value),sel=$('reserve-stop'),input=$('reserve-seats');
+ const stops=direction?.stops.slice(1,-1).filter(s=>!s.external&&s.board)||[];
+ sel.replaceChildren(...(stops.length?stops.map(s=>new Option(s.name,s.id)):[new Option('没有可用中途站','')]));
+ const q=serviceOps?.seatQuote(direction?.id,sel.value,1);
+ input.value=q?.planned?.seats||Math.min(8,q?.limit||1);
+ if(q?.planned)sel.value=q.planned.stop;
+ renderReserveQuote();
+}
+$('reserve-open').onclick=()=>{
+ if(modalOpen()||pending||batch||!serviceOps)return;
+ const line=serviceOps.lineActivity($('service-ops-line').value),sel=$('reserve-direction'),prev=sel.value;
+ reserveDirections=(line?.directions||[]).filter(d=>d.stops.slice(1,-1).some(s=>!s.external&&s.board&&serviceOps.seatQuote(d.id,s.id,1).why!=='unsupported'));
+ sel.replaceChildren(...(reserveDirections.length?reserveDirections.map(d=>new Option(d.stops[0].name+' → '+d.stops.at(-1).name,d.id)):[new Option('无可用定时方向','')]));
+ if(reserveDirections.some(d=>d.id===prev))sel.value=prev;
+ sel.disabled=!reserveDirections.length;
+ fillReserveStops();reserveDialog.showModal();$('reserve-close').focus({preventScroll:true});
+};
+$('reserve-direction').onchange=fillReserveStops;
+$('reserve-stop').onchange=renderReserveQuote;
+$('reserve-seats').oninput=renderReserveQuote;
+$('reserve-close').onclick=()=>reserveDialog.close();
+reserveDialog.addEventListener('close',()=>{reservePending=null;});
+function applyReservation(cancel){
+ const p=reservePending;
+ if(!p||p.owner!==city||!serviceBase||!serviceOps||pending||batch)return;
+ if(!checkCanSave()){$('reserve-evidence').textContent=saveError||'存档不可写；没有改变留座。';return;}
+ const tr=structuredClone(city);tr.transitService=serviceOps.snapshot();
+ const proof=makeService(tr,serviceBase.lines,serviceBase.network,serviceBase.transfers),q=p.quote;
+ const success=cancel?proof.cancelReservation(q.id,q.planned):proof.reserveNext(q.id,q.stop,q.seats,q.due).ok;
+ if(!success){fillReserveStops();$('reserve-evidence').textContent+=' 班次状态已改变，请重新确认。';return;}
+ tr.transitService=proof.snapshot();
+ if(!save(tr)){$('reserve-evidence').textContent=saveError||'保存失败，未修改留座。';return;}
+ city=tr;serviceOps=proof;serviceOwner=city;refresh();reserveDialog.close();
+ $('reserve-receipt').textContent=cancel?'已撤销，本班按通常座位开放。':'已为模拟第 '+Math.ceil(q.due)+' 秒的这一班保留 '+q.seats+' 座，其他班次不变。';
+}
+$('reserve-confirm').onclick=()=>applyReservation(false);
+$('reserve-cancel').onclick=()=>applyReservation(true);
 const serviceQuoteDialog=$('service-quote-dialog'),serviceFareNumber=new Intl.NumberFormat('zh-CN',{maximumFractionDigits:1});
 let serviceQuote=null;
 function quoteServiceSettings(){
  if(!serviceOps||pending||batch||!checkCanSave())return null;
- const h=$('service-ops-headway'),f=$('service-ops-fare');if(!h.reportValidity()||!f.reportValidity())return null;
+ const h=$('service-ops-headway'),f=$('service-ops-fare'),r=$('service-ops-transfer-rebate');if(!h.reportValidity()||!f.reportValidity()||!r.reportValidity())return null;
  const id=$('service-ops-line').value,prior=serviceOps.report();
  if(!prior.lines[id]?.valid){notify('先恢复线路连通，再试算可用运营方案。',true);return null;}
  const tr=structuredClone(city);
  tr.transitService=serviceOps.snapshot();const draft=makeService(tr,commuteMap.lines,effective||city.network);
- const result=draft.setLine(id,{vehicle:$('service-ops-vehicle').value,headway:+h.value,fare:+f.value});
+ const result=draft.setLine(id,{vehicle:$('service-ops-vehicle').value,headway:+h.value,fare:+f.value,transferRebate:+r.value,span:$('service-ops-span').value,dwell:+$('service-ops-dwell').value});
  if(!result.ok){notify(result.reason,true);return null;}
  tr.transitService=draft.snapshot();
  return {owner:city,tr,prior,proposal:draft.report(),id};
 }
 function applyServiceSettings(q){
  if(!q||q.owner!==city||pending||batch||!checkCanSave()||!save(q.tr))return false;
- city=q.tr;refresh();notify('已保存线路车辆、班距和票价');return true;
+ city=q.tr;refresh();notify('已保存线路运营设置，现有班次按原开门计划完成');return true;
 }
 function serviceQuoteLine(l){
  if(!l)return '未列入运营';
- return (l.valid?'营运':'暂停')+' · '+l.vehicleName+' · '+l.fleet+' 辆／组 · '+l.capacity+' 位／车 · 班距设定 '+l.designHeadway+' 秒、实际计划 '+(l.headway??'—')+' 秒 · 票价 ¥'+serviceFareNumber.format(l.currentFare)+' · 配置养护 ¥'+format.format(l.monthly);
+ return (l.valid?'营运':'暂停')+' · '+l.vehicleName+' · '+l.fleet+' 辆／组 · '+l.capacity+' 位／车 · 班距设定 '+l.designHeadway+' 秒、实际计划 '+(l.headway??'—')+' 秒 · 票价 ¥'+serviceFareNumber.format(l.currentFare)+' · 跨线换乘实付 ¥'+serviceFareNumber.format(Math.max(0,l.currentFare-l.transferRebate))+' · 配置养护 ¥'+format.format(l.monthly)+
+  (l.canDwell?' · 中途额外开门 '+l.dwell+' 秒／站 · 双向周转 '+format.format(l.cycle)+' 秒':'')+
+  (l.chargerFallback?' · '+busChargeReason(l.chargerFallback):l.vehicle==='electric'?' · 充电车场 '+Object.keys(l.chargedAt).join('、'):'')+
+  (l.upcoming?.length?' · '+(S.SPANS[l.span]?.name||'全时段')+' · 各方向下班模拟秒 '+l.upcoming.map(q=>Number.isFinite(q.at)?format.format(q.at):'—').join('／')+(l.upcoming.some(q=>Number.isFinite(q.last))?' · 此段末班 '+l.upcoming.map(q=>Number.isFinite(q.last)?format.format(q.last):'—').join('／'):''):'');
 }
 function renderServiceQuote(q){
  const baseline=q.prior.lines,next=q.proposal.lines;
- const state=l=>l&&JSON.stringify([l.valid,l.fleet,l.capacity,l.vehicle,l.designHeadway,l.headway,l.currentFare,l.monthly]);
+ const state=l=>l&&JSON.stringify([l.valid,l.fleet,l.capacity,l.vehicle,l.requested?.vehicle,l.designHeadway,l.headway,l.currentFare,l.transferRebate,l.monthly,l.span,l.dwell]);
  const ids=[...new Set([q.id,...Object.keys(baseline),...Object.keys(next)])].filter(id=>id===q.id||state(baseline[id])!==state(next[id]));
  const changed=ids.some(id=>state(baseline[id])!==state(next[id]));
  const out=$('service-quote-total'),old=q.prior.period.fleetExpense,newCost=q.proposal.period.fleetExpense;
@@ -2173,6 +3040,149 @@ $('service-quote-commit').onclick=()=>{
  if(applyServiceSettings(serviceQuote))serviceQuoteDialog.close();
  else $('service-quote-status').textContent=saveError||'城市已变更，请重新试算。';
 };
+// Preserve live vehicle/passenger state on policy save; neither pending blueprints
+// nor prior month receipts are touched until a valid draft is committed.
+function busChargeReason(reason){
+ return ({'no-return-range':'标准巴士代跑：去车场的合法往返未接通或超出续航。','not-enabled':'标准巴士代跑：范围内没有启用的充电车场。',full:'标准巴士代跑：可达车场的充电位已用完。'})[reason]||'';
+}
+const busChargeDialog=$('bus-charge-dialog');
+let busChargeOwner=null;
+function busChargeProof(){
+ const id=$('bus-charge-site').value,enabled=$('bus-charge-mode').value==='1',before=serviceOps?.report();
+ const s=before?.chargers.find(x=>x.id===id);
+ const outcome=$('bus-charge-summary'),rows=$('bus-charge-proof');
+ rows.replaceChildren();
+ $('bus-charge-save').disabled=true;$('bus-charge-locate').disabled=!s;
+ if(!busChargeOwner||!s||!serviceBase){outcome.textContent='暂无可评估的车场。';return null;}
+ const trial=structuredClone(city);trial.transitService=serviceOps.snapshot();
+ const proof=makeService(trial,serviceBase.lines,serviceBase.network,serviceBase.transfers),change=proof.setBusCharger(id,enabled);
+ if(!change.ok){outcome.textContent=change.reason;return null;}
+ const after=proof.report(),target=after.chargers.find(x=>x.id===id);
+ const status=x=>x.enabled?'启用':x.installed?'已安装、暂停':'未安装';
+ outcome.textContent=status(s)+' → '+status(target)+'；当前充电占用 '+s.used+' → '+target.used+'／'+S.BUS_CHARGER.bays+'。一次性 ¥'+format.format(change.cost)+
+  '；全城车队与充电养护 ¥'+format.format(before.period.fleetExpense)+' → ¥'+format.format(after.period.fleetExpense)+'／月。'+
+  (s.connected?'':' 车场当前没有接通道路。')+(change.cost>trial.network.cash?' 市库余额不足。':'');
+ const desc=l=>l.vehicleName+' '+l.fleet+' 辆／'+l.capacity+' 位，计划班距 '+(l.headway??'—')+' 秒';
+ const listed=new Map(s.eligible.map(x=>[x.id,x.metres]));
+ const ids=[...new Set([...listed.keys(),...Object.keys(after.lines).filter(k=>before.lines[k]?.vehicle!==after.lines[k].vehicle||before.lines[k]?.fleet!==after.lines[k].fleet)])];
+ if(!ids.length){const li=document.createElement('li');li.textContent='暂没有符合首站往返与续航条件的现行线路。';rows.append(li);}
+ for(const id of ids){
+  const li=document.createElement('li'),old=before.lines[id],now=after.lines[id];
+  li.textContent=id+(listed.has(id)?' · 完整环线与车场往返 '+format.format(listed.get(id))+' 米':' · 共用车队联动')+'：'+desc(old)+' → '+desc(now);rows.append(li);
+ }
+ $('bus-charge-save').disabled=change.unchanged||change.cost>trial.network.cash;
+ return {id,enabled,s,trial,proof,change};
+}
+$('bus-charge-open').onclick=()=>{
+ if(!serviceOps||!serviceBase||modalOpen()||hasUnconfirmedWork())return;
+ const sel=$('bus-charge-site'),prior=sel.value,rows=serviceOps.chargerRows();if(!rows.length)return;
+ sel.replaceChildren(...rows.map(s=>new Option(s.id+' · '+Math.round(s.x)+', '+Math.round(s.y)+(s.connected?'':' · 未接路'),s.id)));
+ if(rows.some(x=>x.id===prior))sel.value=prior;
+ busChargeOwner=city;chooseBusCharger();busChargeDialog.showModal();sel.focus({preventScroll:true});
+};
+function chooseBusCharger(){
+ const s=serviceOps?.chargerRows().find(x=>x.id===$('bus-charge-site').value);
+ $('bus-charge-mode').value=s?.enabled?'1':'0';$('bus-charge-feedback').textContent='';busChargeProof();
+}
+$('bus-charge-site').onchange=chooseBusCharger;
+$('bus-charge-mode').onchange=()=>{$('bus-charge-feedback').textContent='';busChargeProof();};
+$('bus-charge-close').onclick=()=>busChargeDialog.close();
+busChargeDialog.addEventListener('close',()=>{busChargeOwner=null;});
+$('bus-charge-locate').onclick=()=>{
+ const s=serviceOps?.chargerRows().find(x=>x.id===$('bus-charge-site').value);if(s){busChargeDialog.close();serviceCameraPoint(s);}
+};
+$('bus-charge-save').onclick=()=>{
+ const feedback=$('bus-charge-feedback');
+ if(busChargeOwner!==city||hasUnconfirmedWork()){feedback.textContent='城市已变更，请重新试算。';return;}
+ if(!checkCanSave()){feedback.textContent=saveError||'存档不可写。';return;}
+ const q=busChargeProof();if(!q||q.change.unchanged||q.change.cost>q.trial.network.cash)return;
+ q.trial.network.cash-=q.change.cost;q.trial.transitService=q.proof.snapshot();
+ if(!save(q.trial)){feedback.textContent=saveError||'无法保存充电设置。';return;}
+ city=q.trial;busChargeDialog.close();refresh();
+ notify(q.enabled?'已启用公交充电车场。纯电车型由各线路另选。':'已暂停充电；受影响线路由标准巴士代跑。');
+};
+const localFareDialog=$('local-fare-dialog');
+let localFareOwner=null;
+function fareLimitLabel(amount){return amount?'¥'+serviceFareNumber.format(amount):'不封顶';}
+function localFareProof(){
+ const input=$('local-fare-value'),q=serviceOps?.localFareQuote(input.valueAsNumber);
+ $('local-fare-save').disabled=!localFareOwner||!input.validity.valid||!q?.ok||q.unchanged;
+ $('local-fare-summary').textContent=!q?.ok?q?.reason||'未读取到当前票制。':
+  fareLimitLabel(q.before)+' → '+fareLimitLabel(q.after)+'。'+
+  (q.existing?'当前已接单的 '+q.existing+' 人继续按各自原先的封顶规则。':'当前没有已接单乘客。')+
+  ' 不立即动用资金；只在新乘客实际登车时影响票款，养护与班次不变。';
+ return input.validity.valid?q:null;
+}
+$('local-fare-open').onclick=()=>{
+ if(!serviceOps||!serviceBase||!commuteInputs||modalOpen()||hasUnconfirmedWork())return;
+ localFareOwner=city;$('local-fare-value').value=serviceOps.localFareQuote(0).before;
+ $('local-fare-feedback').textContent='';localFareProof();
+ localFareDialog.showModal();$('local-fare-value').focus({preventScroll:true});
+};
+$('local-fare-close').onclick=()=>localFareDialog.close();
+localFareDialog.addEventListener('close',()=>{localFareOwner=null;});
+$('local-fare-value').oninput=()=>{$('local-fare-feedback').textContent='';localFareProof();};
+$('local-fare-save').onclick=()=>{
+ const feedback=$('local-fare-feedback');
+ if(localFareOwner!==city||hasUnconfirmedWork()||!serviceBase||!commuteInputs){feedback.textContent='城市已变更，请关闭后重新试算。';return;}
+ const q=localFareProof();if(!q?.ok||q.unchanged)return;
+ if(!checkCanSave()){feedback.textContent=saveError||'存档不可写。';return;}
+ const trial=structuredClone(city);trial.transitService=serviceOps.snapshot();
+ const next=makeService(trial,serviceBase.lines,serviceBase.network,serviceBase.transfers);
+ if(!next.setLocalFareLimit(q.after).ok)return;
+ trial.transitService=next.snapshot();
+ if(!save(trial)){feedback.textContent=saveError||'无法保存票制。';return;}
+ city=trial;serviceOps=next;serviceOwner=city;
+ commuteMap=CommuteNetwork.create({...commuteInputs,operatingLines:next.lines()});
+ localFareDialog.close();renderServiceOps();
+ notify(q.after?'已保存本地票价封顶：'+fareLimitLabel(q.after)+'／人。仅新接单生效。':'已关闭本地票价封顶。原有行程继续按原规则。');
+};
+const taxiFleetDialog=$('taxi-fleet-dialog');
+let taxiFleetOwner=null;
+function taxiFleetProof(){
+ const input=$('taxi-fleet-size'),q=serviceOps?.taxiFleetQuote($('taxi-fleet-site').value,input.valueAsNumber);
+ $('taxi-fleet-confirm').disabled=!input.validity.valid||!q?.ok||q.before.count===q.after.count||!taxiFleetOwner;
+ $('taxi-fleet-locate').disabled=!$('taxi-fleet-site').value;
+ $('taxi-fleet-preview').textContent=!q?.ok?q?.reason||'暂无可查看的车场。':
+  (q.connected?'已接通道路。':'未接通地面道路；目前不能派车，但仍有配置养护。')+
+  ' 在编 '+q.before.count+' → '+q.after.count+' 辆；空闲可派 '+q.before.idle+' → '+q.after.idle+' 辆；养护 ¥'+q.before.monthly+' → ¥'+q.after.monthly+'／月。'+
+  (q.after.retiring?' 有 '+q.after.retiring+' 辆忙车会完成任务，回场后退出。':' 现有行程不中断。')+
+  ' 这是当前容量，不是对未来等候时间的保证。';
+ return q;
+}
+function taxiFleetSelect(){
+ const q=serviceOps?.report().taxi.depots.find(p=>p.id===$('taxi-fleet-site').value);
+ $('taxi-fleet-size').value=q?.configured??'';
+ $('taxi-fleet-status').textContent='';taxiFleetProof();
+}
+$('taxi-fleet-open').onclick=()=>{
+ if(!serviceOps||pending||batch||modalOpen())return;
+ const rows=serviceOps.report().taxi.depots,select=$('taxi-fleet-site'),prior=select.value;
+ if(!rows.length)return;
+ select.replaceChildren(...rows.map(p=>new Option(p.id+' · '+Math.round(p.x)+', '+Math.round(p.y)+(p.connected?'':' · 断开'),p.id)));
+ if(rows.some(p=>p.id===prior))select.value=prior;
+ taxiFleetOwner=city;taxiFleetSelect();taxiFleetDialog.showModal();select.focus({preventScroll:true});
+};
+$('taxi-fleet-site').onchange=taxiFleetSelect;
+$('taxi-fleet-size').oninput=()=>{$('taxi-fleet-status').textContent='';taxiFleetProof();};
+$('taxi-fleet-close').onclick=()=>taxiFleetDialog.close();
+taxiFleetDialog.addEventListener('close',()=>{taxiFleetOwner=null;});
+$('taxi-fleet-locate').onclick=()=>{
+ const site=serviceOps?.report().taxi.depots.find(p=>p.id===$('taxi-fleet-site').value);
+ if(site){taxiFleetDialog.close();focusView(site.x,site.y,1.25);canvas.focus({preventScroll:true});}
+};
+$('taxi-fleet-confirm').onclick=()=>{
+ const status=$('taxi-fleet-status');
+ if(taxiFleetOwner!==city||pending||batch||!checkCanSave()){status.textContent=saveError||'城市已经变化，请重新打开。';return;}
+ const q=taxiFleetProof();if(!q?.ok||q.before.count===q.after.count)return;
+ const trial=structuredClone(city);trial.transitService=serviceOps.snapshot();
+ const next=makeService(trial,commuteMap.lines,effective||city.network,commuteMap.transfers);
+ if(!next.setTaxiFleet(q.id,q.after.count).ok){status.textContent='无法配置该车场。';return;}
+ trial.transitService=next.snapshot();
+ if(!save(trial)){status.textContent=saveError||'配置没有写入。';return;}
+ city=trial;serviceOps=next;serviceOwner=city;taxiFleetDialog.close();refresh();
+ $('service-taxi-message').textContent='已保存 '+q.id+' 的 '+q.after.count+' 辆配置；当前忙车继续运营。下次月结养护 ¥'+q.after.monthly+'。';
+};
 $('service-taxi-probe').onclick=()=>{
  if(!serviceOps||pending||batch)return;
  const from=city.civic.lots.find(l=>String(l.id)===$('service-taxi-from').value),to=city.civic.lots.find(l=>String(l.id)===$('service-taxi-to').value);
@@ -2185,7 +3195,7 @@ function taxiShape(p){const w=S.TAXI_DEPOT.w,d=S.TAXI_DEPOT.h;return {kind:'serv
 function validBookedTrip(trip,lines){
  return !!trip?.legs?.length&&trip.legs.every(x=>{
   const l=lines.get(x.line),first=l?.stops.indexOf(x.from)??-1;
-  return first>=0&&l.stops.indexOf(x.to)>first;
+  return first>=0&&l.stops.indexOf(x.to)>first&&!l.noBoard?.includes(x.from);
  });
 }
 function seedServiceDemand(){
@@ -2197,7 +3207,7 @@ function seedServiceDemand(){
   const valid=new Map(serviceOps.lines().map(x=>[x.id,x]));
   let n=0;
   for(const a of emp.assignments.slice(0,140)){
-   if(!['transit','pr'].includes(a.mode)||![a.outbound,a.returnTrip].every(t=>validBookedTrip(t,valid)))continue;
+   if(!['transit','pr','bikeRail'].includes(a.mode)||![a.outbound,a.returnTrip].every(t=>validBookedTrip(t,valid)))continue;
    for(const trip of [a.outbound,a.returnTrip]){
     const at=now+Math.max(0,Math.min(740,trip.start+(a.shift==='early'?100:0)));
     const party=Math.min(4,a.count);if(!party)continue;
@@ -2282,10 +3292,115 @@ function renderCare(){
  if(!logs.children.length)logs.textContent='暂无服务记录。';
 }
 $('care-show').onclick=()=>setLayer('care');
+const outreachDesc=r=>r.enrolled+'／'+r.eligible+' 户 · 使用 '+r.spent+'／'+r.slots+' 个名额 · 可达户平均生病风险分 '+(r.protectedRisk*100).toFixed(1)+'／100';
+let outreachQuote=null;
+function outreachOpts(){return {...careOpts(),metrics:R.riskMetrics(city.social,metrics,city)};}
+function outreachPosition(point){
+ $('outreach-dialog').close();setLayer('care');focusView(point.x,point.y,1.35);selected={lot:point.lotId};renderDetails();
+}
+function outreachList(target,items){
+ target.replaceChildren();
+ for(const v of items.slice(0,10)){
+  const entry=document.createElement('div'),label=document.createElement('span'),btn=document.createElement('button');
+  entry.className='school-entry';label.textContent=(v.action==='added'?'新覆盖：':v.action==='removed'?'不再覆盖：':'已走访：')+v.lotId+' · '+v.distance+' 米';
+  btn.type='button';btn.textContent='定位';btn.setAttribute('aria-label','定位 '+v.lotId);btn.onclick=()=>outreachPosition(v);
+  entry.append(label,btn);target.append(entry);
+ }
+ if(items.length>10){
+  const more=document.createElement('p');more.className='help';more.textContent='另有 '+(items.length-10)+' 户未列出。';target.append(more);
+ }
+}
+function resetOutreachQuote(){
+ outreachQuote=null;$('outreach-apply').disabled=true;$('outreach-note').textContent='';$('outreach-quote').replaceChildren();
+}
+function drawOutreach(){
+ const r=K.report(city.care);
+ resetOutreachQuote();
+ $('outreach-mode').value=r.outreachMode;
+ $('outreach-status').textContent='当前策略：'+K.OUTREACH[r.outreachMode].name+'。';
+ const list=$('outreach-history');list.replaceChildren();
+ for(const row of (r.outreachHistory||[]).slice().reverse()){
+  const item=document.createElement('li');
+  item.textContent='第 '+row.month+' 月 · '+K.OUTREACH[row.mode].name+' · '+outreachDesc(row);
+  list.append(item);
+ }
+ if(!list.children.length)list.textContent='暂无结算；旧存档不会补写走访策略记录。';
+ outreachList($('outreach-visits'),r.assignments);
+}
+$('outreach-open').onclick=()=>{drawOutreach();$('outreach-dialog').showModal();};
+$('outreach-close').onclick=()=>$('outreach-dialog').close();
+$('outreach-mode').onchange=resetOutreachQuote;
+$('outreach-preview').onclick=()=>{
+ const mode=$('outreach-mode').value;
+ resetOutreachQuote();
+ const r=K.compareOutreach(city.care,city,mode,outreachOpts());if(!r)return;
+ outreachQuote={mode,started:city.month};
+ $('outreach-note').textContent='用现有路网、经费和条件静态对比。风险分不是人数或事件概率；本轮走访只影响下一期事件模拟。';
+ const p=document.createElement('p');p.textContent='当前：'+outreachDesc(r.before);
+ const q=document.createElement('p');q.textContent='所选：'+outreachDesc(r.after);
+ const list=document.createElement('div');outreachList(list,r.changed);
+ if(!r.changed.length){const message=document.createElement('p');message.textContent='预计覆盖名单相同。';list.append(message);}
+ $('outreach-quote').append(p,q,list);
+ if(!r.after.slots)$('outreach-note').textContent+=' 当前没有可步行接通且有预算的社区中心。';
+ else if(mode==='intensive'&&r.after.eligible>0&&r.after.enrolled===0)$('outreach-note').textContent+=' 每个中心都不足两个名额，强化走访将无人获得预约。';
+ $('outreach-apply').disabled=!!(batch||pending)||!r.after.slots||city.care.outreachMode===mode;
+};
+$('outreach-apply').onclick=()=>{
+ const p=outreachQuote;
+ if(batch||pending||!p||p.mode!==$('outreach-mode').value)return;
+ if(p.started!==city.month){resetOutreachQuote();$('outreach-note').textContent='城市已推进月份，请重新比较。';return;}
+ const next=structuredClone(city);if(!K.setOutreachMode(next.care,p.mode))return;
+ if(!save(next)){$('outreach-note').textContent=saveError;return;}
+ city=next;refresh();drawOutreach();$('outreach-note').textContent='已保存。既往走访名单不变；推进一月后才按新策略分配名额。';
+};
 function eventLot(e){
  const l=city.civic.lots.find(l=>l.id===(e.lotId??e.lot));
  return l??(Number.isFinite(e.x)&&Number.isFinite(e.y)?e:null);
 }
+const civicPlanService=$('civic-plan-service'),civicPlanRule=$('civic-plan-rule');
+var civicPlanInput=null; // incident overlay may render during initial settings restore
+function paintCivicPlanStatus(){
+ if(civicPlanInput&&(civicPlanInput.city!==city||civicPlanInput.month!==city.month||civicPlanInput.network!==(effective||city.network)))clearCivicPlanPreview();
+ const r=I.report(city.civicEvents),service=$('civic-plan-service').value;
+ const next=r.rules[service],previous=r.lastRules?.[service];
+ $('civic-plan-history').textContent=(previous?'第 '+r.month+' 月实际采用：'+I.RULES[previous]+'；':'无已记录的上月派遣规则；')+'下月已设：'+I.RULES[next]+'。';
+ $('civic-plan-save').disabled=!!(batch||pending)||$('civic-plan-rule').value===next;
+}
+function clearCivicPlanPreview(){
+ civicPlanInput=null;
+ $('civic-plan-comparison').textContent='';$('civic-plan-cases').replaceChildren();
+}
+function resetCivicPlan(){
+ civicPlanRule.value=I.report(city.civicEvents).rules[civicPlanService.value];
+ clearCivicPlanPreview();paintCivicPlanStatus();
+}
+civicPlanService.onchange=resetCivicPlan;
+civicPlanRule.onchange=()=>{clearCivicPlanPreview();paintCivicPlanStatus();};
+$('civic-planning').addEventListener('toggle',()=>{if($('civic-planning').open)resetCivicPlan();});
+$('civic-plan-preview').onclick=()=>{
+ clearCivicPlanPreview();
+ const comparison=I.compareRules(city.civicEvents,justiceEventCity(),civicPlanService.value,civicPlanRule.value,{network:effective||city.network,water:N.water});
+ if(!comparison)return;
+ civicPlanInput={city,month:city.month,network:effective||city.network};
+ const summary=v=>'办结 '+v.resolved+'、超期 '+v.expired+'、响应中 '+v.responding+'、应急支出 ¥'+format.format(v.cost);
+ $('civic-plan-comparison').textContent='第 '+comparison.month+' 月固定条件试算：'+I.RULES[comparison.current]+'（'+summary(comparison.original)+'） → '+I.RULES[comparison.rule]+'（'+summary(comparison.proposed)+'）。'+(comparison.changed.length?' '+comparison.changed.length+' 起案件的处理结果或派遣发生变化。':' 当前没有案件因所选方案改变。');
+ const legacy={resolved:'办结',expired:'超期',responding:'响应中',escalated:'升级',waiting:'等待',cancelled:'撤销'};
+ for(const q of comparison.changed){
+  const row=document.createElement('div');row.className='civic-event';
+  const describe=(action,provider,reason)=>(legacy[action]||'未处理')+(provider?' / 设施 '+provider:'')+(reason&&reason!=='resolved'?' / '+(I.REASONS[reason]||reason):'');
+  const t=document.createElement('span');t.textContent=q.id+' · '+I.TYPES[q.type].name+' · '+describe(q.before,q.beforeProvider,q.beforeReason)+' → '+describe(q.after,q.afterProvider,q.afterReason);
+  const b=document.createElement('button');b.type='button';b.textContent='定位';b.setAttribute('aria-label','定位 '+q.id);
+  b.onclick=()=>{focusView(q.x,q.y,1.15);setLayer('incidents');};
+  row.append(t,b);$('civic-plan-cases').append(row);
+ }
+};
+$('civic-plan-save').onclick=()=>{
+ if(batch||pending||$('civic-plan-save').disabled)return;
+ const next=structuredClone(city);
+ if(!I.setRule(next.civicEvents,civicPlanService.value,civicPlanRule.value))return;
+ if(!save(next)){notify(saveError,true);return;}
+ city=next;clearCivicPlanPreview();refresh();paintCivicPlanStatus();notify('已设置下月应急派遣规则');
+};
 function renderCivicEvents(){
  const report=I.report(city.civicEvents),items=report.active??city.civicEvents.active;
  civicEventLoss=report.cost||0;
@@ -2317,6 +3432,7 @@ function renderCivicEvents(){
  const u=report.facilities||[],damage=report.impact||{};
  $('civic-impact').textContent='本月处理 '+(report.resolved||0)+' · 未赶上 '+(report.expired||0)+' · 建筑受损 '+(damage.damage||0)+' · 搬离 '+(damage.displaced||0)+' · 死亡 '+(damage.deaths||0);
  $('civic-capacity').textContent=u.length?'应急服务用量 '+u.reduce((v,x)=>v+x.used,0)+' / '+u.reduce((v,x)=>v+x.capacity,0)+' · 已连通 '+u.filter(x=>x.connected).length+' 处':'推进月份后可查服务容量。';
+ paintCivicPlanStatus();
  $('civic-drill').hidden=!sandbox;$('civic-practice').disabled=!sandbox||!!(batch||pending);
 }
 $('civic-show').onclick=()=>setLayer('incidents');$('civic-kind').onchange=()=>{renderCivicEvents();lastSignature='';};
@@ -2346,6 +3462,7 @@ function renderEducation(){
   return [q.name,f.enrolled+' / '+f.capacity+' 位 · 毕业 '+f.graduates+(why.length?' · '+why.join('、'):'')];
  }));
  $('education-monthly').textContent='新校月费 ¥'+format.format(Q.maintenance(city.education))+' · 旧小学仍计入原市政费用，不重复收费。';
+ renderAdmissions(r);
  const list=$('education-sites');list.replaceChildren();
  for(const s of city.education.sites){
   const q=Q.TYPES[s.type],last=r.sites.find(x=>x.id===s.id),row=document.createElement('div');row.className='school-entry';
@@ -2359,6 +3476,36 @@ function renderEducation(){
  }
  if(!list.children.length)list.textContent='可在「建设 → 学校」新增学校。';
 }
+function renderAdmissions(report=Q.report(city.education),reset=false){
+ const stage=admissionStage.value,mode=Q.admissionFor(city.education,stage),result=report.admissions?.[stage];
+ if(reset||admissionMode.dataset.stage!==stage||admissionMode.dataset.policy!==mode){
+  admissionMode.value=mode;admissionMode.dataset.stage=stage;admissionMode.dataset.policy=mode;
+ }
+ $('admission-help').textContent=(Q.ADMISSION[admissionMode.value]?.detail||'')+' 可达且能保留学位的续读生先预留，规则不新增学位，也不会让孩子穿过断开的通学路。';
+ $('admission-apply').disabled=!!(pending||batch||saveConflict)||admissionMode.value===mode;
+ $('admission-outcome').textContent=(result?'第 '+report.month+' 月按「'+Q.ADMISSION[result.mode].name+'」结算：续读 '+result.returning+' 人，新分配（含转校） '+result.assigned+' 人。':'当前存档尚无按规则记录的入学结算。')+' 下次结算规则：'+Q.ADMISSION[mode].name+'。';
+ const previous=admissionBottleneck.value,live=new Set(city.civic.lots.filter(l=>l.type==='residential').map(l=>String(l.id)));
+ const candidates=(result?.bottlenecks||[]).filter(v=>live.has(v.lotId));
+ admissionBottleneck.replaceChildren(...candidates.map(v=>new Option(v.lotId+' · '+v.count+' 人仅因学位满而候补',v.lotId)));
+ if(candidates.some(v=>v.lotId===previous))admissionBottleneck.value=previous;
+ if(!candidates.length)admissionBottleneck.add(new Option('没有已记录且仍存在的住宅',''));
+ admissionBottleneck.disabled=!candidates.length;$('admission-locate').disabled=!candidates.length;
+}
+admissionStage.onchange=()=>renderAdmissions(Q.report(city.education),true);
+admissionMode.onchange=()=>renderAdmissions();
+$('admission-apply').onclick=()=>{
+ if(pending||batch||saveConflict)return;
+ const next=structuredClone(city);
+ if(!Q.setAdmission(next.education,admissionStage.value,admissionMode.value))return;
+ if(!save(next)){notify(saveError,true);return;}
+ city=next;refresh();renderAdmissions(Q.report(city.education),true);
+ notify('入学规则已保存；推进一月才会按新规则分配。');
+};
+$('admission-locate').onclick=()=>{
+ const lot=city.civic.lots.find(l=>String(l.id)===admissionBottleneck.value&&l.type==='residential');
+ if(!lot)return;
+ focusView(lot.x,lot.y,1.15);setLayer('schoolAccess');selected={lot:lot.id};renderDetails();
+};
 $('education-show').onclick=()=>setLayer('schoolAccess');
 let districtEvidence=null;
 function districtEvidenceOf(old,parts){
@@ -2379,7 +3526,7 @@ function citySystemMonth(opening,settled,credit,paid){
   if(!a)continue;
   sv[k]={reach:a.coverage,funded:a.monthly,spent:a.monthly,sites:a.count,isActive:a.capacity>0};
  }
- const d=e.students;
+ const d=e.students,wasteRound=PW.report(city.publicWorks).waste;
  sv.utilities={funded:forecast.infra,spent:forecast.infra,isActive:forecast.infra>0};
  sv.school={sites:e.sites?.length,reach:d?.demand?d.enrolled/d.demand:null,funded:e.maintenance,spent:e.maintenance,need:d?.demand,served:d?.enrolled,isActive:!!e.sites?.some(x=>x.connected)};
  if(p.totals.campuses)sv.campus={reach:null,funded:p.totals.expense,spent:p.totals.expense,served:p.totals.enrolled,isActive:p.totals.staff>0};
@@ -2387,11 +3534,11 @@ function citySystemMonth(opening,settled,credit,paid){
   treasury:{opening,closing:city.network.cash,contractGrants:paid.reduce((a,b)=>a+(b.reward||0),0),otherDelta:0},
   transit:{passengers:t.passengers,validLines:t.validLines,inbound:t.inbound,outbound:t.outbound,reachedJobs:(city.workMobility.assigned.transit||0)+(city.workMobility.assigned.pr||0),buses:(effective||city.network).buses.filter(b=>!b.broken).length},
   traffic:{unserved:trafficStats.unserved,drivers:trafficStats.drivers,walkers:trafficStats.walkers,cross:trafficStats.cross},
-  services:{...sv,waste:{...sv.waste,funded:forecast.works?.wasteSpend,spent:forecast.works?.wasteSpend,need:PW.report(city.publicWorks).waste.generated,served:PW.report(city.publicWorks).waste.collected,reach:PW.report(city.publicWorks).waste.coverage}},booking:city.serviceLedger,districts:districtEvidence});
+  services:{...sv,waste:{...sv.waste,funded:forecast.works?.wasteSpend,spent:(forecast.works?.wasteSpend||0)+wasteRound.recycling.processing,need:wasteRound.generated,served:wasteRound.collected,reach:wasteRound.coverage}},booking:city.serviceLedger,districts:districtEvidence});
 }
-function tick(){
+function tick(observeSettlement=null){
  if(pending||batch||saveConflict)return [];comparison=null;const opening=city.network.cash;CH.clear(constructionHistory,'已推进月份');strokeHistory=[];city.month++;applyIncident();
- PW.advance(city.publicWorks,city,publicWorksOptions());applyIncident();
+ const wasteCycle=PW.advance(city.publicWorks,city,publicWorksOptions());applyIncident();
  D.tick(city.districts,city.civic,{...districtOpts(),excludeStockTypes:Object.keys(X.TYPES)});
  const applied={month:city.month,byLot:Object.create(null)};
  C.tick(city.civic,activeRoads,{...civicOptions(),residentialAdjustment(lot,before,base,opts){
@@ -2400,17 +3547,20 @@ function tick(){
  city.wellbeingApplied=applied;
  const events=I.advance(city.civicEvents,justiceEventCity(),{network:effective||city.network,metrics:R.riskMetrics(city.social,K.riskMetrics(city.care,metrics,city),city),water:N.water});
  civicEventLoss=Math.max(0,Number(events?.cost)||0);
- K.advance(city.care,city,{incidents:city.civicEvents,...careOpts()});
+ K.advance(city.care,city,{incidents:city.civicEvents,...outreachOpts()});
  const justiceMonth=J.advance(city.justice,city,{incidents:city.civicEvents,network:effective||city.network,water:N.water});
  justiceCaseCost=justiceMonth.last?.communityCost||0;
  const academic=city.campus.campuses.length?CL.prepare(city.campus,city,campusOptions()):null;
  Q.advance(city.education,city,{...campusOptions(),campus:academic});
  refresh(true,academic);
+ city.regionalPassengerRecord=RegionalPassengers.record(transitMetrics,city.month);
  const serviceAdjustment=bookServicePeriod();seedServiceDemand();
- const settled=B.advance(city.balance,city,{...forecast.inputs,baseNet:forecast.baseNet+serviceAdjustment,incidentCost:civicEventLoss+justiceCaseCost});
+ const settled=B.advance(city.balance,city,{...forecast.inputs,baseNet:forecast.baseNet+serviceAdjustment+(wasteCycle.noOp?0:wasteCycle.waste.recycling.net)-(city.housingAid.last?.month===city.month?city.housingAid.last.spend:0)-(city.market.last?.lease?.month===city.month?city.market.last.lease.cost:0)-(city.soil.history.at(-1)?.month===city.month?city.soil.history.at(-1).cost:0)-(city.careers.transitionHistory.at(-1)?.month===city.month?city.careers.transitionHistory.at(-1).cost:0),incidentCost:civicEventLoss+justiceCaseCost});
  const credit=V.advance(city.credit,city,{month:city.month,cash:city.network.cash,operatingNet:settled.net});
  const net=settled.net+(credit.cashDelta||0);city.network.cash+=net;city.finance.debt=V.report(city.credit).debt;
  const paid=Contracts.settle(city,contractInputs());citySystemMonth(opening,settled,credit,paid);city.history=(city.history||[]).concat({month:city.month,pop:metrics.totals?.population||0,net,bus:(trafficStats.busRiders||0)+(transitMetrics?.total?.passengers||0)}).slice(-18);
+ if(observeSettlement)observeSettlement({tax:metrics.totals.income,busBase:forecast.bus,serviceAdjustment});
+ if(city.roadWorkWindow?.until===city.month)city.roadWorkWindow=null;
  refresh();save();renderEditActions();return paid;
 }
 $('step').onclick=()=>{if(!checkCanSave())return;const paid=tick();notify(paid.length?paid.map(x=>x.title+' · 拨款 ¥'+format.format(x.reward)).join('；'):'月报已更新')};$('auto').onclick=()=>{if(!checkCanSave())return;playing=!playing;$('auto').setAttribute('aria-pressed',String(playing));$('auto').textContent=playing?'Ⅱ':'▶';$('auto').setAttribute('aria-label',playing?'暂停自动推进':'自动推进月份');};
@@ -2435,14 +3585,61 @@ function atPoint(event){const p=screenPoint(event.clientX,event.clientY);return 
 function scenePreference(){
  try{localStorage.setItem('city.blueprint.scene.1',JSON.stringify({enabled:mode3d,map:mapId,camera:renderer3d?.camera||scenePrefs.camera}));}catch{}
 }
-function scenicCamera(){return mapId==='alpine'?{x:315,y:354,yaw:-.21,pitch:.74,distance:685}:mapId==='hills'?{x:435,y:382,yaw:-.31,pitch:.79,distance:750}:{x:525,y:402,yaw:-.32,pitch:.83,distance:790};}
+const bands=RoadBands;
+let roadBand='all',bandRoadCache=null,bandWorldCache=null,bandPick=null;
+const lensActive=()=>roadBand!=='all';
+function bandRoads(world,band=roadBand){
+ if(!bandRoadCache||bandRoadCache.edges!==world.edges||bandRoadCache.band!==band)
+  bandRoadCache={edges:world.edges,band,value:bands.result(world.edges,band)};
+ return bandRoadCache.value;
+}
+function bandScene(world){
+ if(!lensActive())return world;
+ if(!bandWorldCache||bandWorldCache.world!==world||bandWorldCache.band!==roadBand){
+  const cut=bandRoads(world);
+  bandWorldCache={world,band:roadBand,cut,view:{...world,edges:cut.edges,buses:[],roadCut:roadBand}};
+ }
+ return bandWorldCache.view;
+}
+function paintBandStatus(){
+ const out=$('road-band-status'),reset=$('road-band-reset'),label=$('road-band');
+ label.value=roadBand;reset.hidden=!lensActive();out.hidden=!lensActive();
+ if(!lensActive())return;
+ const {count,length}=bandRoads(batch?.world.network||city.network);
+ const state=roadBand==='tunnel'&&mode3d?' · 真实地下路面；网格是地表参考。':'。';
+ const text=bands.levels[roadBand]+'：'+count+' 段道路可见，约 '+format.format(length)+' m'+state+' 当前只可查阅。切回全部继续施工。';
+ if(out.textContent!==text)out.textContent=text;
+}
+function changeBand(value){
+ roadBand=bands.normalize(value);bandPick=null;selected={};hover=null;lastSignature='';
+ paintBandStatus();updatePreview();renderDetails();
+}
+function requireFullRoadView(){
+ if(!lensActive())return true;
+ notify('道路剖视仅供查阅。切回「全部道路」再继续施工；现有草稿未改动。',true);
+ return false;
+}
+function pickBandRoad(screen){
+ if(!lensActive())return false;
+ // The screen location is independent of a terrain hit. A visible tunnel
+ // can be picked even where a 3D ray does not touch the retained surface.
+ const view=bandRoads(batch?.world.network||city.network);
+ bandPick=bands.pick(view.edges,screen,activeProject,18);
+ selected=bandPick?{edge:bandPick.id}:{};
+ withBuildCity(renderDetails);lastSignature='';
+ if(!bandPick)notify('未点到当前剖视的道路；其它高度的道路仍存在。',true);
+ return true;
+}
+$('road-band').onchange=e=>changeBand(e.currentTarget.value);
+$('road-band-reset').onclick=()=>{changeBand('all');$('road-band').focus({preventScroll:true});};
+function scenicCamera(){return mapId==='basin'?{x:452,y:402,yaw:-.42,pitch:.94,distance:1030}:mapId==='alpine'?{x:315,y:354,yaw:-.21,pitch:.74,distance:685}:mapId==='hills'?{x:435,y:382,yaw:-.31,pitch:.79,distance:750}:{x:525,y:402,yaw:-.32,pitch:.83,distance:790};}
 function setup3d(){
  if(renderer3d?.available)return true;
  if(renderer3d)return false;
  const c=$('map3d');c.hidden=false;
  try{
-  renderer3d=new City3D(c,{width:1200,height:800,dprCap:drawProfiles[picture].dpr,maxAgents:drawProfiles[picture].actors,heightAt:(p,w)=>F.height(w?.terrain?.state||city.terrain,landSurface,p),waterAt:N.water,
-   riverCenter:N.river,riverWidth:M.width,waterLevel:0,groundColors:map.color,onLoss:()=>switchScene(false,{persist:false,why:'三维图形暂时不可用，已返回平面；进度不受影响。'})});
+  renderer3d=new City3D(c,{width:1200,height:800,dprCap:activeDraw().dpr,maxAgents:activeDraw().actors,heightAt:(p,w)=>F.height(w?.terrain?.state||city.terrain,landSurface,p),waterAt:N.water,
+   riverCenter:map.waterExtent?null:N.river,riverWidth:map.waterExtent?null:M.width,waterLevel:0,groundColors:map.color,onLoss:()=>switchScene(false,{persist:false,why:'三维图形暂时不可用，已返回平面；进度不受影响。'})});
  }catch(e){console.warn('3D unavailable',e);}
  if(!renderer3d?.available){c.hidden=true;return false;}
  renderer3d.reset(scenePrefs.map===mapId&&scenePrefs.camera?scenePrefs.camera:scenicCamera());return true;
@@ -2460,19 +3657,257 @@ function switchScene(next,{persist=true,why=''}={}){
  syncNavigation();paintLayerTools();
  if(mode3d){renderer3d.resize();sync3dZoom();}
  if(why)notify(why,true);
- hover=null;updatePreview();lastSignature='';
+ paintBandStatus();hover=null;updatePreview();lastSignature='';
  if(persist)scenePreference();return true;
 }
 function focusView(x,y,z=1.3){
  camera={x,y,zoom:Math.max(camera.zoom,z)};
  if(mode3d){renderer3d.camera.x=x;renderer3d.camera.y=y;renderer3d.camera.distance=Math.min(renderer3d.camera.distance,650);sync3dZoom();}
 }
+const minimapAPI=TownOverview,minimapCanvas=$('overview-map');
+const minimapContext=minimapCanvas.getContext('2d'),minimapBase=document.createElement('canvas');
+minimapBase.width=minimapCanvas.width;minimapBase.height=minimapCanvas.height;
+const minimapBaseContext=minimapBase.getContext('2d');
+let minimapBackdrop=null,minimapFrameCache=null,minimapDrawKey='',minimapPaintAt=0,minimapPointer=null,minimapCursor=null,minimapDraft=false;
+function minimapPolygon(ctx,points,close=false){
+ if(!points?.length)return false;
+ const sx=minimapCanvas.width/minimapAPI.width,sy=minimapCanvas.height/minimapAPI.height;
+ ctx.beginPath();
+ for(const [i,p] of points.entries())ctx[i?'lineTo':'moveTo'](p.x*sx,p.y*sy);
+ if(close)ctx.closePath();
+ return true;
+}
+function stageForOverview(){return pending?.trial||batch?.world||null;}
+function rebaseOverview(source,trial){
+ const sourceNet=source.network,trialNet=trial?.network||null,terrain=(trial||source).terrain;
+ if(minimapBackdrop?.base===sourceNet&&minimapBackdrop.plan===trialNet&&minimapBackdrop.terrain===terrain)return;
+ minimapBackdrop={base:sourceNet,plan:trialNet,terrain};
+ const ctx=minimapBaseContext,w=minimapBase.width,h=minimapBase.height;
+ ctx.fillStyle='#203640';ctx.fillRect(0,0,w,h);
+ for(let v=0;v<h;v+=5)for(let u=0;u<w;u+=5){
+  const p={x:(u+2.5)/w*minimapAPI.width,y:(v+2.5)/h*minimapAPI.height};
+  if(N.water(p))ctx.fillStyle='#406b84';
+  else{
+   const z=N.clamp(F.height(terrain,landSurface,p),-35,125),light=Math.round(28+z*.14);
+   ctx.fillStyle='hsl(147 16% '+light+'%)';
+  }
+  ctx.fillRect(u,v,5,5);
+ }
+ const rows=minimapAPI.roads(sourceNet,trialNet),line=(e,tint=null,dashed=false)=>{
+  if(!minimapPolygon(ctx,e.pts))return;
+  const z=e.pts.reduce((a,p)=>a+p.z,0)/Math.max(1,e.pts.length);
+  ctx.strokeStyle=tint||(z>3?'#ffcc7b':z< -3?'#bdb4ee':'#d9ddce');ctx.lineWidth=e.kind==='highway'?1.35:1;
+  ctx.setLineDash(dashed||z<-3?[3,2.5]:[]);ctx.stroke();
+ };
+ for(const e of rows.retained)line(e);
+ for(const e of rows.removed)line(e,'#f39e87',true);
+ for(const e of rows.changed)line(e,'#83f2c5');
+ ctx.setLineDash([]);
+}
+function minimapSceneSize(){
+ const r=canvas.getBoundingClientRect();return {width:r.width,height:r.height};
+}
+function minimapWrite(text){const n=$('overview-status');if(n.textContent!==text)n.textContent=text;}
+function paintOverview(now=performance.now(),force=false){
+ const panel=$('overview-panel');if(panel.hidden||!minimapContext||!minimapBaseContext)return;
+ if(!force&&now<minimapPaintAt)return;
+ minimapPaintAt=now+(mode3d?450:130);
+ const stage=stageForOverview(),showStage=minimapDraft&&!!stage,which=mode3d?renderer3d.camera:camera,{width:w,height:h}=minimapSceneSize();
+ const key=JSON.stringify([showStage,mode3d,which,w,h,minimapPointer?.a,minimapPointer?.b,minimapCursor]);
+ const trial=showStage?stage:null;
+ $('overview-plan').disabled=!stage;
+ $('overview-plan').setAttribute('aria-pressed',String(showStage));
+ $('overview-plan').textContent=showStage?'正在看蓝图':'对照当前蓝图';
+ $('overview-layer').textContent=showStage?'蓝图：绿为新增或改建，红虚线为原路已移除。':'已建：浅色地面道路，橙色高架，紫色虚线地下。';
+ if(!force&&key===minimapDrawKey&&minimapBackdrop?.base===city.network&&minimapBackdrop.plan===(trial?.network||null)&&minimapBackdrop.terrain===(trial||city).terrain)return;
+ minimapDrawKey=key;
+ rebaseOverview(city,trial);
+ const ctx=minimapContext;ctx.drawImage(minimapBase,0,0);
+ const frameKey=JSON.stringify([mode3d,which,w,h]),visibleTerrain=(batch?.world||city).terrain;
+ if(minimapFrameCache?.key!==frameKey||minimapFrameCache?.terrain!==visibleTerrain){
+  const frame=mode3d?minimapAPI.frame3(w,h,p=>renderer3d.raycast(p),p=>renderer3d.project(p)):minimapAPI.frame2(w,h,camera);
+  minimapFrameCache={key:frameKey,terrain:visibleTerrain,frame};
+ }
+ if(minimapPolygon(ctx,minimapFrameCache.frame,true)){
+  ctx.strokeStyle='#fff0b6';ctx.fillStyle='rgba(255,211,122,.23)';ctx.lineWidth=1.65;
+  ctx.setLineDash(mode3d?[3,2]:[]);ctx.fill();ctx.stroke();ctx.setLineDash([]);
+ }
+ const pin=(p,color)=>{p=minimapAPI.point(p);if(!p)return;const x=p.x*minimapCanvas.width/minimapAPI.width,y=p.y*minimapCanvas.height/minimapAPI.height;
+  ctx.strokeStyle=color;ctx.lineWidth=1.4;ctx.beginPath();ctx.arc(x,y,4,0,Math.PI*2);ctx.moveTo(x-7,y);ctx.lineTo(x+7,y);ctx.moveTo(x,y-7);ctx.lineTo(x,y+7);ctx.stroke();};
+ pin(which,'#fff0b6');if(minimapCursor)pin(minimapCursor,'#7af1eb');
+ if(minimapPointer?.moved){
+  const q=minimapAPI.capture(minimapPointer.a,minimapPointer.b);
+  if(q&&minimapPolygon(ctx,q.points,true)){ctx.strokeStyle='#9ef7ec';ctx.lineWidth=1.35;ctx.setLineDash([4,3]);ctx.stroke();ctx.setLineDash([]);}
+ }
+ const xy=Math.round(which.x)+'，'+Math.round(which.y);
+ const note='镜头  '+xy+' · '+(mode3d?'三维近似视域（虚线框）':'平面视域（实线框）')+(minimapFrameCache.frame.length?'':' · 当前无可描画的地表范围');
+ if($('overview-camera').textContent!==note)$('overview-camera').textContent=note;
+}
+function minimapMove(to,box=null){
+ const p=minimapAPI.point(to);if(!p)return;
+ const d=minimapSceneSize();let complete=true;
+ if(mode3d){
+  if(box){
+   const result=minimapAPI.view3(box,d.width,d.height,renderer3d.camera,(v,q)=>renderer3d.project(v,q));
+   if(result){Object.assign(renderer3d.camera,result.camera);complete=result.complete;}
+  }else Object.assign(renderer3d.camera,p);
+  sync3dZoom();scenePreference();
+ }else if(box){
+  camera=minimapAPI.view2(box,d.width,d.height,camera)||camera;
+  complete=box.width*camera.zoom<=d.width&&box.height*camera.zoom<=d.height;
+ }else camera={...camera,...p};
+ lastSignature='';hover=null;updatePreview();minimapCursor=p;
+ minimapWrite((box?'已框选定位':'镜头已移动')+'：'+Math.round(p.x)+'，'+Math.round(p.y)+(complete?'。未取消绘制或改变存档。':mode3d?'。保留俯仰后仍有区域在画外，可抬高视角。':'。小窗口的最低缩放无法完全容纳此框。'));
+ paintOverview(performance.now(),true);
+}
+function minimapPoint(event){
+ const r=minimapCanvas.getBoundingClientRect();
+ return minimapAPI.point({x:(event.clientX-r.left-minimapCanvas.clientLeft)/minimapCanvas.clientWidth*minimapAPI.width,
+  y:(event.clientY-r.top-minimapCanvas.clientTop)/minimapCanvas.clientHeight*minimapAPI.height});
+}
+function showOverview(open){
+ $('overview-panel').hidden=!open;$('overview-open').setAttribute('aria-expanded',String(open));
+ minimapPointer=null;
+ if(open){minimapCursor=null;minimapWrite('点选平移镜头，拖框则缩放。也可用方向键选点、Enter 前往。');paintOverview(performance.now(),true);minimapCanvas.focus({preventScroll:true});}
+ else $('overview-open').focus({preventScroll:true});
+}
+$('overview-open').onclick=()=>showOverview($('overview-panel').hidden);
+$('overview-close').onclick=()=>showOverview(false);
+$('overview-plan').onclick=()=>{
+ if(!stageForOverview())return;
+ minimapDraft=!minimapDraft;paintOverview(performance.now(),true);
+};
+minimapCanvas.onpointerdown=e=>{
+ if(e.button!==0||minimapPointer)return;
+ const p=minimapPoint(e);if(!p)return;
+ e.preventDefault();e.stopPropagation();minimapCanvas.focus({preventScroll:true});minimapCanvas.setPointerCapture(e.pointerId);
+ minimapPointer={id:e.pointerId,x:e.clientX,y:e.clientY,a:p,b:p,moved:false};
+};
+minimapCanvas.onpointermove=e=>{
+ if(!minimapPointer||minimapPointer.id!==e.pointerId)return;
+ minimapPointer.b=minimapPoint(e)||minimapPointer.b;
+ if(Math.hypot(e.clientX-minimapPointer.x,e.clientY-minimapPointer.y)>5)minimapPointer.moved=true;
+ paintOverview(performance.now(),true);
+};
+minimapCanvas.onpointerup=e=>{
+ if(minimapPointer?.id!==e.pointerId)return;
+ e.preventDefault();e.stopPropagation();
+ const s=minimapPointer;minimapPointer=null;
+ const p=minimapPoint(e)||s.b;
+ const box=s.moved?minimapAPI.capture(s.a,p):null;
+ minimapMove(box?.center||p,box);
+};
+minimapCanvas.onpointercancel=e=>{if(minimapPointer?.id===e.pointerId){minimapPointer=null;paintOverview(performance.now(),true);}};
+minimapCanvas.onkeydown=e=>{
+ if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','Enter','Escape'].includes(e.key))return;
+ e.preventDefault();e.stopPropagation();
+ if(e.key==='Escape'){showOverview(false);return;}
+ if(e.key==='Enter'){if(minimapCursor)minimapMove(minimapCursor);return;}
+ const p=minimapCursor||minimapAPI.point(mode3d?renderer3d.camera:camera)||{x:600,y:400},d=e.shiftKey?100:25;
+ minimapCursor=e.key==='Home'?{x:600,y:400}:minimapAPI.point({x:p.x+(e.key==='ArrowRight'?d:e.key==='ArrowLeft'?-d:0),y:p.y+(e.key==='ArrowDown'?d:e.key==='ArrowUp'?-d:0)});
+ minimapWrite('目标 '+Math.round(minimapCursor.x)+'，'+Math.round(minimapCursor.y)+'。按 Enter 移动镜头。');
+ paintOverview(performance.now(),true);
+};
 function sync3dZoom(){if(mode3d){camera.zoom=N.clamp(690/renderer3d.camera.distance,.53,3.2);}}
 function orient(dx,dy){if(!mode3d)return;renderer3d.orbit(dx,dy);sync3dZoom();scenePreference();}
 $('scene-2d').onclick=()=>switchScene(false);$('scene-3d').onclick=()=>switchScene(true);
 $('scene-left').onclick=()=>orient(-35,0);$('scene-right').onclick=()=>orient(35,0);
 $('scene-up').onclick=()=>orient(0,-23);$('scene-down').onclick=()=>orient(0,23);
 $('scene-orbit').onclick=()=>{orbitTouch=!orbitTouch;if(orbitTouch)panMode=false;syncNavigation();hover=null;updatePreview();};
+const CV=CityCameraViews,cameraViewKey=CV.slotKey(mapId,sandbox),cameraViewDialog=$('camera-dialog');
+let previousCameraView=null,cameraViewPending=null;
+const currentCameraView=()=>CV.view(mode3d?{...renderer3d.camera,mode:'3d'}:{...camera,mode:'2d'});
+const readCameraMarks=()=>{try{return CV.slots(localStorage.getItem(cameraViewKey));}catch{return null;}};
+function markDescription(v){
+ if(!v)return '空位';
+ const q=v.view||v;
+ return (q.mode==='3d'?'三维':'平面')+' · '+Math.round(q.x)+'，'+Math.round(q.y)+(q.mode==='3d'?' · 镜头 '+Math.round(q.distance)+' m':' · 缩放 '+Math.round(q.zoom*100)+'%');
+}
+function renderCameraMarks(){
+ const marks=readCameraMarks();
+ $('camera-scope').textContent=map.name+' · '+(sandbox?'规划沙盒':'自由经营')+'；书签只存在此浏览器，不含市政进度。';
+ $('camera-current').textContent='当前画面：'+markDescription(currentCameraView());
+ $('camera-back').disabled=!previousCameraView;
+ const rows=Array.from({length:CV.LIMIT},(_,i)=>{
+  const li=document.createElement('li'),description=document.createElement('span'),actions=document.createElement('div');
+  const entry=marks?.[i],id=String(i+1);
+  description.textContent=id+' · '+(entry?entry.name+'（'+markDescription(entry)+'）':'空位');
+  for(const action of ['go','save']){
+   const button=document.createElement('button');button.type='button';button.dataset.cameraSlot=id;button.dataset.cameraAction=action;
+   button.textContent=action==='go'?'前往':entry?'替换':'保存';
+   button.setAttribute('aria-label',button.textContent+'书签 '+id+(action==='go'&&entry?' · '+entry.name:''));
+   button.disabled=action==='go'?!entry:!marks||!currentCameraView();
+   button.onclick=()=>action==='go'?goCameraMark(i):beginCameraMark(i);
+   actions.append(button);
+  }
+  li.append(description,actions);return li;
+ });
+ $('camera-list').replaceChildren(...rows);
+}
+function applyCameraView(target){
+ const current=currentCameraView();
+ if(!target||!current)return false;
+ if(target.mode==='3d'&&!mode3d&&!switchScene(true,{persist:false})){
+  $('camera-status').textContent='当前设备无法打开三维；已保留原画面，仍可使用平面书签。';return false;
+ }
+ if(target.mode==='2d'){
+  if(mode3d)switchScene(false,{persist:false});
+  camera={x:target.x,y:target.y,zoom:target.zoom};
+ }else{renderer3d.reset(target);sync3dZoom();}
+ if(!CV.same(target,current))previousCameraView=current;
+ scenePreference();hover=null;updatePreview();lastSignature='';
+ cameraViewDialog.close();return true;
+}
+function goCameraMark(i){
+ const entry=readCameraMarks()?.[i];
+ if(entry)applyCameraView(entry.view);
+ else{renderCameraMarks();$('camera-status').textContent='此书签已不可用，未切换画面。';}
+}
+function clearCameraMarkForm(){
+ cameraViewPending=null;$('camera-save-form').hidden=true;
+}
+function beginCameraMark(i){
+ const marks=readCameraMarks(),current=currentCameraView();
+ if(!marks||!current){$('camera-status').textContent='浏览器未提供可用的书签存储。';return;}
+ const entry=marks[i];
+ cameraViewPending={i,current,entry};
+ $('camera-name').value=entry?.name||'视角 '+(i+1);
+ $('camera-verify').textContent=entry?'这会用打开时的画面替换书签 '+(i+1)+'。':'把打开时的画面保存到书签 '+(i+1)+'。';
+ $('camera-status').textContent='';
+ $('camera-save-form').hidden=false;$('camera-name').focus();$('camera-name').select();
+}
+function focusCameraMark(i,action='save'){$('camera-list').querySelector('[data-camera-slot="'+(i+1)+'"][data-camera-action="'+action+'"]')?.focus();}
+$('camera-save-form').onsubmit=event=>{
+ event.preventDefault();
+ const pending=cameraViewPending,title=CV.name($('camera-name').value);
+ if(!pending)return;
+ if(!title){$('camera-status').textContent='请输入书签名称。';return;}
+ const {i,current,entry}=pending,marks=readCameraMarks();
+ if(!marks){$('camera-status').textContent='书签不可写，原书签未改动。';return;}
+ if(!CV.same(entry,marks[i])){
+  clearCameraMarkForm();renderCameraMarks();focusCameraMark(i);
+  $('camera-status').textContent='此书签已在别处改动，请先核对再替换。';return;
+ }
+ marks[i]={name:title,view:current};
+ try{localStorage.setItem(cameraViewKey,JSON.stringify(marks));}
+ catch{$('camera-status').textContent='浏览器阻止了保存，原书签未改动。';return;}
+ clearCameraMarkForm();renderCameraMarks();focusCameraMark(i,'go');
+ $('camera-status').textContent='已保存“'+title+'”。';
+};
+$('camera-name-cancel').onclick=()=>{const i=cameraViewPending?.i;clearCameraMarkForm();if(i!=null)focusCameraMark(i);$('camera-status').textContent='已取消，原书签未改动。';};
+$('camera-open').onclick=()=>{
+ clearCameraMarkForm();renderCameraMarks();
+ $('camera-status').textContent=readCameraMarks()?'':'浏览器中的书签无法读取，快速构图仍可用。';
+ cameraViewDialog.showModal();
+};
+$('camera-close').onclick=()=>cameraViewDialog.close();
+cameraViewDialog.addEventListener('close',()=>{clearCameraMarkForm();lastAuto=performance.now();$('camera-open').focus({preventScroll:true});});
+$('camera-back').onclick=()=>{if(previousCameraView)applyCameraView(previousCameraView);};
+for(const button of cameraViewDialog.querySelectorAll('[data-camera-angle]'))
+ button.onclick=()=>applyCameraView(CV.orientation(button.dataset.cameraAngle,currentCameraView()));
+window.addEventListener('storage',event=>{
+ if(event.key===cameraViewKey&&cameraViewDialog.open&&!cameraViewPending)renderCameraMarks();
+});
 function groundRoad(p){const candidates=city.network.edges.filter(e=>e.kind==='road'&&e.pts.some(q=>Math.abs(q.z)<4)); let best=null;for(let e of candidates){const nn=N.snap({nodes:[],edges:[e]},{...p,z:0},20/camera.zoom,true);if(nn&&(!best||N.dist(p,nn)<N.dist(p,best)))best=nn;}return best;}
 function junction(p,min=1){
  const degree=new Map();for(const e of city.network.edges){degree.set(e.a,(degree.get(e.a)||0)+1);degree.set(e.b,(degree.get(e.b)||0)+1);}
@@ -2525,8 +3960,9 @@ function checkBuildAccess(kind,g,tr){
   if(!test.ok)return test;
  }
  if(city.progression.sandbox||city.progression.legacy||['line','bus','land','research','erase','junction'].includes(kind))return {ok:true};
- if(g.kind==='erase'||kind==='parking'&&opts.parkingMode==='price')return {ok:true};
+ if(g.kind==='erase'||kind==='parking'&&opts.parkingMode!=='build')return {ok:true};
  let shape;
+ if(kind==='rezone')return {ok:true}; // Every changed parcel was checked against its exact footprint in the quote.
  if(kind==='earth')shape={kind:'polygon',points:g.points};
  else if(g.foundation)shape={kind:'polygon',points:g.foundation};
  else if(g.closed&&kind!=='frontage'&&g.points?.length>2)shape={kind:'polygon',points:g.points};
@@ -2534,9 +3970,8 @@ function checkBuildAccess(kind,g,tr){
  else if(g.points?.length===1)shape={x:g.points[0].x,y:g.points[0].y,width:1,depth:1};
  if(shape){const q=G.checkConstruction(city.progression,shape);if(!q.ok)return q;}
  if(kind==='frontage'){
-  for(const strip of (g.strips||[])){
-   const q=G.checkConstruction(city.progression,{kind:'path',points:strip,width:2});if(!q.ok)return q;
-  }
+  // The reference strip is not new construction. The quote only creates
+  // individually owned parcels and does not acquire or change the street.
   const before=new Set(city.civic.lots.map(l=>l.id));
   for(const l of tr.civic.lots.filter(l=>!before.has(l.id))){
    const q=G.checkConstruction(city.progression,{kind:'polygon',points:lotFootprint(l)});if(!q.ok)return q;
@@ -2700,6 +4135,53 @@ function renderSocialData(q){
  if(!detail.children.length)detail.textContent='暂无服务记录。';
 }
 $('social-show').onclick=()=>setLayer('social');
+const familyCapName=n=>n?'每月最多 '+n+' 位照护者':'不联动';
+let familyQuote=null;
+function resetFamilyQuote(){
+ familyQuote=null;$('family-quote').replaceChildren();$('family-note').textContent='';$('family-apply').disabled=true;
+}
+function familyRows(node,items,history=false){
+ node.replaceChildren();const seen=new Set();
+ for(const r of items){
+  if(seen.has(r.lotId))continue;seen.add(r.lotId);
+  const same=items.filter(v=>v.lotId===r.lotId);
+  const row=document.createElement('div'),label=document.createElement('span'),where=document.createElement('button');
+  row.className='school-entry';label.textContent=r.lotId+' · '+(history?'可用名额 '+same.reduce((sum,v)=>sum+v.supported,0)+' · 参与就业 '+same.reduce((sum,v)=>sum+v.activated,0):same.length+' 个可用名额');
+  where.type='button';where.textContent='定位';where.setAttribute('aria-label','定位家庭 '+r.lotId);
+  where.onclick=()=>{$('family-dialog').close();setLayer('social');focusView(r.x,r.y,1.35);selected={lot:r.lotId};renderDetails();};
+  row.append(label,where);node.append(row);
+ }
+}
+function renderFamily(){
+ resetFamilyQuote();const state=city.social,cap=state.familyCap;
+ $('family-cap').value=String(cap);
+ $('family-status').textContent='当前政策：'+familyCapName(cap)+'。';
+ const logs=$('family-history');logs.replaceChildren();
+ for(const r of state.familyHistory.slice().reverse()){
+  const li=document.createElement('li');li.textContent='第 '+r.month+' 月 · '+familyCapName(r.cap)+' · 名额 '+r.supported+'／'+r.ready+' · 实际参与 '+r.activated+' 人 · 超出原供给的已匹配 '+r.hired+' 人';logs.append(li);
+ }
+ if(!logs.children.length)logs.textContent='暂无结算记录。旧存档保持不联动。';
+ familyRows($('family-details'),state.familyHistory.at(-1)?.details||[],true);
+}
+$('family-open').onclick=()=>{renderFamily();$('family-dialog').showModal();};
+$('family-close').onclick=()=>$('family-dialog').close();
+$('family-cap').onchange=resetFamilyQuote;
+$('family-preview').onclick=()=>{
+ const cap=+$('family-cap').value;resetFamilyQuote();
+ const q=R.familyCompare(city.social,city,cap,socialOptions());if(!q)return;
+ familyQuote={cap,month:city.month};$('family-apply').disabled=!!(batch||pending)||cap===city.social.familyCap;
+ const lead=document.createElement('p'),rows=document.createElement('div');
+ lead.textContent='第 '+q.proposed.month+' 月 · '+q.proposed.sites+' 处仍可往返的照护中心 · 候选 '+q.proposed.ready+' 个在用名额 · 当前 '+q.current.supported+' → 所选 '+q.proposed.supported+' 个';
+ $('family-note').textContent='按现有照护、经费和路网估算，不预测新入托。真正获得匹配仍取决于成人供给、岗位、资格和通勤；不是新增岗位。';
+ $('family-quote').append(lead,rows);familyRows(rows,q.proposed.details);
+};
+$('family-apply').onclick=()=>{
+ const q=familyQuote;if(batch||pending||!q||q.cap!==+$('family-cap').value)return;
+ if(q.month!==city.month){resetFamilyQuote();$('family-note').textContent='城市已推进月份，请重新比较。';return;}
+ const next=structuredClone(city);if(!R.setFamilyCap(next.social,q.cap))return;
+ if(!save(next)){$('family-note').textContent=saveError;return;}
+ city=next;refresh();renderFamily();$('family-note').textContent='已保存，下次就业结算生效；既往在岗和照护记录不变。';
+};
 $('social-policy').onchange=()=>$('social-help').textContent=R.POLICIES[$('social-policy').value]?.description||'';
 $('social-apply').onclick=()=>{
  if(pending||batch)return;const tr=structuredClone(city);
@@ -2713,6 +4195,74 @@ function industryOptions(tr=city){
  return {...f,gates:M.gates(mapId),network:net,transit:tr.transit,
   labor:L.report(tr.labor),economy:econ,land:onLand,ports,seaports:ports.filter(q=>q.type==='cargoPort')};
 }
+function soilAccess(){
+ const n=effective||city.network;
+ if((city.civic.budgets?.waste??100)<=0||(city.publicWorks.funding?.waste??100)<=0)return ()=>false;
+ const sites=city.civic.services.filter(x=>x.type==='waste').slice(0,80);
+ if(!sites.length)return ()=>false;
+ const router=PW.wasteRouter(n,onLand),from=sites.map(p=>router.anchor(p,48)).filter(Boolean);
+ return p=>{const to=router.anchor(p,45);return !!to&&from.some(a=>router.pair(a,to));};
+}
+let soilQuote=null,soilMarkerCache=null;
+function soilMarkers(){
+ if(soilMarkerCache?.cells===city.soil.cells)return soilMarkerCache.rows;
+ const rows=SoilRecovery.ranked(city.soil);
+ soilMarkerCache={cells:city.soil.cells,rows};return rows;
+}
+const soilSelect=$('soil-site'),soilBudget=$('soil-budget');
+const soilKey=()=>JSON.stringify([city.month,city.network.cash,soilSelect.value,soilBudget.valueAsNumber]);
+const SOIL_REASONS={paid:'实际治理',road:'没有可往返的环卫接入',cash:'实际可用预算不足',clean:'该处已无可治理残留'};
+function clearSoilQuote(){
+ soilQuote=null;$('soil-apply').disabled=true;$('soil-quote').replaceChildren();
+}
+function renderSoil(){
+ const actual=SoilRecovery.ranked(city.soil),order=city.soil.plan,prev=soilSelect.value;
+ const rows=actual.slice(0,120);
+ soilSelect.replaceChildren(...rows.map(x=>new Option('坐标 '+x.x+'／'+x.y+' · 存量 '+wellNum(x.value),x.id)));
+ const preferred=order?.id||prev;
+ if(rows.some(x=>x.id===preferred))soilSelect.value=preferred;
+ if(order)soilBudget.value=order.budget;
+ soilSelect.disabled=!rows.length;$('soil-preview').disabled=!rows.length;$('soil-locate').disabled=!rows.length;
+ $('soil-status').textContent=order?'已安排第 '+order.month+' 月治理；现在未拨款。':rows.length?'治理前可查区位、受影响住区与预计花费。':'尚无已形成的采矿或石油土壤残留。';
+ $('soil-cancel').hidden=!order;clearSoilQuote();
+ const h=$('soil-history');
+ h.replaceChildren(...city.soil.history.slice(-8).reverse().map(r=>{
+  const p=SoilRecovery.point(r.id),li=document.createElement('li');
+  li.textContent='第 '+r.month+' 月 · '+p.x+'／'+p.y+' · '+SOIL_REASONS[r.reason]+' · 去除 '+wellNum(r.removed)+' · 残留 '+wellNum(r.after)+' · 实付 ¥'+r.cost;return li;
+ }));
+ if(!h.children.length)h.textContent='暂无治理结算。';
+}
+$('soil-open').onclick=()=>{renderSoil();$('soil-dialog').showModal();};
+$('soil-close').onclick=()=>$('soil-dialog').close();
+soilSelect.onchange=soilBudget.oninput=clearSoilQuote;
+$('soil-locate').onclick=()=>{
+ const p=SoilRecovery.point(soilSelect.value);if(!p)return;
+ $('soil-dialog').close();if(mode3d)switchScene(false,{persist:false,why:'土壤存量以平面图层标示'});
+ setLayer('soil');focusView(p.x,p.y,1.4);selected={soil:soilSelect.value};renderDetails();
+};
+$('soil-preview').onclick=()=>{
+ if(!soilBudget.reportValidity())return;
+ const id=soilSelect.value,q=SoilRecovery.forecast(city.soil,id,soilBudget.valueAsNumber,city.network.cash,soilAccess(),city.month+1);
+ if(!q)return;
+ const p=SoilRecovery.point(id),n=city.civic.lots.filter(x=>x.level>0&&x.type==='residential'&&x.occupants>0&&N.dist(x,p)<86).length;
+ soilQuote=soilKey();$('soil-apply').disabled=!q.removed||!!(pending||batch||saveConflict);
+ $('soil-status').textContent='只比较现有土壤的自然衰减与治理，暂不计未发生的新排放。执行时重新核对道路和可用市库。';
+ $('soil-quote').innerHTML=lines([
+  ['只自然衰减／再治理后',wellNum(q.from)+' → '+wellNum(q.after)],['可治理数量与费用',wellNum(q.removed)+' · ¥'+wellNum(q.cost)],
+  ['影响范围内已入住住宅地块',wellNum(n)],['当前可执行性',q.removed?'环卫道路实际可往返':SOIL_REASONS[q.reason]]
+ ]);
+};
+function saveSoilPlan(cancel){
+ if(pending||batch||!checkCanSave()||!cancel&&soilQuote!==soilKey())return;
+ const tr=structuredClone(city);
+ if(!SoilRecovery.configure(tr.soil,soilSelect.value,cancel?0:soilBudget.valueAsNumber,city.month+1)||!save(tr)){
+  $('soil-status').textContent=saveError||'治理计划未保存。';return;
+ }
+ city=tr;refresh();renderSoil();
+ if(cancel)$('soil-status').textContent='已取消下一期安排；历史不变。';
+}
+$('soil-apply').onclick=()=>saveSoilPlan(false);
+$('soil-cancel').onclick=()=>saveSoilPlan(true);
 function industryZone(p,tr=city){
  return tr.districts.districts.find(q=>X.TYPES[q.type]&&D.inPolygon(p,q.points));
 }
@@ -2753,6 +4303,7 @@ function industryDetail(){
  $('industry-policy-apply').disabled=!v||!!(pending||batch);
  $('industry-policy-help').textContent=X.POLICIES[policy.value]?.description||'';
  $('industry-row').innerHTML=d?lines([['储量',d.maxStock?format.format(d.stock)+'／'+format.format(d.maxStock):'不受固定储量限制'],['岗位',d.staff+'／'+d.jobs],['原料采集',productCount(d.extractedByGood)],['加工产物',productCount(d.processedByGood)],['仓储与缓冲',productCount(d.buffer)],['交付到市场',productCount(d.shippedByGood)],['状态',clean(X.REASONS[d.reason]||d.reason||'运营中')]]):'在「特别分区」先规划产业区。';
+ renderIndustryReserve(v,m);
  const box=$('industry-modules');box.replaceChildren();
  const last=city.industry.last,receipt=new Map((last?.modules||[]).map(q=>[q.id,q]));
  const facts=m.map(q=>({q,info:IndustryView.inspect(q,industryReport?.readiness?.[q.id],receipt.get(q.id),last?.month,X.MODULES[q.kind]?.capacity)}));
@@ -2775,6 +4326,54 @@ function industryDetail(){
  if(!m.length)box.textContent='可从建设工具进入「产业设施」。已有特别区的边界与储量会保留。';
  else if(only.checked&&!blocked)box.textContent='当前没有已确认的设施问题。';
 }
+const reserveKey=()=>JSON.stringify([city.month,$('industry-zones').value,reserveFloor.valueAsNumber]);
+function paintIndustryReserveApply(){
+ const area=$('industry-zones').value,old=city.industry.reserves?.[area]||0;
+ reserveApply.disabled=!reserveProof||reserveProof!==reserveKey()||old===reserveFloor.valueAsNumber||!!(pending||batch||saveConflict);
+}
+function renderIndustryReserve(area,modules){
+ const old=city.industry.reserves?.[area]||0,stores=modules.filter(m=>m.kind==='storage');
+ reserveFloor.value=old;reserveFloor.disabled=!stores.length;
+ reserveProof=null;$('industry-reserve-comparison').replaceChildren();
+ $('industry-reserve-preview').disabled=!stores.length;paintIndustryReserveApply();
+ $('industry-reserve-status').textContent=stores.length?'当前每仓保留 '+old+' 单位；同区加工仍可调取。':'先在本区建设仓库。';
+ const last=city.industry.last?.districts?.[area],y=last?.reserve;
+ const past=(city.industry.reserveHistory||[]).filter(r=>r.districtId===area).slice(-5).reverse();
+ $('industry-reserve-actual').innerHTML=y?lines([
+  ['第 '+city.industry.lastMonth+' 月规则',y.floor+' 单位／仓'],
+  ['期末留存／未卖',''+y.held+'／'+y.withheld],['仓库已供给加工',y.fed+' 单位'],
+  ...past.filter(r=>r.month!==city.industry.lastMonth).map(r=>['第 '+r.month+' 月留存记录',r.held+' 留库 · '+r.withheld+' 未卖 · '+r.fed+' 供加工'])
+ ]):'尚无已结算的仓库记录。';
+}
+reserveFloor.oninput=()=>{
+ reserveProof=null;$('industry-reserve-comparison').replaceChildren();paintIndustryReserveApply();
+ $('industry-reserve-status').textContent='正在试用留存数，当前产业设置未变。';
+};
+$('industry-reserve-preview').onclick=()=>{
+ if(!reserveFloor.reportValidity())return;
+ const area=$('industry-zones').value,q=X.previewReserve(city.industry,city,area,reserveFloor.valueAsNumber,industryOptions());
+ if(!q){$('industry-reserve-status').textContent='此处没有可用仓库比较。';return;}
+ reserveProof=reserveKey();paintIndustryReserveApply();
+ $('industry-reserve-status').textContent=q.observed?'复用第 '+q.baseline+' 月工作人员及当前道路、设施，从第 '+q.start+' 月试算两轮。第二轮假设本区所有采集站停电，其他条件不变；不改实际供电、存档或月份。':'没有同月已结算劳动力记录，不能估算产量；可以先设下期留存。';
+ if(!q.observed){$('industry-reserve-comparison').textContent='每仓上限：'+q.from+' → '+q.floor;return;}
+ const pair=(phase,key)=>wellNum(q.current[phase][key])+' → '+wellNum(q.proposed[phase][key]);
+ $('industry-reserve-comparison').innerHTML=lines([
+  ['每仓留存上限',q.from+' → '+q.floor],
+  ['平常：原料出货／市库净额',pair('normal','rawShipped')+' ／ ¥'+pair('normal','net')],
+  ['平常：期末留存／未卖',pair('normal','held')+' ／ '+pair('normal','withheld')],
+  ['采集停电：加工产量／仓库供料',pair('interrupted','output')+' ／ '+pair('interrupted','fed')],
+  ['采集停电：市库净额', '¥'+pair('interrupted','net')]
+ ]);
+};
+reserveApply.onclick=()=>{
+ if(pending||batch||!reserveProof||reserveProof!==reserveKey()||!checkCanSave())return;
+ const tr=structuredClone(city),area=$('industry-zones').value;
+ if(!X.setReserve(tr.industry,area,reserveFloor.valueAsNumber)||!save(tr)){
+  $('industry-reserve-status').textContent=saveError||'未保存留存。';return;
+ }
+ city=tr;refresh();renderIndustryReserve(area,city.industry.modules.filter(q=>q.districtId===area));
+ $('industry-reserve-status').textContent='已保存下一期留存；没搬库存、没扣款、没推进月份。';
+};
 function fillIndustryChain(items){
  const sel=$('industry-chain-site'),old=sel.value;
  sel.replaceChildren(...items.map(q=>new Option(industryName(q)+' · '+q.id,q.id)));
@@ -2856,6 +4455,46 @@ function renderEarthInfo(){
 }
 $('earth-show').onclick=()=>setLayer('earth');
 function zoneBox(a,b){return [a,{x:b.x,y:a.y},b,{x:a.x,y:b.y}];}
+// A short-lived input quote reuses one qualifying road projection and the
+// title checks for this exact city snapshot, including detached batch worlds.
+let rezoningWorld=null,rezoningEligible=null;
+function eligibilityForRezoning(tr){
+ if(rezoningWorld===tr)return rezoningEligible;
+ const matchAnchor=Z.anchorMatcher(tr.network,{radius:3,isLand:onLand}),memo=new Map();
+ rezoningWorld=tr;
+ rezoningEligible=lot=>{
+  if(!memo.has(lot.id)){
+   const free=tr.progression.sandbox||tr.progression.legacy;
+   const roadside=!!lot.frontageAnchor&&matchAnchor(lot.frontageAnchor);
+   const permit=free||G.checkConstruction(tr.progression,{kind:'polygon',points:lotFootprint(lot)}).ok;
+   memo.set(lot.id,roadside?(permit?true:'title'):false);
+  }
+  return memo.get(lot.id);
+ };
+ return rezoningEligible;
+}
+function rezoningData(a,b){return {a,b,type:opts.zone,density:+opts.density};}
+function rezoningReadout(q){
+ const s=q.skipped;
+ return !s?'':q.lots.length+' 块可改（用途 '+q.uses+'，仅密度 '+(q.lots.length-q.uses)+'）'+
+ '/ 保留 '+(s.developed+s.unchanged+s.unavailable+s.title)+' 块（已开发或占用 '+s.developed+'，非有效临街 '+s.unavailable+'，未取得地权 '+s.title+'，已相同 '+s.unchanged+'）';
+}
+function rezoningQuote(a,b){
+ const q=C.quoteRezoning(city.civic,rezoningData(a,b),eligibilityForRezoning(city));
+ const affordable=q.ok&&city.network.cash>=q.cost;
+ return {...q,ok:affordable,reason:q.ok&&!affordable?'市库不足 · 需要 ¥'+format.format(q.cost):q.reason,
+  geometry:{kind:'frontage',closed:true,valid:affordable,points:zoneBox(a,b),parcels:q.lots?.map(lotFootprint)||[],
+   impactMarks:q.protectedLots?.slice(0,90).map(l=>({x:l.x,y:l.y}))||[]}};
+}
+function finishRezoning(a,b){
+ const q=rezoningQuote(a,b),readout=rezoningReadout(q);
+ if(!q.ok){updatePreview();return notify([q.reason,readout,'已保留起点'].filter(Boolean).join(' · '),true);}
+ const trial=structuredClone(city);
+ const applied=C.applyRezoning(trial.civic,rezoningData(a,b),eligibilityForRezoning(city));
+ if(!applied.ok)return notify(applied.reason,true);
+ trial.network.cash-=applied.cost;
+ return beginPlan(trial,applied,q.geometry,'改划为 '+labels[opts.zone]+' · '+(['','低密','中密','高密'][+opts.density]),'rezone',readout+' · 原地块边界不变');
+}
 function frontagePlan(points){
  return opts.frontageMode==='region'?Z.region(city.network,zoneBox(points[0],points[1]),{isLand:onLand}):Z.route(city.network,points,{isLand:onLand});
 }
@@ -2872,27 +4511,27 @@ function frontageQuote(anchors,match){
  if(!match.ok)return {ok:false,reason:match.reason,geometry};
  // Run the same parcel generator for preview and confirmation. Only a detached
  // civic snapshot is modified; hovered or invalid proposals cannot consume IDs.
- const civic=structuredClone(city.civic),zoneOpts=zoningOptions(),roads=roadsAt(),lots=[];
+ const civic=structuredClone(city.civic),evidence=FrontageReview.evidence(),zoneOpts=zoningOptions(evidence),roads=C.network(roadsAt()),lots=[];
  let cost=0;
  for(const points of match.runs){
   const row=C.zoneFrontage(civic,{type:opts.zone,points,depth:opts.depth,side:opts.side,density:+opts.density},roads,zoneOpts);
   if(row.ok){lots.push(...row.lots);cost+=row.cost;}
  }
- geometry.parcels=lots.map(lotFootprint);
+ geometry.parcels=lots.map(lotFootprint);geometry.impactMarks=evidence.marks;
  const reason=!lots.length?'这些街道旁没有可划的空地，请换位置或调整纵深':city.network.cash<cost?'市库不足 · 需要 ¥'+format.format(cost):'';
  geometry.valid=!reason;
- return {ok:!reason,reason,geometry,civic,cost,lots:lots.length};
+ return {ok:!reason,reason,geometry,civic,cost,lots:lots.length,skips:evidence.summary()};
 }
 function finishFrontage(anchors){
  if(anchors.length<2)return notify('请至少选择两个位置',true);
  const q=frontageQuote(anchors,frontagePlan(anchors));
  if(!q.ok){
-  preview=q.geometry;$('build-guide').textContent=q.reason;$('build-guide').classList.add('bad');$('build-guide').hidden=false;
+  preview=q.geometry;$('build-guide').textContent=[q.reason,q.skips].filter(Boolean).join(' · ');$('build-guide').classList.add('bad');$('build-guide').hidden=false;
   return notify(q.reason+'；已保留之前选中的位置',true);
  }
  const trial=structuredClone(city);
  trial.civic=q.civic;trial.network.cash-=q.cost;
- beginPlan(trial,q,q.geometry,toolNames.frontage,'frontage',q.lots+' 个规划地块');
+ beginPlan(trial,q,q.geometry,toolNames.frontage,'frontage',[q.lots+' 个规划地块',q.skips].filter(Boolean).join(' · '));
 }
 function lotFootprint(q){
  const w=(q.width||14)/2,d=(q.depth||12)/2,c=Math.cos(q.angle||0),s=Math.sin(q.angle||0);
@@ -2923,16 +4562,37 @@ function cleanFrontage(tr,removedRoad){
  tr.civic.lots=lots;const keep=new Set(lots.map(l=>l.zoneId));tr.civic.zones=tr.civic.zones.filter(z=>keep.has(z.id));
 }
 function facilityClaim(tr,p,w,d){constructionLots(tr,{point:p,width:w,depth:d});}
-function zoningOptions(){
- const tr=city,occupied=[
-  ...tr.civic.services.map(s=>({...s,width:23,depth:21})),
+function permanentSiteFootprints(tr,except=null,fullService=false){
+ return [
+  ...tr.civic.services.filter(s=>s.id!==except).map(s=>({...s,width:fullService?25:23,depth:fullService?25:21})),
   ...tr.education.sites.map(s=>({...s,...Q.TYPES[s.type]})),
   ...tr.justice.sites.map(s=>({...s,...J.TYPES[s.type]})),
   ...tr.care.sites.map(s=>({...s,...K.TYPES[s.type]})),...tr.industry.modules.map(s=>({...s,...X.MODULES[s.kind]})),...tr.social.sites.map(s=>({...s,...R.TYPES[s.type]})),
   ...tr.transit.stations.map(s=>({...s,width:Math.max(20,(T.FACILITIES[s.type]?.radius||11)*2),depth:Math.max(20,(T.FACILITIES[s.type]?.radius||11)*2)})),
-  ...(tr.transitService?.taxiDepots||[]).map(s=>({...s,width:S.TAXI_DEPOT.w*2,depth:S.TAXI_DEPOT.h*2}))
+  ...(tr.transitService?.taxiDepots||[]).map(s=>({...s,width:S.TAXI_DEPOT.w*2,depth:S.TAXI_DEPOT.h*2})),
+  ...tr.parking.lots.map(s=>({...s,width:P.LOTS[s.type]?.w,depth:P.LOTS[s.type]?.h})),
+  ...tr.grid.sites.map(s=>({...s,...GR.TYPES[s.kind]})),
+  ...campusAssets(tr).map(s=>({...s,...CL.ASSETS[s.type]})),
+  ...tr.parks.parks.flatMap(v=>v.assets.map(s=>({...s,...PL.ASSETS[s.type]})))
  ];
- return {...roadOpts,requireFrontage:true,checkParcel:pts=>foundation(pts).ok,isBuildable:p=>roadOpts.isBuildable(p)&&!occupied.some(o=>Math.abs(o.x-p.x)<o.width/2&&Math.abs(o.y-p.y)<o.depth/2)};
+}
+function constructionCorridors(tr){
+ return [
+  ...tr.network.edges.map(e=>({points:e.pts,width:N.crossSection(e).width})),
+  ...tr.transit.tracks.filter(e=>e.mode!=='metro').map(e=>({points:e.points,width:9})),
+  ...tr.activeTravel.links.map(e=>({points:e.points,width:A.TYPES[e.type]?.width})),
+  ...tr.parks.parks.flatMap(v=>v.paths.map(e=>({points:e.points,width:PL.PATHS[e.type]?.width})))
+ ];
+}
+function zoningOptions(evidence){
+ const tr=city,occupied=[
+  ...tr.civic.lots.map(l=>({...l,width:l.width||14,depth:l.depth||12,existingLot:true})),...permanentSiteFootprints(tr)
+ ], lanes=constructionCorridors(tr);
+ const free=tr.progression.sandbox||tr.progression.legacy,owned=new Set(tr.progression.owned);
+ const permit=(shape,anchor)=>free||(
+  owned.has(G.tileAt(tr.progression,anchor))&&G.checkConstruction(tr.progression,{kind:'polygon',points:shape}).ok);
+ return {requireFrontage:true,isBuildable:onLand,skipCandidate:evidence.record,
+  checkFrontageParcel:FrontageReview.classify(occupied,lanes,{land:onLand,permit,foundation:pts=>foundation(pts).ok})};
 }
 let publicSiteRoads=null;
 function servicePlacementQuote(p){
@@ -2976,6 +4636,135 @@ function servicePlacementQuote(p){
  geometry.valid=true;
  return {...r,geometry,civic,name,info,impact};
 }
+// Relocation moves a plain civic facility, not a different system's linked
+// school, utility or transit station. Preserve the original facility ID.
+let movingSiteCache=null;
+function startServiceMove(id){
+ if(pending||modalOpen())return;
+ withBuildCity(()=>{
+  const q=city.civic.services.find(x=>x.id===id);
+  if(!q||!CivicRelocation.supports(q.type))return;
+  clearBuildSelection();movingService=id;movingSiteCache=null;tool='serviceMove';selected={service:id};
+  setLayer(q.type);showTools();updatePreview();renderDetails();canvas.focus({preventScroll:true});
+  notify('点选新址。拖动只移地图；审核之前不会扣款。');
+ });
+}
+function leaveServiceMove(){
+ if(tool!=='serviceMove'||pending)return;
+ const id=movingService;movingService=null;movingSiteCache=null;tool='inspect';
+ hover=null;selected=id?{service:id}:{};showTools();updatePreview();renderDetails();canvas.focus({preventScroll:true});
+}
+function serviceMoveQuote(p,full=false){
+ const id=movingService,old=city.civic.services.find(q=>q.id===id),type=old?.type,entryDef=C.SERVICES[type];
+ const loc={x:p.x,y:p.y,z:0},foot=padShape(loc,25,25),geometry={kind:'service',points:foot,closed:true,valid:false,serviceMove:id,foundation:foot,marks:old?[old,loc]:[loc],paths:[]};
+ const bad=reason=>({ok:false,reason,geometry});
+ if(!old||!entryDef||!CivicRelocation.supports(type))return bad('找不到可以迁移的原设施');
+ const price=CivicRelocation.price(entryDef.cost,old,loc);
+ if(!price)return bad('该位置与原址相同，至少移动 2 米');
+ const cache=movingSiteCache;
+ if(!cache||cache.world!==city||cache.id!==id||cache.effective!==effective){
+  const roads=effective||operatingNetwork(city.network,new Set([
+   ...(incident.otherClosures??incident.closed??[]),...(city.roadWorkWindow?[city.roadWorkWindow.edge]:[])
+  ]));
+  const liveEdges=new Map(roads.edges.map(e=>[e.id,e]));
+  const approve=FrontageReview.classify(permanentSiteFootprints(city,id,true),constructionCorridors(city),{land:onLand});
+  movingSiteCache={world:city,id,effective,liveEdges,graph:C.network(N.mapRoads(roads)),approve};
+ }
+ const {graph,approve,liveEdges}=movingSiteCache,shape={...loc,width:25,depth:25};
+ const obstruction=approve(shape,foot,loc);
+ if(obstruction==='land')return bad('新址的整个占地须在陆地');
+ if(obstruction==='site')return bad('新址与已建设施占地重叠');
+ if(obstruction==='road')return bad('新址会占用道路、轨道或地面步道');
+ const f=foundation(foot);if(!f.ok)return bad(f.reason);
+ const permit=checkBuildAccess('service',geometry,city);if(!permit.ok)return bad(permit.reason);
+ const access=C.projectRoad(graph,loc),edge=liveEdges.get(access?.roadId);
+ if(!access||access.distance>C.DEFAULTS.serviceAccess||!Z.isFrontage(edge,{isLand:onLand}))
+  return bad('新址须接通 46 米内可通行的普通地面道路；高架和临时封闭道路不算');
+ geometry.paths=[{points:[old,loc],purpose:'service-move'},{points:[loc,access],purpose:'service-access'}];
+ const occupied=city.civic.lots.filter(l=>FrontageReview.touches(shape,{...l,width:l.width||14,depth:l.depth||12}));
+ if(occupied.some(l=>l.level>0||l.occupants>0))return bad('新址会占用已发展建筑；请选择未开发空地');
+ if(city.network.cash<price.cost)return bad('市库不足 · 需要 ¥'+format.format(price.cost));
+ const pct=city.civic.budgets?.[type]??100,monthly=entryDef.monthly*pct/100;
+ const name=entryDef.name,priceText='搬运 ¥'+format.format(price.handling)+'＋距离 ¥'+format.format(price.travel)+'（直线 '+format.format(price.distance)+' 米）；新建同类 ¥'+format.format(price.rebuild);
+ const info=priceText+' · 原设施编号和 '+pct+'% 预算不变 · 养护 ¥'+format.format(monthly)+'／月';
+ geometry.valid=true;geometry.parcels=occupied.map(lotFootprint);
+ if(!full)return {ok:true,name,geometry,cost:price.cost,info};
+ const moved=CivicRelocation.move(city.civic,id,loc);if(!moved)return bad('原设施编号重复或不再存在，迁移已停止');
+ const changed=new Set(occupied.map(l=>l.id));
+ if(changed.size){
+  moved.lots=moved.lots.filter(l=>!changed.has(l.id));
+  const used=new Set(moved.lots.map(l=>l.zoneId)),affected=new Set(occupied.map(l=>l.zoneId));
+  moved.zones=moved.zones.filter(z=>!affected.has(z.id)||used.has(z.id));
+ }
+ const options=civicOptions(),comparison=CivicRelocation.compare(moved.lots,type,
+  C.evaluate(city.civic,graph,options),C.evaluate(moved,graph,options));
+ const {total,from,to,gains,losses,plus,minus}=comparison;
+ geometry.impactMarks=minus;geometry.gainMarks=plus;
+ const cutoff=gains>plus.length||losses>minus.length?'（地图仅标前 48 处／类）':'';
+ const effects=total?'同一路网已开发地块直达覆盖 '+from+' → '+to+'／'+total+' · 新增覆盖 '+gains+'，失去覆盖 '+losses+
+   '（达到 35% 记入；图上绿标新增、红标失去）'+cutoff:'当前没有可核对的已开发地块';
+ return {ok:true,name,geometry,cost:price.cost,civic:moved,info:info+' · '+effects+'；这是普通市政设施的当前覆盖，不是下月预测。'};
+}
+function roadSectionOverlay(row,point){
+ return {kind:'road-section',points:point?[point]:[],marks:point?[point]:[],width:2.4,
+  ...(row?.ok?{paths:[{points:row.head,purpose:'section-before'},{points:row.tail,purpose:'section-after'}]}:{}),valid:!!row?.ok};
+}
+function roadSectionQuote(){
+ const data=draft[0];if(!data)return null;
+ const e=city.network.edges.find(q=>q.id===data.edge);
+ if(!e)return {ok:false,reason:'此道路已改变；请重新点选。'};
+ if(city.roadWorkWindow?.edge===e.id||incident.closed?.includes(e.id))return {ok:false,edge:e,reason:'此路正在关闭；等它恢复通行再分段。'};
+ return N.quoteSection(city.network,e.id,data.meters);
+}
+function roadSectionPaint(){
+ const status=$('road-section-summary'),distance=$('road-section-distance');
+ if(!status||!distance)return null;
+ const data=draft[0],q=roadSectionQuote();
+ distance.disabled=!data||!!pending;
+ $('road-section-review').disabled=!q?.ok||!!pending;
+ $('road-section-reset').disabled=!data||!!pending;
+ const current=q?.edge,length=current?N.length(current.pts):null;
+ if(Number.isFinite(length))distance.max=Math.max(N.streetSectionMin,Math.floor((length-N.streetSectionMin)*10)/10);
+ else distance.removeAttribute('max');
+ if(distance!==document.activeElement)distance.value=data?data.meters.toFixed(1):'';
+ const text=!q?'点道路选分段点；之后可按距原起点的沿路里程微调。':q.ok?
+  q.edge.id+' · 起点侧 '+q.meters.toFixed(1)+' m · 终点侧 '+(q.len-q.meters).toFixed(1)+' m · ¥0 · 不会增加路侧停车位':q.reason;
+ if(status.textContent!==text)status.textContent=text;
+ status.classList.toggle('bad',!!q&&!q.ok);
+ return q;
+}
+function roadSectionPick(p){
+ const e=edgeAt(p);
+ if(!e)return notify('请点选已有普通地面道路。',true);
+ if(!N.streetSection(e))return notify('只可分段普通地面道路，不会在高架、隧道、高速或匝道上落点。',true);
+ const at=N.sectionDistance(e,activeProject(p),activeProject);
+ if(!at)return notify('无法读取已选道路的位置。',true);
+ chooseRoadSection(e,at.distance);
+}
+function chooseRoadSection(e,arc){
+ const meters=Math.round(arc*10)/10,q=N.quoteSection(city.network,e.id,meters);
+ const sample=N.sample(e.pts,meters/e.len);
+ draft=[{x:q.point?.x??sample.x,y:q.point?.y??sample.y,z:q.point?.z??sample.z,edge:e.id,meters}];strokeHistory=[];
+ updatePreview();hintDraft();renderEditActions();
+}
+function roadSectionSet(v){
+ if(pending||!draft.length||!Number.isFinite(v))return;
+ const d=draft[0],e=city.network.edges.find(q=>q.id===d.edge);if(!e)return;
+ const s=N.sample(e.pts,v/e.len);if(!s)return;
+ draft=[{...d,x:s.x,y:s.y,z:s.z,meters:v}];strokeHistory=[];updatePreview();
+}
+function roadSectionReview(){
+ if(pending||!requireFullRoadView())return;
+ const q=roadSectionQuote();
+ if(!q?.ok)return notify(q?.reason||'请先选分段点',true);
+ const trial=structuredClone(city),result=N.sectionStreet(trial.network,q.edge.id,q.meters);
+ if(!result.ok)return notify(result.reason,true);
+ const reachable=city.network.buses.filter(x=>!x.broken),lost=reachable.filter(x=>trial.network.buses.find(b=>b.id===x.id)?.broken);
+ if(lost.length)return notify('分段将暂停 '+lost.map(x=>x.id).join('、')+'；没有更改道路。',true);
+ PW.applyRoadEdit(trial.publicWorks,trial.network,{splits:result.splits});
+ const note='可独立改造或维修 '+result.ids.join('、')+' · '+q.meters.toFixed(1)+' + '+(q.len-q.meters).toFixed(1)+' m · 不重铺路面；保留路况、养护顺序、原路口规则及在运营的公交线路';
+ beginPlan(trial,result,{...roadSectionOverlay(q,q.point),sectionDraft:draft.slice()},'分段现有地面道路','roadSection',note);
+}
 function roadUpgradeQuote(edge){
  const q=N.quoteUpgrade(city.network,edge.id,opts);
  const geometry={kind:'upgrade',points:q.flip?[...edge.pts].reverse():edge.pts,
@@ -3010,6 +4799,7 @@ function upgradeRoad(edge){
  if(!quote.ok){preview=quote.geometry;return notify(quote.reason,true);}
  const trial=structuredClone(city),upgraded=N.upgrade(trial.network,edge.id,opts);
  if(!upgraded.ok)return notify(upgraded.reason,true);
+ PW.applyRoadEdit(trial.publicWorks,trial.network,{retained:[edge]});
  if(quote.lots.length){
   const remove=new Set(quote.lots.map(x=>x.id));
   trial.civic.lots=trial.civic.lots.filter(l=>!remove.has(l.id));
@@ -3017,7 +4807,7 @@ function upgradeRoad(edge){
   trial.civic.zones=trial.civic.zones.filter(z=>surviving.has(z.id));
  }
  beginPlan(trial,upgraded,quote.geometry,quote.flip?'反转单行方向':'道路改造','upgrade',
-   quote.info+(quote.flip?' · 无效转向规则将移除':''));
+   quote.info+' · 保留既有路况与养护优先级'+(quote.flip?' · 无效转向规则将移除':''));
 }
 function splitPathFollowing(a,b){let e=city.network.edges.find(x=>x.id===a.edge&&x.id===b.edge);if(!e)return [a,b];let sign=a.pos<=b.pos?1:-1;if(sign>0)return [a,...e.pts.slice(Math.floor(a.pos)+1,Math.ceil(b.pos)),b];return [a,...e.pts.slice(Math.floor(b.pos)+1,Math.ceil(a.pos)).reverse(),b]}
 function legalPolygon(poly){
@@ -3036,7 +4826,119 @@ function withBuildCity(fn){
  city=batch.world;effective=null;
  try{return fn();}finally{city=live;effective=net;buildDepth--;}
 }
-function clearBuildSelection(){driveProbe={ids:[],direction:'there'};strokeHistory=[];activeResult=null;activeProbe=null;draft=[];hover=null;selected={};turnNode=null;turnEnter=null;turnPreview=null;}
+function clearBuildSelection(){crossingFocus=null;crossingPair=null;driveProbe={ids:[],direction:'there'};strokeHistory=[];activeResult=null;activeProbe=null;bikeProof=null;accessProof=null;draft=[];hover=null;selected={};turnNode=null;turnEnter=null;turnPreview=null;}
+const variantAPI=BlueprintAlternatives;
+let batchVariants=null,variantDecision=null;
+function captureVariantDrawing(){
+ return {tool,opts:{...opts},draft,strokeHistory,selected,layer,pinnedRoadUpgrade,movingService,turnNode,turnEnter,turnPreview,
+  driveProbe,surveyPoints,activeResult,activeProbe,bikeProof,bikeDirection,accessProof,accessChoice,crossingFocus,crossingPair};
+}
+function restoreVariantDrawing(d){
+ // Share the current camera so differences stay in the same view. The
+ // drawing/tool state, however, belongs to the selected proposal only.
+ clearBuildSelection();pinnedRoadUpgrade=null;movingService=null;surveyPoints=[];crossingFocus=null;crossingPair=null;
+ if(d){
+  ({tool,draft,strokeHistory,selected,pinnedRoadUpgrade,movingService,turnNode,turnEnter,turnPreview,
+    driveProbe,surveyPoints,activeResult,activeProbe,bikeProof,bikeDirection,accessProof,accessChoice,crossingFocus,crossingPair}=d);
+  opts={...d.opts};setLayer(d.layer);
+ }else if(tool==='serviceMove')tool='inspect';
+}
+function variantWork(key){
+ if(!batchVariants)return {items:0,redo:0,points:0};
+ const r=batchVariants[key];
+ return variantAPI.work(r.plan,key===batchVariants.active?{draft}:r.drawing);
+}
+function variantWorkLabel(key){
+ const a=variantWork(key);
+ return variantAPI.name(key)+'：'+a.items+' 项'+(a.points?'／绘制 '+a.points+' 点':'')+(a.redo?'／可重做 '+a.redo+' 项':'');
+}
+function allowedVariantChange(){
+ return batch&&!pending&&!modalOpen();
+}
+function createAlternative(copy){
+ if(!allowedVariantChange()||batchVariants)return;
+ if(copy&&!variantAPI.hasWork(batch,{draft}))return;
+ clearBatchQuestion();
+ const aDrawing=captureVariantDrawing(),bDrawing=copy?structuredClone(aDrawing):null;
+ batchVariants={active:'A',A:{plan:batch,drawing:aDrawing},B:{plan:variantAPI.fork(batch,city,sceneWorld,copy),drawing:bDrawing}};
+ $('batch-compare').open=true;
+ selectVariant('B');
+}
+function selectVariant(key){
+ if(!allowedVariantChange()||!batchVariants||!['A','B'].includes(key)||key===batchVariants.active)return;
+ clearBatchQuestion();
+ batchVariants[batchVariants.active].drawing=captureVariantDrawing();
+ const chosen=batchVariants[key];
+ batchVariants.active=key;batch=chosen.plan;
+ restoreVariantDrawing(chosen.drawing);
+ $('batch-discard').textContent='退出／放弃';syncBatchGhosts();updateBatchScene();renderDetails();
+ notify('当前编辑 '+variantAPI.name(key)+'；另一方案仍保留');$('batch-variant-'+key.toLowerCase()).focus({preventScroll:true});
+}
+function renderBatchVariants(){
+ const start=$('batch-compare-start'),tabs=$('batch-variant-tabs'),comparison=$('batch-compare');
+ start.hidden=!batch||!!batchVariants;tabs.hidden=comparison.hidden=!batchVariants;
+ $('batch-copy-b').disabled=!batch||!variantAPI.hasWork(batch,{draft});
+ if(!batchVariants)return;
+ const rows=['A','B'].map(key=>{
+  const v=batchVariants[key],active=batchVariants.active===key,q=variantAPI.summary(city,v.plan);
+  const btn=$('batch-variant-'+key.toLowerCase());btn.setAttribute('aria-pressed',String(active));btn.textContent=variantWorkLabel(key);
+  if(v.plan.impactWorld!==v.plan.world){
+   v.plan.impactWorld=v.plan.world;
+   v.plan.impact=v.plan.items.some(x=>x.transportChange)?transitImpact(city,v.plan.world):[];
+  }
+  const row=document.createElement('div'),head=document.createElement('strong'),detail=document.createElement('small');
+  head.textContent=variantAPI.name(key)+(active?' · 当前':'');
+  const delta=q.roadDelta>0?'+'+q.roadDelta:String(q.roadDelta);
+  const impacts=v.plan.impact||[],paused=impacts.filter(x=>x.change==='paused').length;
+  detail.textContent='费用 ¥'+format.format(q.spent)+' · 余额 ¥'+format.format(q.balance)+'；道路净变化 '+delta+' m；腾出 '+q.vacant+' 块空地、'+q.built+' 块已开发地；线路结构变化 '+impacts.length+' 条'+(paused?'（'+paused+' 条停运）':'');
+  row.append(head,detail);return row;
+ });
+ $('batch-compare-rows').replaceChildren(...rows);
+}
+function hasAlternateWork(){
+ if(!batchVariants)return false;
+ const key=variantAPI.other(batchVariants.active),v=batchVariants[key];
+ return variantAPI.hasWork(v.plan,v.drawing);
+}
+function hasBatchWork(){
+ return !!batch&&(variantAPI.hasWork(batch,{draft})||hasAlternateWork());
+}
+function requestBatchCommit(){
+ if(!batch?.items.length||modalOpen()||!requireFullRoadView())return;
+ if(draft.length){notify('还有未完成的绘制，先完成或按 Esc 收起这笔',true);return;}
+ if(!hasAlternateWork())return commitBatch();
+ const key=batchVariants.active,other=variantAPI.other(key),q=variantAPI.summary(city,batch);
+ variantDecision={key,plan:batch,world:batch.world};
+ $('batch-switch-commit-text').textContent='仅施工 '+variantAPI.name(key)+' 的 '+q.items+' 项、费用 ¥'+format.format(q.spent)+'。成功后会放弃未施工的 '+variantWorkLabel(other)+'；失败会保留两份方案。';
+ $('batch-switch-commit-error').textContent='';$('batch-switch-commit-apply').textContent='仅施工 '+variantAPI.name(key);
+ $('batch-switch-commit').showModal();$('batch-switch-commit-cancel').focus();
+}
+function commitBatch(){
+ if(!batch?.items.length||draft.length||!requireFullRoadView())return false;
+ const p=batch,before=city;
+ if(!saveConstruction(p.world)){notify(saveError,true);return false;}
+ batch=null;batchVariants=null;city=p.world;clearBuildSelection();renderBatch();refresh();
+ addConstructionStep(before,city,{label:'批量施工 '+p.items.length+' 项',kind:'batch',kinds:p.items.map(x=>x.kind)});
+ showTools();updatePreview();notify('已一次施工 '+p.items.length+' 项 · 本月生效');
+ return true;
+}
+$('batch-blank-b').onclick=()=>createAlternative(false);
+$('batch-copy-b').onclick=()=>createAlternative(true);
+$('batch-variant-a').onclick=()=>selectVariant('A');
+$('batch-variant-b').onclick=()=>selectVariant('B');
+$('batch-switch-commit-cancel').onclick=()=>$('batch-switch-commit').close();
+$('batch-switch-commit').addEventListener('close',()=>{
+ variantDecision=null;
+ if(batch)$('batch-commit').focus({preventScroll:true});else canvas.focus({preventScroll:true});
+});
+$('batch-switch-commit-apply').onclick=()=>{
+ const d=variantDecision;
+ if(!d||batchVariants?.active!==d.key||batch!==d.plan||batch.world!==d.world){
+  $('batch-switch-commit-error').textContent='施工方案已变化，请返回并重新确认。';return;
+ }
+ if(commitBatch())$('batch-switch-commit').close();
+ else $('batch-switch-commit-error').textContent=saveError||'无法施工，两份方案已保留。';
+};
 function batchProjectionPoints(items){
  const coords=items.flatMap(({geometry:g})=>[
   ...(g.points||[]),...(g.strips||[]).flat(),...(g.parcels||[]).flat(),...(g.paths||[]).flatMap(x=>x.points||x)
@@ -3077,6 +4979,7 @@ function clearBatchQuestion({focus=false}={}){
  if(focus&&Number.isInteger(previous))$('batch-items').querySelector('[data-rollback="'+previous+'"]')?.focus({preventScroll:true});
 }
 function requestBatchRollback(index){
+ if(!requireFullRoadView())return;
  if(!batch||!batch.items[index])return;
  if(draft.length)return notify('还有未完成的绘制，先完成或撤回这一笔',true);
  batch.rollbackFrom=index;
@@ -3086,6 +4989,7 @@ function requestBatchRollback(index){
  $('batch-rollback-cancel').focus({preventScroll:true});
 }
 function rollbackBatchFrom(index){
+ if(!requireFullRoadView())return false;
  if(!batch||!batch.items[index])return false;
  if(draft.length){notify('还有未完成的绘制，先完成或撤回这一笔',true);return false;}
  const count=batch.items.length-index;
@@ -3124,7 +5028,7 @@ function renderBatch(){
  $('batch-toggle').textContent=enabled?'批量蓝图已开':'批量蓝图';
  $('batch-review').hidden=!enabled;
  for(const id of ['step','auto','budget','economy','files','menu-files'])$(id).disabled=enabled;
- if(!enabled){paintTransitImpact('batch-transit-impact',[]);clearBatchQuestion();$('batch-discard').textContent='退出／放弃';return;}
+ if(!enabled){paintTransitImpact('batch-transit-impact',[]);clearBatchQuestion();$('batch-discard').textContent='退出／放弃';renderBatchVariants();return;}
  if(batch.impactWorld!==batch.world){
   batch.impactWorld=batch.world;batch.impact= batch.items.some(x=>x.transportChange)?transitImpact(city,batch.world):[];
  }
@@ -3142,7 +5046,7 @@ function renderBatch(){
   actions.append(locate,cut);li.append(text,actions);return li;
  }));
  for(const id of ['batch-undo','batch-commit'])$(id).disabled=!batch.items.length;
- $('batch-redo').disabled=!redo;
+ $('batch-redo').disabled=!redo;renderBatchVariants();
 }
 const EDIT_REASONS={changed:'当前城市相关数据已改变',contextMismatch:'不能跨地图或游戏模式操作',month:'不能撤销过去月份',cash:'现金已变化',stale:'历史已更新',empty:'没有可操作的记录',conflict:'施工数据已改变'};
 function strokeUndo(redo){
@@ -3160,6 +5064,8 @@ function redrawEdit(){
 }
 function renderEditActions(){
  const h=CH.report(constructionHistory),u=$('edit-undo'),v=$('edit-redo'),status=$('edit-label');
+ if(batchVariants){const key=batchVariants.active;$('batch-variant-'+key.toLowerCase()).textContent=variantWorkLabel(key);}
+ else if(batch)$('batch-copy-b').disabled=!variantAPI.hasWork(batch,{draft});
  if(!u||!v||!status)return;
  u.disabled=!pending&&!draft.length&&!(batch?.items.length)&&!h.undo;
  v.disabled=!!pending||!(strokeHistory.length||batch?.redos?.length||!batch&&!draft.length&&h.redo);
@@ -3176,11 +5082,13 @@ function addConstructionStep(before,after,spec){
  renderEditActions();
 }
 function reapplyBatchDraft(){
+ if(!requireFullRoadView())return false;
  if(!batch?.redos?.length||draft.length)return false;
  const item=batch.redos.pop();batch.items.push(item.entry);batch.world=item.after;batch.located=null;clearBatchQuestion();syncBatchGhosts();
  clearBuildSelection();updateBatchScene();notify('已重做：'+item.entry.title);return true;
 }
 function applyConstruction(direction){
+ if(!requireFullRoadView())return;
  const redo=direction==='redo';
  if(pending){if(!redo)endPlan(false);return;}
  if(strokeUndo(redo))return;
@@ -3198,7 +5106,7 @@ $('edit-undo').onclick=()=>applyConstruction('undo');
 $('edit-redo').onclick=()=>applyConstruction('redo');
 function updateBatchScene(){if(batch)batch.scene=withBuildCity(showWorld);renderBatch();showTools();updatePreview();if(layer==='progress')withBuildCity(renderProgress);}
 function discardBatch(){
- batch=null;clearBuildSelection();renderBatch();showTools();updatePreview();
+ batch=null;batchVariants=null;clearBuildSelection();renderBatch();showTools();updatePreview();
  notify('已退出批量蓝图，未扣款');
 }
 $('batch-toggle').onclick=()=>{
@@ -3206,7 +5114,7 @@ $('batch-toggle').onclick=()=>{
  if(batch){$('batch-review').scrollIntoView({block:'nearest'});return;}
  if(!checkCanSave())return;
  if(serviceOps&&serviceOwner===city)city.transitService=serviceOps.snapshot();
- clearBuildSelection();batch={world:city,items:[],redos:[],ghosts:[],scene:sceneWorld};renderBatch();showTools();updatePreview();
+ clearBuildSelection();batch=variantAPI.newPlan(city,sceneWorld);renderBatch();showTools();updatePreview();
  notify('批量蓝图已打开。继续画路、摆设施，最后一次施工。');
 };
 $('batch-undo').onclick=()=>{if(batch?.items.length)rollbackBatchFrom(batch.items.length-1);};
@@ -3218,23 +5126,17 @@ $('batch-rollback-apply').onclick=()=>{
  if(rollbackBatchFrom(index))$('batch-redo').focus({preventScroll:true});
 };
 $('batch-discard').onclick=()=>{
- if((batch?.items.length||draft.length)&&$('batch-discard').textContent!=='确认放弃整批'){$('batch-discard').textContent='确认放弃整批';return;}
- if(batch)discardBatch();
+ if(!batch)return;
+ const confirm=batchVariants?'确认放弃两份方案':'确认放弃整批';
+ if(hasBatchWork()&&$('batch-discard').textContent!==confirm){$('batch-discard').textContent=confirm;return;}
+ discardBatch();
 };
-$('batch-commit').onclick=()=>{
- if(!batch?.items.length)return;
- const p=batch;
- if(draft.length){notify('还有未完成的绘制，先完成或按 Esc 收起这笔',true);return;}
- const before=city;
- if(!saveConstruction(p.world)){notify(saveError,true);return;} // Persist the full plan before swapping any live state.
- batch=null;city=p.world;clearBuildSelection();renderBatch();refresh();
- addConstructionStep(before,city,{label:'批量施工 '+p.items.length+' 项',kind:'batch',kinds:p.items.map(x=>x.kind)});
- showTools();updatePreview();
- notify('已一次施工 '+p.items.length+' 项 · 本月生效');
-};
-window.addEventListener('beforeunload',e=>{if(batch?.items.length){e.preventDefault();e.returnValue='';}});
+$('batch-commit').onclick=requestBatchCommit;
+window.addEventListener('beforeunload',e=>{if(hasBatchWork()){e.preventDefault();e.returnValue='';}});
 function beginPlan(trial,r,geometry,title,kind,info=''){
+ if(!requireFullRoadView())return;
  if(!r?.ok)return notify(r?.reason||'无法生成蓝图',true);
+ if(city.roadWorkWindow&&kind!=='worksRepair'&&!RoadWorkWindow.normalize(city.roadWorkWindow,trial.network,trial.month))return notify('此路段正在封闭大修；须先在「道路养护与环卫」开放，再改动或拆除。',true);
  if(!['land','research','finance'].includes(kind)&&geometry.kind!=='erase'){const gate=checkBuildAccess(kind,geometry,trial);if(!gate.ok)return notify(gate.reason,true);}
  if(geometry.foundation){
   const f=foundation(geometry.foundation);if(!f.ok)return notify(f.reason,true);
@@ -3244,7 +5146,7 @@ function beginPlan(trial,r,geometry,title,kind,info=''){
   const built=released.filter(l=>l.level>0).length;
   info+=(info?' · ':'')+'腾出 '+released.length+' 块已划地块'+(built?'（将拆除 '+built+' 栋已开发建筑）':'（尚未开发）');
  }
- const transportChange=['road','upgrade','erase','junction','track','station','line','bus'].includes(kind);
+ const transportChange=['road','roadSection','upgrade','erase','junction','track','station','line','bus'].includes(kind);
  const impact=transportChange?transitImpact(city,trial):[];
  const cash=city.network.cash-trial.network.cash;
  if(!batch&&kind!=='taxiDepot'&&serviceOps&&serviceOwner===city)trial.transitService=serviceOps.snapshot();
@@ -3271,22 +5173,25 @@ function beginPlan(trial,r,geometry,title,kind,info=''){
  notify('');updatePreview();renderEditActions();$('plan-apply').focus({preventScroll:true});
 }
 function endPlan(apply,continueRoad=false){
- if(!pending)return;const p=pending,prev=city;
+ if(!pending||apply&&!requireFullRoadView())return;const p=pending,prev=city;
  if(apply&&!saveConstruction(p.trial)){notify(saveError,true);return;}
  pending=null;strokeHistory=[];
  $('plan-review').hidden=true;
  for(const id of ['step','auto','budget','economy','files'])$(id).disabled=false;
  for(const el of document.querySelectorAll('#tools button'))el.disabled=false;
- if(apply){city=p.trial;draft=[];hover=null;selected={};refresh();if(['road','bus','upgrade','erase','junction','active'].includes(p.kind))comparePlan(p.before);
+ if(apply){city=p.trial;draft=[];hover=null;selected={};refresh();if(['road','roadSection','bus','upgrade','erase','junction','active'].includes(p.kind))comparePlan(p.before);
   addConstructionStep(prev,city,{label:p.title,kind:p.kind});notify('已确认 · '+p.title);}
 
- else {draft=[];hover=null;notify('蓝图已取消，未扣款');}
+ else {draft=p.geometry.sectionDraft||p.geometry.switchbackDraft||p.geometry.utilityDraft||[];hover=null;notify('蓝图已取消，未扣款'+(draft.length?p.geometry.sectionDraft?' · 已保留分段点':' · 已保留可继续修改的线路拐点':''));}
+ if(apply&&p.geometry.serviceMove){
+  const id=p.geometry.serviceMove;movingService=null;movingSiteCache=null;tool='inspect';selected={service:id};
+ }
  if(apply&&continueRoad&&p.nextRoadStart){
   opts.startZ=p.nextRoadStart.z;draft=[{...p.nextRoadStart,node:p.nextRoadStart.id}];
-  notify('道路已施工，从终点继续；点选下一段'+(opts.shape==='curve'?'控制点':'终点'));
+  notify('道路已施工，从终点继续；点选下一段'+(opts.shape==='switchback'?'转折点，之后点审核':opts.shape==='curve'?'控制点':'终点'));
  }
  $('plan-continue-road').hidden=true;
- showTools();updatePreview();hintDraft();canvas.focus({preventScroll:true});
+ showTools();updatePreview();hintDraft();if(p.geometry.serviceMove)renderDetails();canvas.focus({preventScroll:true});
 }
 $('plan-apply').onclick=()=>endPlan(true);
 $('plan-continue-road').onclick=()=>endPlan(true,true);
@@ -3326,19 +5231,25 @@ $('plan-flow-estimate').onclick=async()=>{
   const pair=(a,b)=>a+' → '+b;
   const summary='同城高峰试跑（预热 30 秒，观测 90 秒）：需求 '+pair(metrics[0].offered,metrics[1].offered)+'，完成 '+pair(metrics[0].finished,metrics[1].finished)+'，全城等候 '+pair(metrics[0].wait,metrics[1].wait)+' 车·秒；该路口下游最大队列 '+pair(maxExit[0],maxExit[1])+' 辆，回堵入口峰值 '+pair(maxSpill[0],maxSpill[1])+'。';
   const parking=last.every(s=>s.parking)?' 停车等候 '+pair(...last.map((q,i)=>Math.round(q.parking.wait-start[i].parking.wait)))+' 车·秒，成功停车 '+pair(...last.map((q,i)=>q.parking.served-start[i].parking.served))+' 辆。':'';
-  out.textContent=summary+parking+(metrics[1].offered===0?' 没有可抽样的出行。':maxExit[1]>maxExit[0]?' 注意：下游队列变长。':'');
+  const priority=plan.geometry.priorityPreview?(()=>{
+   const delta=k=>pair(...last.map((q,i)=>Math.round((q.busPriority?.[j]?.[k]||0)-(start[i].busPriority?.[j]?.[k]||0))));
+   return ' 路口 '+j+'：公交信号等候 '+delta('wait')+' 车·秒；额外绿灯 '+delta('grants')+' 次，延长窗口实际通过公交 '+delta('buses')+' 辆、其他车辆 '+delta('others')+' 辆。样本为零不代表不会触发。';
+  })():'';
+  out.textContent=summary+parking+priority+(metrics[1].offered===0?' 没有可抽样的出行。':maxExit[1]>maxExit[0]?' 注意：下游队列变长。':'');
  }catch(err){if(pending===plan)out.textContent='未能完成试跑；蓝图没有改动。';console.warn(err);}
  finally{if(pending===plan)btn.disabled=false;}
 };
 
-function finish(){return withBuildCity(()=>finishWork());}
+function finish(){if(!requireFullRoadView())return;return withBuildCity(()=>finishWork());}
 function finishWork(){
  if(pending)return;
+ if(usingSwitchback())return switchbackReview();
  if(tool==='parkLife'){
   const q=parkBuild(null,draft);if(!q.ok)return notify(q.reason,true);
   return beginPlan(q.tr,q,q.geometry,q.title,'parkLife',Math.round(q.length||0)+' 米 · 可与另一段步道相接');
  }
  if(tool==='frontage')return finishFrontage(draft);
+ if(utilityWaypoints())return reviewUtility(draft,true);
  let r,geometry={points:[...draft],kind:tool};const trial=structuredClone(city);
 
  if(tool==='line'){
@@ -3348,21 +5259,147 @@ function finishWork(){
   r=D.add(trial.districts,{type:opts.districtType,points:draft},districtOpts());
   geometry.closed=true;
  }else if(tool==='bus'){
-  const stops=draft.map(p=>p.id??N.splitAt(trial.network,p));
+  const splits=[],stops=draft.map(p=>p.id??N.splitAt(trial.network,p,splits));
   if(stops.includes(null))return notify('有站点不在可用道路上',true);
   r=N.bus(trial.network,stops);
-  if(r.ok){const bus=trial.network.buses.at(-1);geometry.points=bus.path.flatMap(v=>{const pts=trial.network.edges.find(e=>e.id===v.edge).pts;return v.reverse?[...pts].reverse():pts;});}
+  if(r.ok){r.roadSplits=splits.length;if(splits.length)PW.applyRoadEdit(trial.publicWorks,trial.network,{splits});const bus=trial.network.buses.at(-1);geometry.points=bus.path.flatMap(v=>{const pts=trial.network.edges.find(e=>e.id===v.edge).pts;return v.reverse?[...pts].reverse():pts;});}
  }
  if(!r?.ok)return notify(r?.reason||'操作未完成',true);
  if(trial.network.cash<(r.cost||0))return notify('市库不足 · 需要 ¥'+format.format(r.cost),true);
  trial.network.cash-=r.cost||0;
- beginPlan(trial,r,geometry,tool==='district'?D.TYPES[opts.districtType].name:toolNames[tool],tool,tool==='bus'||tool==='line'?'开通后计运营费':tool==='district'?'产出受地段和交通影响':(r.lots?.length||0)+' 个规划地块');
+ beginPlan(trial,r,geometry,tool==='district'?D.TYPES[opts.districtType].name:toolNames[tool],tool,tool==='bus'||tool==='line'?'开通后计运营费'+(r.roadSplits?' · 设站分段保留既有路况与养护优先级':''):tool==='district'?'产出受地段和交通影响':(r.lots?.length||0)+' 个规划地块');
+}
+const crossingTexts={
+ junction:'真实共用道路节点；能否转向另看道路方向与路口规则。',
+ separate:'立体分离；平面有交会，但不会因此接通。',
+ tight:'没有共用节点，局部垂直间距低于现代施工门槛。旧存档不会被改动。',
+ overlap:'同高度附近叠线、没有共同路口；属于遗留或未接通几何。',
+ unlinked:'看起来同层交会，但没有共用路口。不能把它当成可通行连接。'
+};
+let crossingFocus=null,crossingPair=null,crossingRead=null;
+function crossingText(v){const n=Math.abs(v)<.05?0:v;return (n>0?'+':'')+n.toFixed(1)+' m';}
+function crossingData(){
+ if(!crossingFocus)return null;
+ const network=city.network;
+ if(!crossingRead||crossingRead.network!==network||crossingRead.focus!==crossingFocus){
+  const report=CrossingReview.scan(network,crossingFocus,crossingFocus.radius);
+  crossingRead={network,focus:crossingFocus,report};
+ }
+ return crossingRead.report;
+}
+function paintCrossingSection(row,ground){
+ const svg=$('crossing-section-svg');
+ const NS='http://www.w3.org/2000/svg';svg.replaceChildren();
+ const add=(name,attrs,text)=>{
+  const n=document.createElementNS(NS,name);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,v);
+  if(text)n.textContent=text;svg.append(n);
+ };
+ const levels=[row.lower.p.z,row.upper.p.z,ground],lo=Math.min(...levels)-5,hi=Math.max(...levels)+5;
+ const h=z=>100-(z-lo)/(hi-lo)*80;
+ add('title',{},'交会标高。上 '+crossingText(levels[1])+'，下 '+crossingText(levels[0])+'，地表 '+crossingText(ground));
+ add('line',{x1:16,x2:270,y1:h(ground),y2:h(ground),stroke:'#82969e','stroke-dasharray':'5 4'});
+ const m=(z,fill,start,end)=>add('line',{x1:start,x2:end,y1:h(z),y2:h(z),stroke:fill,'stroke-width':4,'stroke-linecap':'round'});
+ m(levels[0],'#80c8fb',36,138);m(levels[1],'#f0c56d',136,242);
+ add('text',{x:38,y:h(levels[0])-7,fill:'#bce8ff','font-size':11},'1 · '+crossingText(levels[0]));
+ add('text',{x:144,y:h(levels[1])-7,fill:'#ffe1a0','font-size':11},'2 · '+crossingText(levels[1]));
+ add('text',{x:18,y:116,fill:'#d5e1de','font-size':10},'标高以游戏模型为准 · 虚线为地表');
+}
+function showCrossingData(){
+ const select=$('crossing-pair'),read=$('crossing-readout'),chart=$('crossing-section-svg'),status=$('crossing-status');
+ if(!select)return null;
+ const set=crossingData(),pairs=set?.pairs||[];
+ // Preserve the selected pair across map redraws instead of rebuilding the
+ // select during every pointer movement.
+ if(select.crossingReport!==set){
+  select.replaceChildren(...pairs.map(v=>new Option(v.lower.edge.id+'／'+v.upper.edge.id+' · '+(v.kind==='stack'?'叠线':'交会')+' · '+Math.round(v.point.x)+', '+Math.round(v.point.y),v.id)));
+  select.crossingReport=set;
+ }
+ if(pairs.length&&pairs.some(v=>v.id===crossingPair))select.value=crossingPair;
+ const row=pairs.find(v=>v.id===select.value)||pairs[0];
+ crossingPair=row?.id||null;
+ select.disabled=!row;$('crossing-locate').disabled=!row;$('crossing-reset').disabled=!crossingFocus;chart.toggleAttribute('hidden',!row);
+ if(!row){
+  status.textContent=crossingFocus?(set?.limited?'搜索受密集道路上限限制。请放大后点选更近的位置。':'附近没有普通、高架或地下道路的平面交会，请点地表投影位置。'):'点地图上相交的位置。这个工具不会施工、扣款或改变道路连接。';
+  read.textContent='';return null;
+ }
+ const ground=F.height(city.terrain,landSurface,row.point),edge=v=>N.profiles[v.edge.profile]?.name||'道路';
+ status.textContent='发现 '+pairs.length+' 组交会'+(set.limited?'（密集区域只列最近部分）':'')+(batch?' · 正在查看当前批量蓝图':'')+'。';
+ read.textContent=(row.kind==='stack'?'叠线位置':'平面交会')+' · 1 '+edge(row.lower)+' '+row.lower.edge.id+' '+crossingText(row.lower.p.z)+'；2 '+edge(row.upper)+' '+row.upper.edge.id+' '+crossingText(row.upper.p.z)+
+  '。地表 '+crossingText(ground)+'；路面垂直间距 '+row.gap.toFixed(1)+' m'+(row.kind==='stack'&&row.minGap+.05<row.gap?'（此处相邻叠线段最低 '+row.minGap.toFixed(1)+' m）':'')+'。'+crossingTexts[row.status]+(row.node?'节点 '+row.node+'。':'')+' 施工分层阈值 '+N.crossingRules.stack+' m；这里不是扣除桥板后的行车净空。';
+ const tag=[row.id,ground,row.gap,row.lower.p.z,row.upper.p.z].join('/');
+ if(chart.crossingTag!==tag){chart.crossingTag=tag;paintCrossingSection(row,ground);}
+ return row;
 }
 function trafficBefore(){return {cross:trafficStats.cross,unserved:trafficStats.unserved,drivers:trafficStats.drivers,bus:trafficStats.busRiders,broken:(effective||city.network).buses.filter(b=>b.broken).length};}
 function comparePlan(before){const after=trafficBefore();comparison='路网改动前 → 后：未通达 '+before.unserved+' → '+after.unserved+'，开车 '+before.drivers+' → '+after.drivers+'，乘公交 '+before.bus+' → '+after.bus+(before.broken!==after.broken?'，暂停线路 '+before.broken+' → '+after.broken:'')+'。';stats();}
+const roadSwitch=RoadSwitchbacks;
+let switchPointIndex=0,switchQuoteCache=null;
+const usingSwitchback=()=>tool==='road'&&opts.shape==='switchback';
+function switchPoint(p){return roadPoint(p,draft.length?opts.endZ:opts.startZ);}
+function switchbackAdd(p){
+ const q=switchPoint(p);
+ if(draft.length>=roadSwitch.max)return notify('已达 '+roadSwitch.max+' 个落点。审核线路，或先撤回一点。',true);
+ if(draft.length&&N.dist(draft.at(-1),q)<roadSwitch.minLeg)return notify('相邻点至少 '+roadSwitch.minLeg+' 米；原草稿仍保留。',true);
+ draft.push(q);strokeHistory=[];switchPointIndex=draft.length-1;updatePreview();hintDraft();renderEditActions();
+}
+function switchbackReview(){
+ if(!usingSwitchback()||pending||!requireFullRoadView())return;
+ if(draft.length<2){notify('先点出起点和折返点。',true);return;}
+ completeRoad(draft.at(-1));
+}
+function writeText(el,text){if(el.textContent!==text)el.textContent=text;}
+function switchInfo(report){
+ if(!report)return '';
+ const f=v=>(v*100).toFixed(1)+'%';
+ return '路线 '+Math.round(report.total)+' m · 最陡 '+f(report.peak)+'（上限 '+f(report.limit)+'） · 净升降 '+(report.elevation>=0?'+':'')+report.elevation.toFixed(1)+' m';
+}
+function paintSwitchback(){
+ const node=$('switchback-node'),height=$('switchback-height'),apply=$('switchback-height-apply'),finish=$('switchback-review'),undo=$('switchback-undo');
+ if(!node)return null;
+ const q=draft.length>1?roadDraft(draft.at(-1)):null;
+ const content=draft.map(p=>[p.x,p.y,p.z]).join('/');
+ if(node.switchPoints!==content){
+  node.switchPoints=content;
+  node.replaceChildren(...draft.map((p,i)=>new Option('点 '+(i+1)+' · '+p.z.toFixed(1)+' m',String(i))));
+  switchPointIndex=Math.min(switchPointIndex,Math.max(0,draft.length-1));
+  if(draft[switchPointIndex]){node.value=String(switchPointIndex);height.value=draft[switchPointIndex].z;}
+ }
+ node.disabled=height.disabled=apply.disabled=!draft.length||!!pending;
+ finish.disabled=draft.length<2||!!pending;undo.disabled=!draft.length||!!pending;
+ const summary=$('switchback-summary'),planned=draft.length+'／'+roadSwitch.max+' 点';
+ writeText(summary,[planned,switchInfo(q?.proof),q?(q.r.ok?'费用 ¥'+format.format(q.r.cost):q.r.reason+(Number.isFinite(q.r.cost)?' · 需 ¥'+format.format(q.r.cost):'')):'点地图加拐点；每次可以选择该点的标高。'].filter(Boolean).join(' · '));
+ summary.classList.toggle('bad',!!q&&!q.r.ok);
+ const leg=$('switchback-legs');
+ if(leg.switchProof!==q?.proof){
+  leg.switchProof=q?.proof;
+  leg.replaceChildren(...(q?.proof?.legs||[]).map(x=>{
+   const row=document.createElement('li');row.dataset.steep=String(x.above);
+   row.textContent='点 '+x.index+'→'+(x.index+1)+' · '+Math.round(x.length)+' m · 高差 '+(x.rise>=0?'+':'')+x.rise.toFixed(1)+' m · 最陡 '+(x.peak*100).toFixed(1)+'%';
+   return row;
+  }));
+ }
+ return q;
+}
+let roadFault=null;
+const roadFaultOptions=()=>[opts.profile,opts.shape,opts.startZ,opts.endZ,opts.snap,opts.roadBearing,opts.bus,opts.oneway].join('|');
 function roadDraft(end){
  const [first,control]=draft;
- const guide=opts.shape==='curve'&&control?control:null,points=N.plan(first,end,guide);
+ const guide=opts.shape==='curve'&&control?control:null;
+ if(!usingSwitchback())return quoteRoadPoints(N.plan(first,end,guide),first,end,guide);
+ const key=JSON.stringify([draft.map(p=>[p.x,p.y,p.z,p.node,p.edge,p.pos]),opts.profile,opts.oneway,opts.bus,city.network.cash]);
+ if(switchQuoteCache?.world===city&&switchQuoteCache.terrain===city.terrain&&switchQuoteCache.key===key)return switchQuoteCache.quote;
+ const plan=roadSwitch.plan(draft);let quote;
+ if(!plan.ok)quote={r:plan,geometry:{kind:'road',points:draft.slice(),marks:draft.slice(),valid:false}};
+ else{
+  const profile=N.profiles[opts.profile],limit=terrainActive()?(profile.kind==='highway'?.08:profile.kind==='ramp'?.14:.12):.23;
+  const proof=roadSwitch.profile(plan.legs,p=>terrainActive()?F.height(city.terrain,landSurface,p):0,limit);
+  quote=quoteRoadPoints(plan.points,first,end,null);quote.proof=proof;quote.geometry.marks=draft.slice();
+  quote.geometry.switchbackDraft=draft.slice();
+  if(!quote.r.ok&&!quote.geometry.impactMarks.length&&proof.peak>limit+.002)quote.geometry.impactMarks=[proof.worst];
+ }
+ switchQuoteCache={world:city,terrain:city.terrain,key,quote};return quote;
+}
+function quoteRoadPoints(points,first,end,guide){
  const half=N.crossSection(N.profiles[opts.profile]).width*.5;
  const hit=points.some(p=>Math.abs(p.z||0)<2.5&&(parkedLand(p,half)||campusLand(p,half)||justiceLand(p,half)||careLand(p,half)||taxiAt(p)||industryAt(p)||socialAt(p)));
  const permit=checkBuildAccess('road',{kind:'road',points,width:half*2},city);
@@ -3370,20 +5407,29 @@ function roadDraft(end){
  const r=hit?{ok:false,reason:'道路与已建设施冲突，请改线；分区本身不会阻挡'}:!geo.ok?geo:N.check(city.network,points,opts,[first,end]);
  const hits=new Map((r.hits||[]).filter(h=>N.dist(h.p,first)>2&&N.dist(h.p,end)>2).map(h=>[Math.round(h.p.x)+':'+Math.round(h.p.y),h.p]));
  const split=new Map((r.overpasses||[]).map(h=>[Math.round(h.p.x)+':'+Math.round(h.p.y),h]));
- return {r,geometry:{points,slope:geo.grade,overpasses:[...split.values()],kind:'road',control:guide,snapped:!!(end.node||end.edge||end.gate),arrow:!!(opts.oneway||N.profiles[opts.profile]?.oneway),junctions:[...hits.values()],width:N.crossSection(N.profiles[opts.profile]).width,valid:r.ok}};
+ return {r,geometry:{points,slope:geo.grade,overpasses:[...split.values()],impactMarks:r.obstruction?[r.obstruction.p]:[],kind:'road',control:guide,snapped:!!(end.node||end.edge||end.gate),arrow:!!(opts.oneway||N.profiles[opts.profile]?.oneway),junctions:[...hits.values()],width:N.crossSection(N.profiles[opts.profile]).width,valid:r.ok}};
 }
 function completeRoad(end){
- const {r,geometry}=roadDraft(end);
- if(!r.ok){updatePreview();return notify(r.reason,true);}
+ const {r,geometry,proof}=roadDraft(end);
+ if(!r.ok){
+  if(usingSwitchback()){updatePreview();return notify(r.reason+'；草稿仍保留',true);}
+  roadFault=r.obstruction?{start:draft[0],control:draft[1],network:city.network,options:roadFaultOptions(),geometry,reason:r.reason}:null;
+  updatePreview();return notify(r.reason,true);
+ }
+ roadFault=null;
  const trial=structuredClone(city);
  const result=N.add(trial.network,geometry.points,opts,[draft[0],end]);
- if(result.ok)constructionLots(trial,{points:geometry.points,clearance:geometry.width/2+.25});
+ if(result.ok){
+  PW.applyRoadEdit(trial.publicWorks,trial.network,{fresh:result.ids,splits:result.splits});
+  constructionLots(trial,{points:geometry.points,clearance:geometry.width/2+.25});
+ }
  const grade=geometry.points.at(-1).z-geometry.points[0].z;
  const info=Math.round(N.length(geometry.points))+' m'+(geometry.slope?' · 地形纵坡 '+Math.round(geometry.slope*100)+'%':'')+(Math.abs(grade)>.5?' · 高差 '+(grade>0?'+':'')+Math.round(grade)+' m':'')+(geometry.junctions.length?' · 接入 '+geometry.junctions.length+' 处路口':'')+(geometry.overpasses.length?' · '+geometry.overpasses.length+' 处立体交叉（不接通）':'');
  const connections=roadAnchor(draft[0])+' → '+roadAnchor(end);
- const angle=roadAngles(draft[0],end,end.alignment);
+ const angle=proof?draft.length+' 个控制点 · '+switchInfo(proof):roadAngles(draft[0],end,end.alignment);
 
- beginPlan(trial,result,geometry,'铺设 '+N.profiles[opts.profile].name,'road',info+' · '+connections+' · '+angle);
+ const surface=result.ids?.length?' · '+result.ids.length+' 段新铺路面 100 分，常规养护'+(result.splits.length?' · '+result.splits.length+' 处既有路段分段保留路况与养护优先级':''):'';
+ beginPlan(trial,result,geometry,(proof?'铺设多点山路 · ':'铺设 ')+N.profiles[opts.profile].name,'road',info+' · '+connections+' · '+angle+surface);
 }
 function nearestAt(list,p,r=18){return list.filter(s=>Number.isFinite(s.x)&&N.dist(s,p)<r/camera.zoom).sort((a,b)=>N.dist(a,p)-N.dist(b,p))[0];}
 function nearestPolyline(list,p,r=16){
@@ -3409,8 +5455,25 @@ function parkingOutline(p,spec){
  return [{x:p.x-spec.w/2,y:p.y-spec.h/2},{x:p.x+spec.w/2,y:p.y-spec.h/2},
   {x:p.x+spec.w/2,y:p.y+spec.h/2},{x:p.x-spec.w/2,y:p.y+spec.h/2}];
 }
+function parkingAllocationText(a){
+ return a.shared?a.spots+' 位共用':'普通 '+a.ordinary+' 位 · 换乘专用 '+a.transfer+' 位';
+}
+function parkingReserveQuote(lot){
+ const share=opts.parkingShare==='shared'?null:P.reservedShare(Number(opts.parkingShare));
+ const before=P.allocations(lot),after=P.allocations({...lot,transferShare:share});
+ const recent=city.workMobility.lots.find(x=>x.id===lot.id);
+ return {share,before,after,history:recent?'最近月结：'+recent.commuters+' 人，换乘同时占 '+recent.peak+' 位。':city.workMobility.month?'最近月结没有换乘者使用此场。':'尚无此场的通勤结算。'};
+}
 function parkingPlan(p,tr){
  const fee=P.validFee(opts.parkingFee);
+ if(opts.parkingMode==='reserve'){
+  const lot=parkingHit(p);if(!lot)return {reason:'请选择公共停车场或车库。路侧位不设换乘专用。'};
+  const next=tr.parking.lots.find(x=>x.id===lot.id),spec=P.LOTS[lot.type],q=parkingReserveQuote(lot);
+  if(P.reservedShare(lot.transferShare)===q.share)return {reason:'这处停车设施已经采用这个分配。'};
+  if(q.share===null)delete next.transferShare;else next.transferShare=q.share;
+  return {r:{ok:true,cost:0},g:{points:parkingOutline(lot,spec),closed:true,parkNode:P.access(city.network,lot)?.node},
+   title:'调整停车位用途',more:spec.label+' '+lot.id+'：'+parkingAllocationText(q.before)+' → '+parkingAllocationText(q.after)+'。'+q.history+' 仅用于后续车辆及下月结算，不另收费或改变已结算人数。'};
+ }
  if(opts.parkingMode==='price'){
   const lot=parkingHit(p);
   if(!lot)return {reason:'请选择地图上的停车场或车库（路侧位不收费）'};
@@ -3427,35 +5490,66 @@ function parkingPlan(p,tr){
  return {r:{ok:true,cost:spec.cost},g:{points:parkingOutline(p,spec),closed:true,parkNode:access.node,foundation:parkingOutline(p,spec)},
    title:'建造'+spec.label,more:spec.slots+' 位'+(spec.entry?' · 入口间隔 '+spec.entry+' 模拟秒':'')+' · 每月养护 ¥'+spec.monthly+' · 收费 ¥'+fee+'／次'};
 }
+const UTILITY_WAYPOINT_LIMIT=12;
+function utilityWaypoints(){return tool==='utility'&&opts.utilityShape==='waypoints';}
 function utilityPoint(p){
  const raw={x:p.x,y:p.y,z:0};
  return opts.utilitySnap&&!snapHeld?{...raw,...U.snapLine(city.utilities,opts.utilityType,raw,Math.max(4,15/camera.zoom))}:raw;
 }
-function utilityDraft(a,b){
- const points=[a,b],type=opts.utilityType,def=U.TYPES[type];
+function utilityDraft(points){
+ const type=opts.utilityType,def=U.TYPES[type];
  const q=U.quote(city.utilities,{type,points,budget:city.network.cash});
  const geometry={points:q.points||points,kind:'line',valid:q.ok};
  if(!q.ok)return {...q,geometry};
  const permit=checkBuildAccess('utility',geometry,city);
  if(!permit.ok)return {...q,...permit,geometry:{...geometry,valid:false}};
  const ties=U.placementTies(city.utilities,type,q.points);
- geometry.marks=ties.marks;geometry.snapped=!!b.lineId;
+ geometry.marks=ties.marks;geometry.snapped=!!points.at(-1)?.lineId;
  const contact=ties.count?'连接 '+ties.count+' 条同类线路':'未接同类线路 · 独立支线';
  const special=ties.other?' · 与 '+ties.other+' 条异类线路相交（不互通）':'';
  const start=!U.isManaged(city.utilities,type)?' · 确认将启用独立'+def.name:'';
  const info=Math.round(q.length)+' 米 · '+contact+special+start;
  return {...q,geometry,info};
 }
+function reviewUtility(points,waypoints=false){
+ const q=utilityDraft(points);
+ if(!q.ok)return notify(q.reason,true);
+ const trial=structuredClone(city),r=U.add(trial.utilities,{type:opts.utilityType,points:q.geometry.points,budget:trial.network.cash});
+ if(!r.ok)return notify(r.reason,true);
+ trial.network.cash-=r.cost;
+ if(waypoints&&!batch)q.geometry.utilityDraft=points.slice();
+ return beginPlan(trial,r,q.geometry,opts.utilityType==='water'?'铺设供水管':'铺设电网','utility',q.info);
+}
+function reviewUtilityRemoval(line){
+ const trial=structuredClone(city),managed=U.isManaged(city.utilities,line.type);
+ if(!U.remove(trial.utilities,line.id))return notify('线路不再存在，请重新选取。',true);
+ if(!managed)U.setManaged(trial.utilities,line.type,false);
+ const before=utilityScenario(city).results,after=utilityScenario(trial).results;
+ const impact=U.decommissionImpact(city.civic,before,after);
+ const info=['无退款','现有供给 → 拆线试算（本月条件，不结算）'];
+ for(const [t,row] of Object.entries(impact.byType)){
+  if(t!==line.type&&!row.changed)continue;
+  const name=t==='water'?'供水':'供电';
+  info.push(name+'稳定地块 '+row.reliableBefore+' → '+row.reliableAfter+'，新增不足 '+row.lost.length+' 宗，实际供给 '+wellNum(row.unitsBefore)+' → '+wellNum(row.unitsAfter));
+ }
+ if(!managed)info.push('仍按旧版兼容供给，不会因拆线启用实体管网');
+ info.push('实体线路月养护 ¥'+format.format(before.maintenance)+' → ¥'+format.format(after.maintenance));
+ const marks=impact.marks.slice(0,90);
+ if(marks.length)info.push('图中标出 '+marks.length+' 宗'+(impact.marks.length>marks.length?'（部分）':'')+'新增供给不足地块');
+ return beginPlan(trial,{ok:true},{points:line.points,kind:'erase',impactMarks:marks},'拆除 '+U.TYPES[line.type].caption+' '+line.id,'utility',info.join(' · '));
+}
 function addInfraPlan(p){
  if(tool==='utility'){
   const point=utilityPoint(p);
+  if(utilityWaypoints()){
+   if(!G.tileAt(city.progression,point))return notify('请选择地图内的线路位置。',true);
+   if(draft.length>=UTILITY_WAYPOINT_LIMIT)return notify('达到 12 个拐点的上限。请审核这条线路或撤回最后一点。',true);
+   if(draft.length&&N.dist(draft.at(-1),point)<1)return notify('相邻落点至少相距 1 米。',true);
+   draft.push(point);
+   return;
+  }
   if(!draft.length){draft=[point];return;}
-  const q=utilityDraft(draft[0],point);
-  if(!q.ok)return notify(q.reason,true);
-  const trial=structuredClone(city),r=U.add(trial.utilities,{type:opts.utilityType,points:q.geometry.points,budget:trial.network.cash});
-  if(!r.ok)return notify(r.reason,true);
-  trial.network.cash-=r.cost;
-  return beginPlan(trial,r,q.geometry,opts.utilityType==='water'?'铺设供水管':'铺设电网','utility',q.info);
+  return reviewUtility([draft[0],point]);
  }
  if(tool==='line')return joinStop(nearestAt(T.stopOptions(city.transit,opts.transitMode,transitOpts()),p,25));
  if(tool==='district'){if(draft.length>=48)return notify('特别区最多 48 个角',true);draft.push(p);return;}
@@ -3467,12 +5561,20 @@ function addInfraPlan(p){
   const j=junction(p,2);if(!j)return notify('请点道路交叉口',true);
   const was=micro.signals().find(x=>x.node===j.id);
   if(opts.signalAction==='timing'){
-   tr.signals[j.id]={enabled:true,ew:opts.signalEW/100,cycle:opts.signalCycle,offset:opts.signalOffset};
+   tr.signals[j.id]={enabled:true,ew:opts.signalEW/100,cycle:opts.signalCycle,offset:opts.signalOffset,...(was?.priority?{priority:true}:{})};
    r={ok:true,cost:was?360:900};
    title='设置路口信号配时';
    more='东西向时间配额 '+(was?Math.round(was.ew*100)+'% → ':'')+opts.signalEW+'% · 周期 '+opts.signalCycle+' 秒 · 相位 '+opts.signalOffset+' 秒';
+  }else if(opts.signalAction==='busPriority'){
+   const enabled=opts.signalPriority==='on';
+   if(!was)return notify('请先在此路口安装交通信号。',true);
+   if(was.priority===enabled)return notify(enabled?'此路口已启用公交优先。':'此路口没有启用公交优先。',true);
+   tr.signals[j.id]={enabled:true,ew:was.ew,cycle:Math.max(12,was.cycle),offset:was.offset,...(enabled?{priority:true}:{})};
+   r={ok:true,cost:enabled?180:0};
+   title=enabled?'启用公交绿灯优先':'关闭公交绿灯优先';
+   more='保留原配时和全红缓冲；优先只延长同方向已有绿灯，不直接放行红灯。'+(enabled?'一次最多 2.4 秒，下游已满不触发。':'关闭不退款。');
   }else{tr.signals[j.id]=!was;r={ok:true,cost:was?0:900};title=was?'撤除交通信号':'安装交通信号';}
-  g={points:[j],kind:'service',signalNode:j.id};
+  g={points:[j],kind:'service',signalNode:j.id,priorityPreview:opts.signalAction==='busPriority'};
  }
  else if(tool==='track'){const q=trackPoint(p);
   if(!draft.length){draft=[q];return;}
@@ -3483,18 +5585,71 @@ function addInfraPlan(p){
  if(!r?.ok)return notify(r?.reason||'无法建设',true);if(tr.network.cash<(r.cost||0))return notify('市库不足 · 需要 ¥'+format.format(r.cost),true);
  tr.network.cash-=r.cost||0;beginPlan(tr,r,g,title,tool,more);
 }
-let activeResult=null,activeProbe=null,activeTrips=[];
+let activeResult=null,activeProbe=null,activeTrips=[],accessProof=null,accessChoice='stepFree',bikeProof=null,bikeDirection='there',bookedBikes=[];
 function activeOpts(){return {water:N.water,land:onLand,isLand:onLand,isBuildable:onLand,width:1200,height:800};}
 function activePoint(p){
- const mode=opts.activeAction==='bike'||opts.activeAction==='build'&&opts.activeType==='bike'?'bike':'walk';
- return A.snap(city.activeTravel,city.network,{...p,z:0},{mode,radius:12/camera.zoom,ground:true})||{...p,z:0};
+ const mode=['bike','bikeCommute'].includes(opts.activeAction)||opts.activeAction==='build'&&opts.activeType==='bike'?'bike':'walk';
+ const radius=opts.activeAction==='stepFree'?Math.min(6,12/camera.zoom):12/camera.zoom;
+ return A.snap(city.activeTravel,city.network,{...p,z:0},{mode,radius,ground:true})||{...p,z:0};
+}
+function bikeRemovalEvidence(link,target){
+ if(link.type!=='bike'||!bookedBikes.length)return '慢行路线可能中断';
+ const using=bookedBikes.filter(q=>[q.trip.there,q.trip.back].some(d=>d.path.segments.some(s=>s.type==='bike'&&s.id===link.id)));
+ if(!using.length)return '当前已验证的骑行通勤没有经过此设施；未来岗位可能变化。';
+ const after=A.build(target,effective||operatingNetwork(city.network,new Set(incident.closed||[])));
+ const losing=using.filter(q=>!A.assessBike(after,q.from,q.to,{water:N.water,maxSeconds:250}).ok).reduce((n,q)=>n+q.people,0);
+ const used=using.reduce((n,q)=>n+q.people,0);
+ return '当前月已核对 '+used+' 人骑行经过 · 拆除后 '+losing+' 人不再具备合格骑行往返。不会改写本月岗位，其他交通选择以下月结算为准。';
+}
+function bikeProofText(q){
+ if(!q.path)return q.reason==='tooFar'?'超过核对范围':'无连续可骑线路';
+ return Math.round(q.path.meters)+' 米 · '+Math.round(q.path.seconds)+' 模拟秒 · 专用 '+Math.round(q.protectedM)+' 米'+(q.ok?'':q.reason==='tooFar'?'（超出通勤范围）':'（专用段不足）');
+}
+function showBikeProof(){
+ const note=$('bike-proof');if(!note)return;
+ const proof=bikeProof;
+ for(const direction of ['there','back'])$('bike-'+direction).disabled=!proof?.[direction]?.path;
+ note.textContent=!proof?'在地图点两处住宅或工作地附近。按当前连通情况评估，不会施工、扣款或分配岗位。':
+  '去程：'+bikeProofText(proof.there)+'；返程：'+bikeProofText(proof.back)+'。'+(proof.ok?'两程均符合骑行通勤条件。':'暂不符合真实岗位的骑行条件。')+
+  ' 每程最多 720 米／250 模拟秒，至少 30 米且 20% 为专用自行车道。';
+}
+function accessLegText(route){
+ return route?Math.round(route.meters)+' 米 · '+Math.round(route.seconds)+' 模拟秒 · 最大纵坡 '+(Number.isFinite(route.maxGrade)?(route.maxGrade*100).toFixed(1)+'%':'垂直接入'):'无连续路线';
+}
+function showAccessProof(){
+ const el=$('access-proof');if(!el)return;
+ for(const key of ['ordinary','stepFree']){
+  const button=$('active-'+key);button.disabled=!accessProof?.[key];
+  button.setAttribute('aria-pressed',String(!!accessProof&&accessChoice===key&&!!accessProof[key]));
+ }
+ if(!accessProof){el.textContent='点选两个慢行入口。按建成路网核对：排除楼梯、纵坡超过 1:12 的路段及接入坡，并且不会跨水跳接。';return;}
+ const q=accessProof,barrier=q.ordinary?.barrier;
+ el.textContent='常规：'+accessLegText(q.ordinary)+'；无台阶：'+accessLegText(q.stepFree)+'。'+
+  (barrier?'常规路线首先遇到'+(barrier.reason==='stairs'?'楼梯':'过陡路段')+(barrier.id?' '+barrier.id:'（入口接入）')+'。':'')+
+  (q.stepFree?' 只核对模拟中的路面与坡度；不保证实际无障碍规范。':' 无台阶模式不会沿普通线路强行通过。');
+}
+function setAccessProbe(key){
+ const route=accessProof?.[key];if(!route)return;
+ accessChoice=key;activeResult=route;
+ activeProbe={...route,mode:'walk',start:clock};
+ showAccessProof();updatePreview();
 }
 function activeClick(p){
  const q=activePoint(p);
- if(!draft.length){draft=[q];activeResult=null;notify('慢行起点已定');return;}
+ if(!draft.length){draft=[opts.activeAction==='bikeCommute'?{...p,z:0}:q];activeResult=null;bikeProof=null;accessProof=null;activeProbe=null;showBikeProof();showAccessProof();notify('慢行起点已定');return;}
  const mode=opts.activeAction;
  if(mode!=='build'){
   const graph=A.build(city.activeTravel,effective||city.network);
+  if(mode==='stepFree'){
+   accessProof=A.compareWalking(graph,draft[0],q,{water:N.water,radius:20});draft=[];
+   accessChoice='stepFree';showAccessProof();if(accessProof.stepFree)setAccessProbe('stepFree');
+   else notify('这两点没有连续无台阶路线，可查看常规路线的阻挡。',true);
+   return;
+  }
+  if(mode==='bikeCommute'){
+   bikeProof=A.assessBike(graph,draft[0],{...p,z:0},{water:N.water});bikeDirection='there';draft=[];
+   showBikeProof();return;
+  }
   activeResult=A.route(graph,draft[0],q,mode);
   draft=[];
   activeProbe=activeResult?{...activeResult,mode,start:clock}:null;
@@ -3506,7 +5661,7 @@ function activeClick(p){
  if(!r.ok)return notify(r.reason,true);
  if(r.cost>trial.network.cash)return notify('市库不足 · 需要 ¥'+format.format(r.cost),true);
  trial.network.cash-=r.cost;
- beginPlan(trial,r,{points:r.link.points,kind:'active',width:A.TYPES[r.link.type].width},'建设 '+A.TYPES[r.link.type].name,'active',Math.round(r.link.length)+' 米 · 仅慢行');
+ beginPlan(trial,r,{points:r.link.points,kind:'active',width:A.TYPES[r.link.type].width},'建设 '+(r.link.approach==='stepFree'?'无台阶长坡桥':A.TYPES[r.link.type].name),'active',Math.round(r.link.length)+' 米 · 仅慢行'+(r.link.approach==='stepFree'?' · 最大纵坡 1:12；两端接至地面':''));
 }
 // Independent survey: elevations come from current edited terrain, and crossed
 // titles use the same geometry evaluator as construction, not a grid guess.
@@ -3554,6 +5709,10 @@ function surveyPreview(label){
 function pointerAction(p){strokeHistory=[];const v=withBuildCity(()=>pointerActionWork(p));renderEditActions();return v;}
 function pointerActionWork(p){
  if(pending)return;
+ if(tool==='crossing'){
+  crossingFocus={x:p.x,y:p.y,radius:N.clamp(24/camera.zoom,14,74)};crossingPair=null;
+  updatePreview();return;
+ }
  if(tool==='survey'){
   if(!G.tileAt(city.progression,p))return notify('请选择地图内的点',true);
   if(surveyPoints.length===1&&N.dist(surveyPoints[0],p)<1)return notify('第二点距起点应至少一米',true);
@@ -3575,11 +5734,16 @@ function pointerActionWork(p){
  if(tool==='gridLife'){placeGrid(p);updatePreview();hintDraft();return;}
  if(tool==='campusLife'){campusStart(p);updatePreview();hintDraft();return;}
  if(tool==='parkLife'){placeParkItem(p);updatePreview();hintDraft();return;}
+ if(tool==='roadSection')return roadSectionPick(p);
  if(tool==='active'){activeClick(p);updatePreview();hintDraft();return;}
  if(tool==='junction'){const j=junction(p,2);if(!j)return notify('请选择有两段或以上道路的路口',true);turnNode=j.id;turnEnter=null;selected={junction:j.id};renderTurnEditor();return;}
  if(['utility','track','station','line','district','signal','parking'].includes(tool)){addInfraPlan(p);updatePreview();hintDraft();return;}
- if(tool==='road'){if(!draft.length){draft=[roadPoint(p,opts.startZ)];notify('已定起点；拖动地图不会落点');}else if(opts.shape==='curve'&&draft.length===1){draft.push(p);notify('已定控制点，点击终点');}else completeRoad(roadEndPoint(p));}
+ if(tool==='road'){if(usingSwitchback())return switchbackAdd(p);if(!draft.length){draft=[roadPoint(p,opts.startZ)];notify('已定起点；拖动地图不会落点');}else if(opts.shape==='curve'&&draft.length===1){draft.push(p);notify('已定控制点，点击终点');}else completeRoad(roadEndPoint(p));}
  else if(tool==='frontage'){
+  if(opts.frontageMode==='rezone'){
+   if(draft.length){finishRezoning(draft[0],p);return;}
+   draft.push(p);updatePreview();hintDraft();return notify('已选一角，请点另一角，预览可改划的临街地块');
+  }
   const q=frontagePoint(p);
   if(!q)return notify('请选择普通道路的地面路段；未改变已选位置',true);
   if(opts.frontageMode==='waypoints'){
@@ -3648,6 +5812,14 @@ function pointerActionWork(p){
   tr.network.cash-=r.cost;
   beginPlan(tr,r,{...schoolGeometry(p,opts.schoolType),foundation:schoolGeometry(p,opts.schoolType).points},'建设 '+Q.TYPES[opts.schoolType].name,'schoolBuild',r.capacity+' 位 · ¥'+format.format(r.monthly)+'／月');
  }
+ else if(tool==='serviceMove'){
+  const q=serviceMoveQuote(p,true);
+  if(!q.ok){preview=q.geometry;const guide=$('build-guide');guide.textContent=q.reason;guide.classList.add('bad');guide.hidden=false;return notify(q.reason,true);}
+  const trial=structuredClone(city);trial.civic=structuredClone(q.civic);trial.network.cash-=q.cost;
+  const size=batch?.items.length;
+  beginPlan(trial,q,q.geometry,'迁移 '+q.name,'service',q.info);
+  if(batch&&batch.items.length>size)leaveServiceMove();
+ }
  else if(tool==='service'){
   const q=servicePlacementQuote(p);
   if(!q.ok){preview=q.geometry;const guide=$('build-guide');guide.textContent=q.reason;guide.classList.add('bad');guide.hidden=false;return notify(q.reason,true);}
@@ -3680,8 +5852,12 @@ function pointerActionWork(p){
   if(['traffic','parking'].includes(layer)){
    const road=edgeAt(p);if(road){selected={edge:road.id};renderDetails();return;}
   }
+  const f=nearestAt(city.civic.services,p,15);
+  // A click inside an ordinary facility may inspect it, even when a
+  // surrounding special district would otherwise consume the click.
+  if(!f0&&!u0&&f&&CivicRelocation.supports(f.type)&&Math.abs(f.x-p.x)<=12.5&&Math.abs(f.y-p.y)<=12.5){selected={service:f.id};renderDetails();return;}
   if(f0||u0||du||lot&&N.dist(lot,p)<8/camera.zoom){selected=f0?{station:f0.id}:u0?{utility:u0.id}:du?{district:du.id}:{lot:lot.id};renderDetails();return;}
-  const f=city.civic.services.find(s=>N.dist(s,p)<15/camera.zoom),z=city.civic.zones.find(z=>inPoly(p,z.polygon||z.poly||[])),e=edgeAt(p);
+  const z=city.civic.zones.find(z=>inPoly(p,z.polygon||z.poly||[])),e=edgeAt(p);
   selected=f?{service:f.id}:e?{edge:e.id}:z?{zone:z.id}:{};renderDetails();}
  else if(tool==='erase'||tool==='upgrade'){
    if(tool==='erase'){
@@ -3721,7 +5897,7 @@ function pointerActionWork(p){
     const active=layer==='active'&&nearestPolyline(city.activeTravel.links,p,16);
     if(active){
      const tr=structuredClone(city);A.remove(tr.activeTravel,active.id);
-     beginPlan(tr,{ok:true},{points:active.points,kind:'erase'},'拆除 '+A.TYPES[active.type].name,'erase','慢行路线可能中断');return;
+     beginPlan(tr,{ok:true},{points:active.points,kind:'erase'},'拆除 '+A.TYPES[active.type].name,'erase',bikeRemovalEvidence(active,tr.activeTravel));return;
     }
     const parking=['traffic','parking'].includes(layer)&&parkingHit(p);
     if(parking){
@@ -3729,12 +5905,15 @@ function pointerActionWork(p){
      beginPlan(t,{ok:true},{points:parkingOutline(parking,spec),closed:true,kind:'erase',parkNode:P.access(city.network,parking)?.node},'拆除'+spec.label,'erase','不返还造价，取消停车容量和月养护');return;
     }
     const u=['water','power'].includes(layer)&&nearestPolyline(city.utilities.lines.filter(l=>l.type===layer),p),d=layer==='districts'&&city.districts.districts.find(q=>inPoly(p,q.points)),st=layer==='routes'&&(nearestAt(city.transit.stations,p)||nearestPolyline(city.transit.tracks,p));
-    if(u||d||st){if(d&&city.industry.modules.some(q=>q.districtId===d.id))return notify('先清空并拆除区内产业设施',true);const tr=structuredClone(city);if(d&&tr.campus.campuses.some(q=>q.districtId===d.id)&&!CL.release(tr.campus,d.id))return notify('大学区仍有校内配套，先拆除配套再取消边界',true);if(d&&tr.parks.parks.some(q=>q.districtId===d.id)&&!PL.release(tr.parks,d.id))return notify('此公园尚有道路或设施，请在公园图层拆除后再撤销边界',true);let r=st?T.remove(tr.transit,st.id):{ok:u?U.remove(tr.utilities,u.id):D.remove(tr.districts,d.id).ok};const hit=u||d||st;beginPlan(tr,r,{points:hit.points||[hit],closed:!!d,kind:'erase'},'拆除 '+(d?'特别区':u?'水电线路':'枢纽／轨道'),'erase');return;}
+    if(u)return reviewUtilityRemoval(u);
+    if(d||st){if(d&&city.industry.modules.some(q=>q.districtId===d.id))return notify('先清空并拆除区内产业设施',true);const tr=structuredClone(city);if(d&&tr.campus.campuses.some(q=>q.districtId===d.id)&&!CL.release(tr.campus,d.id))return notify('大学区仍有校内配套，先拆除配套再取消边界',true);if(d&&tr.parks.parks.some(q=>q.districtId===d.id)&&!PL.release(tr.parks,d.id))return notify('此公园尚有道路或设施，请在公园图层拆除后再撤销边界',true);let r=st?T.remove(tr.transit,st.id):{ok:D.remove(tr.districts,d.id).ok};const hit=d||st;beginPlan(tr,r,{points:hit.points||[hit],closed:!!d,kind:'erase'},'拆除 '+(d?'特别区':'枢纽／轨道'),'erase');return;}
    }
    const e=edgeAt(p);if(!e)return notify('未选中道路；请在相关图层上拆除设施',true);
    if(tool==='upgrade')return upgradeRoad(e);
    const trial=structuredClone(city);
-   N.remove(trial.network,e.id);cleanFrontage(trial,e);
+   N.remove(trial.network,e.id);
+   PW.applyRoadEdit(trial.publicWorks,trial.network,{retired:[e.id]});
+   cleanFrontage(trial,e);
    const impact=DemolitionImpact.assess(city,trial,{closed:incident.closed||[]});
    const count=impact.buses.length,readout=[
     count?'道路公交将暂停 '+count+' 条（'+impact.buses.slice(0,4).join('、')+(count>4?' 等':'')+'）':'无新增公交暂停',
@@ -3756,7 +5935,10 @@ function startRoadInspectionAction(id,action){
  const edge=city.network.edges.find(e=>e.id===id);
  if(!edge)return notify('路段已变化，请重新查阅',true);
  finder.value='';updateToolFinder();
- if(action==='upgrade'){
+ if(action==='section'){
+  $('tools').querySelector('[data-tool="roadSection"]').click();
+  chooseRoadSection(edge,edge.len/2);$('road-section-distance').focus({preventScroll:true});
+ }else if(action==='upgrade'){
   opts.profile=Object.hasOwn(N.profiles,edge.profile)?edge.profile:'r2';opts.oneway=!!edge.oneway;opts.bus=!!edge.bus;opts.flip=false;
   $('tools').querySelector('[data-tool="upgrade"]').click();
   pinnedRoadUpgrade=edge.id;selected={edge:edge.id};showTools();updatePreview();
@@ -3817,6 +5999,12 @@ $('lot-growth-locate').onclick=()=>{
 function renderDetails(){
  const n=city.network,e=n.edges.find(e=>e.id===selected.edge),z=city.civic.zones.find(z=>z.id===selected.zone),f=city.civic.services.find(s=>s.id===selected.service);
  const txt=$('details');
+ if(lensActive()){
+  if(!e||!bandPick){txt.textContent='道路剖视：点选当前可见道路；其余设施和道路不会被选中。';return;}
+  const fixed=z=>(z>0?'+':'')+z.toFixed(1)+' m';
+  txt.innerHTML=lines([['剖视道路',clean(e.id)],['当前层',bands.levels[roadBand]],['点选标高',fixed(bandPick.point.z)],['原道路全长',format.format(e.len)+' m'],['备注','未选中的高度仍参与施工检查']]);
+  const reset=document.createElement('button');reset.type='button';reset.textContent='恢复全部道路';reset.onclick=()=>changeBand('all');txt.append(reset);return;
+ }
  if(selected.grid){
   const a=city.grid.sites.find(v=>v.id===selected.grid),d=a&&GR.TYPES[a.kind],b=gridPlan?.byAsset?.[a?.id],r=GR.report(city.grid).byAsset[a?.id];
   if(d){txt.innerHTML=lines([['水电设施',d.name],['当前接入',b?.connected?'已接通':'未接通'],['经费',a.funding+'%'],['实际本月供出',wellNum(r?.used)],['已存量',wellNum(GR.report(city.grid).storage[a.id])]]);return;}
@@ -3855,7 +6043,8 @@ function renderDetails(){
   if(lot||site){
    const spec=lot&&P.LOTS[lot.type];
    txt.innerHTML=lines([['停车设施',spec?.label||'道路路侧位'],['车辆占用',site?site.occupied+' / '+site.capacity+' 位':'未接通'],
-    ['现场收费','¥'+(lot?.fee||0)+'／次'],['月养护','¥'+(spec?.monthly||0)],['本轮已停',site?.visits||0]]);
+    ['现场收费','¥'+(lot?.fee||0)+'／次'],...(lot?[['泊位用途',parkingAllocationText(P.allocations(lot))]]:[]),
+    ...(site&&!site.shared?[['当前分项占用','普通 '+site.ordinaryOccupied+' / '+site.ordinaryCapacity+' · 换乘 '+site.transferOccupied+' / '+site.transferCapacity]]:[]),['月养护','¥'+(spec?.monthly||0)],['本轮已停',site?.visits||0]]);
    return;
   }
  }
@@ -3892,11 +6081,11 @@ function renderDetails(){
    ['高程',Math.round(Math.min(...heights))+' → '+Math.round(Math.max(...heights))+' m'],['方向',e.oneway?'单行':'双向'],['分向车道',section.forward+' 条'+direction(e.a,e.b)+(section.reverse?' · '+section.reverse+' 条'+direction(e.b,e.a):' · 单行')],['公交专用',section.busOffsets.length+' 条'],
    ['道路限速',wellNum(e.speed)+' km/h'+(liveRoad&&liveRoad.speed!==e.speed?' · 道路状态修正 '+wellNum(liveRoad.speed)+' km/h':'')],
    ['断面宽度',wellNum(section.width)+' m'],
-   ['通行',(incident.closed||[]).includes(e.id)?'汛期临时封闭':'开放'],['道路状态',wellNum(condition)+' / 100'],['在路车辆',(flow?.edgeOccupancy[e.id]||0)+' 辆'],...detail,
+   ['通行',incident.roadwork===e.id?'养护临时封闭，次月结算后开放':(incident.closed||[]).includes(e.id)?'汛期临时封闭':'开放'],['道路状态',wellNum(condition)+' / 100'],['在路车辆',(flow?.edgeOccupancy[e.id]||0)+' 辆'],...detail,
    ['通勤分配',Math.round(load[e.id]||0)+' 人／月'],...Object.entries(edgeFlows[e.id]||{}).sort((a,b)=>b[1]-a[1]).slice(0,3).map(([k,v])=>[k,v+' 人'])]);
   if(tool==='inspect'&&!batch){
    const actions=document.createElement('div');actions.className='row road-inspection-actions';
-   for(const [mode,name] of [['upgrade','从这一路段开始改造'],['drive','试路：这段的两个端点']]){
+   for(const [mode,name] of [['upgrade','从这一路段开始改造'],['drive','试路：这段的两个端点'],...(N.streetSection(e)&&e.len>=2*N.streetSectionMin?[['section','在这一路段设置分段点']]:[])]){
     const btn=document.createElement('button');btn.type='button';btn.textContent=name;btn.onclick=()=>startRoadInspectionAction(e.id,mode);actions.append(btn);
    }
    txt.append(actions);
@@ -3904,7 +6093,12 @@ function renderDetails(){
   return;
  }
  if(z){let lots=city.civic.lots.filter(l=>l.zoneId===z.id),list=[['用途',labels[z.type]||'分区'],['地块',lots.length],['已开发',lots.filter(l=>l.level>0).length],['最高等级',Math.max(0,...lots.map(l=>l.level))]];for(let k of serviceKeys().slice(0,7)){let m=lots.length?lots.reduce((s,l)=>s+(metrics.lots?.[l.id]?.[k]||0),0)/lots.length:0;list.push([serviceNames[k]||k,Math.round(m*100)+'%']);}txt.innerHTML=lines(list);return;}
- if(f){txt.innerHTML=lines([['设施',serviceNames[f.type]||'公共服务'],['预算',(city.civic.budgets?.[f.type]??100)+'%'],['作用',C.SERVICES[f.type]?.effect||'提供道路可达范围内的城市服务']]);return}
+ if(f){txt.innerHTML=lines([['设施',serviceNames[f.type]||'公共服务'],['编号',clean(f.id)],['预算',(city.civic.budgets?.[f.type]??100)+'%'],['作用',C.SERVICES[f.type]?.effect||'提供道路可达范围内的城市服务']]);
+  if(tool==='inspect'&&CivicRelocation.supports(f.type)){
+   const b=document.createElement('button');b.type='button';b.id='inspect-service-move';b.textContent='迁移此设施…';b.onclick=()=>startServiceMove(f.id);txt.append(b);
+  }
+  return;
+ }
  txt.textContent='选择查阅并点击道路、建筑或设施。';
 }
 let driveResultCache=null;
@@ -3936,11 +6130,36 @@ function updatePreview(){clearTimeout(frontageHoverTimer);return withBuildCity((
 function updatePreviewWork(){
  const guide=$('build-guide');
  const label=(message='',bad=false)=>{if(guide.textContent!==message)guide.textContent=message;guide.classList.toggle('bad',bad);guide.hidden=!message;};
+ if(lensActive()){label();return;}
  if(pending){label();preview=pending.geometry;return;}
+ // A touch tap has no hover. Keep its measured failure on the current
+ // draft until the start/control point, options or underlying road map change.
+ if(!hover&&tool==='road'&&roadFault&&roadFault.start===draft[0]&&roadFault.control===draft[1]&&
+   roadFault.network===city.network&&roadFault.options===roadFaultOptions()){
+  preview=roadFault.geometry;label(roadFault.reason,true);return;
+ }
+ if(tool==='roadSection'){
+  const q=roadSectionPaint(),data=draft[0];
+  preview=data?roadSectionOverlay(q,q?.point||data):null;
+  label(q?q.ok?'蓝色：起点侧 · 金色：终点侧 · 审核前不改路':q.reason:'点地图上的普通地面道路',!!q&&!q.ok);
+  return;
+ }
+ if(tool==='crossing'){
+  const row=showCrossingData();
+  label(row?'交会测量 · '+row.gap.toFixed(1)+' m · 不施工':'点选交会的地表位置');
+  preview=row?{kind:'street-crossing',points:[row.lower.p,row.upper.p],marks:[row.lower.p,row.upper.p],strips:[row.lower.strip,row.upper.strip]}:null;
+  return;
+ }
  if(tool==='survey'){preview=surveyPreview(label);return;}
  if(tool==='driveReview'){preview=driveOverlay(label);return;}
  if(tool==='active'){
-  if(activeResult){preview={points:activeResult.points,kind:'active',valid:true};label(Math.round(activeResult.meters)+' 米 · '+Math.round(activeResult.seconds)+' 模拟秒');return;}
+  if(bikeProof&&opts.activeAction==='bikeCommute'){
+   const leg=bikeProof[bikeDirection];
+   preview=leg.path?{points:leg.path.points,kind:'active',valid:leg.ok}:null;
+   label((bikeDirection==='there'?'去程：':'返程：')+bikeProofText(leg),!leg.ok);return;
+  }
+  if(activeResult){preview={points:activeResult.points,kind:'active',valid:true,...(opts.activeAction==='stepFree'&&activeResult.barrier?{marks:[activeResult.barrier.point]}:{})};
+   label(opts.activeAction==='stepFree'?(accessChoice==='stepFree'?'无台阶：':'常规：')+accessLegText(activeResult):Math.round(activeResult.meters)+' 米 · '+Math.round(activeResult.seconds)+' 模拟秒');return;}
   if(hover){
    const q=activePoint(hover);
    if(!draft.length){preview={points:[q],kind:'active'};label('点选慢行起点');return;}
@@ -3965,6 +6184,12 @@ function updatePreviewWork(){
    preview={kind:'service',points:parkFoot(hover,opts.parkAsset),closed:true,valid:ok};label(ok?d.name+' · ¥'+format.format(d.cost):'选择当前公园区内的陆地',!ok);return;}
  }
  if(tool==='junction'){label();preview=turnPreview;return;}
+ if(tool==='parking'&&hover&&opts.parkingMode==='reserve'){
+  const lot=parkingHit(hover);if(!lot){preview=null;label('指向要安排用途的停车场／车库');return;}
+  const q=parkingReserveQuote(lot);
+  preview={points:parkingOutline(lot,P.LOTS[lot.type]),closed:true,valid:true,kind:'parking'};
+  label(parkingAllocationText(q.before)+' → '+parkingAllocationText(q.after));return;
+ }
  if(tool==='parking'&&hover&&opts.parkingMode==='build'){
   const r=parkingCandidate(hover),v=P.LOTS[opts.parkingType];
   preview={points:parkingOutline(hover,v),closed:true,valid:r.ok,kind:'parking'};
@@ -3978,6 +6203,15 @@ function updatePreviewWork(){
   const occupied=q.lots.filter(x=>x.developed).length;
   label('¥'+format.format(q.cost)+' · '+q.info+(q.lots.length?' · 涉及 '+q.lots.length+' 块地'+(occupied?' / '+occupied+' 栋已开发':''):' · 无新增征地'));return;
  }
+ if(usingSwitchback()){
+  const q=paintSwitchback(),spot=hover?switchPoint(hover):null;
+  if(q){
+   const guide=spot&&draft.length<roadSwitch.max&&N.dist(draft.at(-1),spot)>=roadSwitch.minLeg;
+   preview={...q.geometry,...(guide?{paths:[{points:[draft.at(-1),spot],purpose:'switchback-next'}]}:{})};
+  }else preview=draft.length||spot?{kind:'road',points:draft.length?draft:[spot],marks:draft}:null;
+  label(q?(q.r.ok?switchInfo(q.proof):q.r.reason):'多点山路：点地图加点，完成后审核',!!q&&!q.r.ok);
+  return;
+ }
  if(tool==='road'&&hover){
   const end=draft.length?roadEndPoint(hover):roadPoint(hover,opts.startZ);
   const anchor=roadAnchor(end);
@@ -3990,16 +6224,35 @@ function updatePreviewWork(){
  }
  if(tool==='utility'){
   const q=hover&&utilityPoint(hover);
+  if(utilityWaypoints()){
+   const extension=q&&draft.length<UTILITY_WAYPOINT_LIMIT&&(!draft.length||N.dist(draft.at(-1),q)>=1);
+   const points=extension?[...draft,q]:draft;
+   if(points.length<2){preview=points.length?{points,kind:'line',snapped:!!points[0].lineId}:null;label(draft.length?'起点已选 · 点下一处':'点选线路起点');return;}
+   const plan=utilityDraft(points);preview=plan.geometry;
+   label(plan.ok?(extension?'若落此点：':'已落点：')+'¥'+format.format(plan.cost)+' · '+plan.info:plan.reason,!plan.ok);return;
+  }
   if(!q||!draft.length){
    const at=q||draft[0];
    preview=at?{points:[at],kind:'line',snapped:!!at.lineId}:null;
    label(draft.length?'已选起点，点击终点':q?.lineId?'吸附同类线路 · '+q.lineId:q?'点击选起点':'');
    return;
   }
-  const plan=utilityDraft(draft[0],q);preview=plan.geometry;
+  const plan=utilityDraft([draft[0],q]);preview=plan.geometry;
   label(plan.ok?'¥'+format.format(plan.cost)+' · '+plan.info:plan.reason,!plan.ok);return;
  }
  if(tool==='frontage'){
+  if(opts.frontageMode==='rezone'){
+   if(!draft.length||!hover){preview=(hover||draft[0])?{kind:'frontage',points:[hover||draft[0]]}:null;label(draft.length?'点另一角审核 · 已选起点':'点选改划范围的一角');return;}
+   const origin=draft[0],end=hover;
+   const geometry={kind:'frontage',points:zoneBox(origin,end),closed:true};preview=geometry;label('选取已有地块；点另一角审核');
+   const current=city,month=city.month,cash=city.network.cash;
+   frontageHoverTimer=setTimeout(()=>withBuildCity(()=>{
+    if(tool!=='frontage'||opts.frontageMode!=='rezone'||pending||preview!==geometry||city!==current||city.month!==month||city.network.cash!==cash)return;
+    const q=rezoningQuote(origin,end);preview=q.geometry;
+    label([q.ok?'¥'+format.format(q.cost):q.reason,rezoningReadout(q)].filter(Boolean).join(' · '),!q.ok);
+   }),100);
+   return;
+  }
   const point=hover?frontagePoint(hover):null,waypoints=opts.frontageMode==='waypoints';
   if(!draft.length){preview=point?{points:[point],kind:'frontage'}:null;label(hover&&!point?'请选择普通道路的地面路段':point?'点选沿街起点':'',!!hover&&!point);return;}
   const useHover=point&&(!waypoints||draft.length<12&&N.dist(point,draft.at(-1))>=2);
@@ -4013,7 +6266,7 @@ function updatePreviewWork(){
   frontageHoverTimer=setTimeout(()=>withBuildCity(()=>{
    if(tool!=='frontage'||pending||preview!==geometry||city!==current||city.month!==month||city.network.cash!==worldCash)return;
    const quote=frontageQuote(anchors,match);preview=quote.geometry;
-   label(quote.ok?lengthText+' · '+quote.lots+' 块 · ¥'+format.format(quote.cost):quote.reason,!quote.ok);
+   label([quote.ok?lengthText+' · '+quote.lots+' 块 · ¥'+format.format(quote.cost):quote.reason,quote.skips].filter(Boolean).join(' · '),!quote.ok);
   }),120);
   return;
  }
@@ -4048,6 +6301,10 @@ function updatePreviewWork(){
   const q=Q.TYPES[opts.schoolType],tr={...city,civic:{...city.civic,lots:city.civic.lots}};facilityClaim(tr,hover,q.width+4,q.depth+4);const r=Q.plan(tr.education,tr,{...hover,type:opts.schoolType,funding:opts.schoolFunding},schoolOpts(tr));
   preview={...schoolGeometry(hover,opts.schoolType),valid:r.ok};
   label(r.ok?r.capacity+' 位 · ¥'+format.format(r.cost):r.reason,!r.ok);return;
+ }
+ if(tool==='serviceMove'&&hover){
+  const q=serviceMoveQuote(hover);preview=q.geometry;
+  label(q.ok?'迁移 '+q.name+' · ¥'+format.format(q.cost)+' · 点选查看准确覆盖差异':q.reason,!q.ok);return;
  }
  if(tool==='service'&&hover){
   const q=servicePlacementQuote(hover);preview=q.geometry;
@@ -4136,11 +6393,11 @@ function releasePointer(e,cancelled=false){
   const tap=!cancelled&&fingers.size===1&&!touchGesture.moved;
   fingers.delete(e.pointerId);
   if(fingers.size)beginTouch(true);else touchGesture=null;
-  if(tap){const hit=atPoint(e);canvas.focus({preventScroll:true});if(hit)pointerAction(hit);}else if(mode3d)scenePreference();
+  if(tap){canvas.focus({preventScroll:true});if(!pickBandRoad(screenPoint(e.clientX,e.clientY))){const hit=atPoint(e);if(hit)pointerAction(hit);}}else if(mode3d)scenePreference();
  }else if(drag?.id===e.pointerId){
   const d=drag;drag=null;panCursor();
   if(!cancelled&&!d.moved&&Math.hypot(e.clientX-d.x,e.clientY-d.y)<=5){
-   hover=atPoint(e);canvas.focus({preventScroll:true});if(hover)pointerAction(hover);
+   canvas.focus({preventScroll:true});if(!pickBandRoad(screenPoint(e.clientX,e.clientY))){hover=atPoint(e);if(hover)pointerAction(hover);}
   }else {if(mode3d)scenePreference();updatePreview();}
  }
 }
@@ -4169,7 +6426,17 @@ let menuChild='',menuDestination=null;
 const pauseDialog=$('pause-dialog'),settingsDialog=$('game-settings');
 const lobbyURL=location.protocol==='file:'&&location.pathname.includes('试玩.html')?'https://www.weili.space/game/city/':'../index.html';
 function modalOpen(){return !!document.querySelector('dialog[open]');}
-function clearLeave(){menuDestination=null;$('menu-leave-confirm').hidden=true;}
+function clearLeave(){
+ menuDestination=null;
+ for(const id of ['menu-leave-confirm','menu-leave-blocked','menu-leave-final'])$(id).hidden=true;
+ $('menu-leave-recovery-choices').hidden=false;
+}
+function leaveDraftSummary(){
+ return [
+  batchVariants&&hasBatchWork()?['A','B'].map(variantWorkLabel).join('、'):batch?.items.length?'批量蓝图 '+batch.items.length+' 项':'',
+  pending?'等待确认的施工蓝图 1 项':!batchVariants&&draft.length?'还在绘制 '+draft.length+' 个点':''
+ ].filter(Boolean).join('、');
+}
 function openMenu(){
  if(modalOpen())return;
  clearLeave();$('menu-status').textContent='';$('pause-location').textContent=map.name+' · '+(sandbox?'规划沙盒':'经营模式')+' · 第 '+city.month+' 月';
@@ -4180,44 +6447,116 @@ $('resume-game').onclick=()=>{pauseDialog.close();canvas.focus({preventScroll:tr
 pauseDialog.addEventListener('close',()=>{clearLeave();lastAuto=performance.now();});
 $('menu-save').onclick=()=>{$('menu-status').textContent=save()?'当前进度已保存。':saveError;};
 function requestLeave(url){
- if(pending||batch?.items.length||draft.length){menuDestination=url;$('menu-leave-confirm').hidden=false;$('menu-leave-cancel').focus();return;}
+ clearLeave();menuDestination=url;$('menu-status').textContent='';
+ const draftText=leaveDraftSummary();
+ if(draftText){
+  $('menu-leave-draft-detail').textContent='未提交：'+draftText+'。如果存档成功，仅保留已施工部分；未提交内容将放弃。';
+  $('menu-leave-confirm').hidden=false;$('menu-leave-cancel').focus();return;
+ }
  leaveGame(url);
 }
 function leaveGame(url){
- if(!save()){$('menu-status').textContent=saveError+' 未离开游戏。';return;}
- batch=null;location.assign(url);
+ if(!save()){
+  $('menu-leave-confirm').hidden=true;
+  $('menu-leave-blocked').hidden=false;
+  $('menu-leave-error').textContent=saveError+' 仍在当前城市。';
+  $('menu-leave-raw').hidden=recoveryRaw===null;
+  $('menu-leave-blocked-title').focus();return;
+ }
+ batch=null;batchVariants=null;location.assign(url);
 }
 $('menu-lobby').onclick=()=>requestLeave(lobbyURL);
 $('menu-website').onclick=()=>requestLeave('https://www.weili.space/');
-$('menu-leave-cancel').onclick=()=>{clearLeave();$('menu-lobby').focus();};
+function stayInMenu(){
+ const source=menuDestination===lobbyURL?'menu-lobby':'menu-website';
+ clearLeave();$('menu-status').textContent='';$(source).focus();
+}
+$('menu-leave-cancel').onclick=stayInMenu;
+$('menu-leave-stay').onclick=stayInMenu;
 $('menu-leave-apply').onclick=()=>{const target=menuDestination;if(target)leaveGame(target);};
+$('menu-leave-backup').onclick=()=>downloadCityBackup('menu-status');
+$('menu-leave-raw').onclick=downloadRawBackup;
+$('menu-leave-discard').onclick=()=>{
+ $('menu-leave-recovery-choices').hidden=true;$('menu-leave-final').hidden=false;
+ const draftText=leaveDraftSummary(),destination=menuDestination===lobbyURL?'游戏主菜单':'网站首页';
+ $('menu-leave-consequence').textContent='将返回'+destination+'，不会覆盖已有存档；离开后本页未保存的进度将丢失。'+(draftText?'也会放弃：'+draftText+'。':'');
+ $('menu-leave-back').focus();
+};
+$('menu-leave-back').onclick=()=>{
+ $('menu-leave-final').hidden=true;$('menu-leave-recovery-choices').hidden=false;$('menu-leave-discard').focus();
+};
+$('menu-leave-confirm-discard').onclick=()=>{
+ if(menuDestination&&!$('menu-leave-final').hidden)location.assign(menuDestination);
+};
 function switchMenuChild(id){menuChild=id;pauseDialog.close();$(id).showModal();}
 $('menu-files').onclick=()=>switchMenuChild('file-dialog');
+const defaultMotion=()=>!matchMedia('(prefers-reduced-motion: reduce)').matches;
+function renderSettingsValues(){
+ const motion=typeof prefs.motion==='boolean'?prefs.motion:defaultMotion(),preset=Object.hasOwn(drawProfiles,prefs.picture)?prefs.picture:'normal';
+ if(animate!==motion)lastSignature='';
+ animate=motion;
+ $('motion-in-game').checked=animate;$('graphics-profile').value=preset;
+ if(preset!==picture)setPicture(preset);else renderGraphicsStatus();
+ const menu=$('default-layer');
+ menu.querySelector('[data-preserved]')?.remove();
+ const saved=CityPreferences.overlayInfo(prefs);
+ if(saved&&!Object.hasOwn(layers,saved.value)){
+  const option=new Option('已保存的图层在此版本不可用（开局显示实景）',saved.value,true,true);
+  option.disabled=true;option.dataset.preserved='true';menu.append(option);
+ }
+ menu.value=saved?.value??'none';
+}
 $('menu-settings').onclick=()=>{
- $('motion-in-game').checked=animate;$('graphics-profile').value=picture;renderGraphicsStatus();$('default-layer').innerHTML=$('layer').innerHTML;
- $('default-layer').value=Object.hasOwn(layers,prefs.overlay)?prefs.overlay:'none';$('settings-status').textContent='';
+ try{prefs=CityPreferences.latest(localStorage);}catch{}
+ $('default-layer').innerHTML=$('layer').innerHTML;
+ renderSettingsValues();$('settings-status').textContent='';
  switchMenuChild('game-settings');
 };
+window.addEventListener('storage',e=>{
+ if(settingsDialog.open&&(e.key===prefKey||e.key===null)){
+  try{prefs=CityPreferences.latest(localStorage);renderSettingsValues();}catch{}
+ }
+});
+function renderAdaptiveHint(){
+ const el=$('adaptive-map-status'),q=activeDraw(),on=picture==='adaptive';
+ el.hidden=!on;
+ if(on)el.textContent='自动画质：'+q.name+' · '+q.dpr+'× 上限 · 优先保留公共交通和路线标记';
+}
 function renderGraphicsStatus(){
- const q=drawProfiles[picture],dpr=mode3d?renderer3d.dpr:view.dpr;
- $('graphics-status').textContent='当前 '+(mode3d?'3D':'平面')+' '+dpr+'× 像素密度 · '+(animate?'动画上限 '+q.fps+' 帧／秒 · 最多选择 '+q.actors+' 个活动对象绘制':'不绘制车辆和行人动画')+'。平移、蓝图预览即时重绘；车流、容量、市库和存档不变。';
+ const q=activeDraw(),dpr=mode3d?renderer3d.dpr:view.dpr;
+ const evidence=picture==='adaptive'?graphicsPacer.stats(adaptiveDraw):null;
+ const clue=evidence?(evidence.samples?' · 最近绘图 P75 '+evidence.work.toFixed(1)+' ms（不含模拟）':' · 等待有效绘图样本'):'';
+ $('graphics-status').textContent='当前 '+(mode3d?'3D':'平面')+' '+dpr+'× 像素密度 · '+(animate?'动画上限 '+q.fps+' 帧／秒 · 最多选择 '+q.actors+' 个活动对象绘制':'不绘制车辆和行人动画')+'。'+
+  (evidence?'自动画质：'+q.name+clue+'。':'')+'平移、蓝图预览即时重绘；车流、容量、市库和存档不变。';
+ renderAdaptiveHint();
+}
+function applyDrawingBudget(redraw=true){
+ const q=activeDraw();view.dprCap=q.dpr;
+ if(redraw)view.resize();
+ if(renderer3d){renderer3d.opt.dprCap=q.dpr;renderer3d.opt.maxAgents=q.actors;if(redraw&&mode3d)renderer3d.resize();}
+ lastSignature='';
 }
 function setPicture(next){
  if(!Object.hasOwn(drawProfiles,next))return;
- picture=next;view.dprCap=drawProfiles[next].dpr;view.resize();
- if(renderer3d){renderer3d.opt.dprCap=drawProfiles[next].dpr;renderer3d.opt.maxAgents=drawProfiles[next].actors;if(mode3d)renderer3d.resize();}
- lastSignature='';renderGraphicsStatus();
+ picture=next;if(next==='adaptive')adaptiveDraw=graphicsPacer.create(performance.now());
+ applyDrawingBudget();renderGraphicsStatus();
 }
-function saveGameSettings(){
- animate=$('motion-in-game').checked;setPicture($('graphics-profile').value);
- prefs={...prefs,motion:animate,picture,overlay:$('default-layer').value};
- try{localStorage.setItem(prefKey,JSON.stringify(prefs));$('settings-status').textContent='设置已保存。';}
- catch{$('settings-status').textContent='设置只在本次游戏生效，浏览器未允许保存。';}
+document.addEventListener('visibilitychange',()=>{if(picture==='adaptive')graphicsPacer.enter(adaptiveDraw,performance.now());});
+function saveGameSettings(changes){
+ try{
+  prefs=CityPreferences.update(localStorage,changes);renderSettingsValues();$('settings-status').textContent='设置已保存。';
+ }catch{
+  prefs={...prefs,...changes};renderSettingsValues();
+  $('settings-status').textContent='设置只在本次游戏生效；原设置未被覆盖。';
+ }
 }
-for(const id of ['motion-in-game','default-layer','graphics-profile'])$(id).onchange=saveGameSettings;
-$('graphics-reset').onclick=()=>{
- $('graphics-profile').value='normal';$('motion-in-game').checked=!matchMedia('(prefers-reduced-motion: reduce)').matches;saveGameSettings();
+$('motion-in-game').onchange=()=>saveGameSettings({motion:$('motion-in-game').checked});
+$('graphics-profile').onchange=()=>saveGameSettings({picture:$('graphics-profile').value});
+$('default-layer').onchange=()=>{
+ const item=$('default-layer').selectedOptions[0];
+ if(item&&!item.disabled)saveGameSettings({overlay:item.value,overlayLabel:{id:item.value,title:item.textContent}});
 };
+$('graphics-reset').onclick=()=>saveGameSettings({picture:'normal',motion:defaultMotion()});
 $('settings-back').onclick=()=>settingsDialog.close();
 for(const id of ['file-dialog','game-settings'])$(id).addEventListener('close',()=>{lastAuto=performance.now();if(menuChild===id){menuChild='';openMenu();}});
 document.addEventListener('keydown',e=>{
@@ -4226,12 +6565,15 @@ document.addEventListener('keydown',e=>{
  if(!writing&&!modalOpen()&&!e.target.closest('button,a,summary')&&e.code==='Space'){e.preventDefault();panHeld=true;syncNavigation();hover=null;updatePreview();return;}
  if(!writing&&!modalOpen()&&!e.metaKey&&!e.ctrlKey&&e.code==='KeyX'){e.preventDefault();snapHeld=true;updatePreview();return;}
  if(e.key==='Escape'){
+  if(!modalOpen()&&lensActive()){changeBand('all');e.preventDefault();return;}
+  if(!modalOpen()&&!pending&&tool==='crossing'&&crossingFocus){crossingFocus=null;crossingPair=null;updatePreview();e.preventDefault();return;}
   if(!modalOpen()&&!pending&&tool==='survey'&&surveyPoints.length){surveyPoints=[];updatePreview();e.preventDefault();return;}
   if(!modalOpen()&&!pending&&tool==='driveReview'&&driveProbe.ids.length){driveProbe={ids:[],direction:'there'};updatePreview();e.preventDefault();return;}
-  if(pauseDialog.open){e.preventDefault();if(menuDestination)clearLeave();else $('resume-game').click();return;}
+  if(pauseDialog.open){e.preventDefault();if(!$('menu-leave-final').hidden)$('menu-leave-back').click();else if(menuDestination)stayInMenu();else $('resume-game').click();return;}
   if(modalOpen())return; // Browser closes the foreground dialog only.
   e.preventDefault();
   if(pending){endPlan(false);return;}
+  if(tool==='serviceMove'){leaveServiceMove();return;}
   if(turnNode&&tool==='junction'){turnNode=null;turnEnter=null;turnPreview=null;selected={};renderTurnEditor();updatePreview();return;}
   if(draft.length){draft=[];strokeHistory=[];selected={};hintDraft();updatePreview();renderDetails();renderEditActions();return;}
   openMenu();return;
@@ -4254,7 +6596,7 @@ document.addEventListener('keydown',e=>{
   }
   updatePreview();return;
  }
- if(!pending&&!interactive&&e.key==='Enter'&&(['bus','polygon','frontage','district','line'].includes(tool)||tool==='parkLife'&&opts.parkMode==='path')){e.preventDefault();finish();}
+ if(!pending&&!interactive&&e.key==='Enter'&&(['bus','polygon','frontage','district','line'].includes(tool)||utilityWaypoints()||usingSwitchback()||tool==='parkLife'&&opts.parkMode==='path')){e.preventDefault();finish();}
 });
 document.addEventListener('keyup',e=>{if(e.code==='Space'){panHeld=false;syncNavigation();updatePreview();}if(e.code==='KeyX'){snapHeld=false;updatePreview();}});
 window.addEventListener('blur',()=>{panHeld=false;snapHeld=false;hover=null;syncNavigation();updatePreview();});
@@ -4345,11 +6687,143 @@ function showServiceBudgetQuote(){
 $('service-budget-type').onchange=fillServiceBudgetQuote;
 $('service-budget-percent').oninput=()=>clearServiceBudgetQuote('输入已变化，点击「对照目前经费」重新计算。');
 $('service-budget-quote').onclick=showServiceBudgetQuote;
+const runway=CityBudgetRunway,runwayFields=['horizon','tax','bus','fire'];
+let runwayJob=null,runwayResult=null,runwayBranchStarted=false;
+function resetBudgetRunway(){
+ const f=city.finance,fire=city.civic.budgets.fire??100;
+ $('budget-runway-tax').value=f.tax;$('budget-runway-bus').value=f.frequency;$('budget-runway-fire').value=fire;
+ $('budget-runway-baseline').textContent='现行：税率 '+f.tax+'% · 基础公交'+(f.frequency==='frequent'?'加密':'常规')+' · 常规消防经费 '+fire+'%。'+(pending||batch||draft.length?'未确认的绘制和施工蓝图不计入。':'');
+ clearBudgetRunway('设置方案后点击「开始推演」。');
+}
+function clearBudgetRunway(note){
+ runwayResult=null;$('budget-runway-result').hidden=true;$('budget-runway-status').textContent=note;
+}
+function budgetRunwayRow(cells){
+ const tr=document.createElement('tr');for(const [i,v] of cells.entries()){
+  const c=document.createElement(i?'td':'th');if(!i)c.scope='row';c.textContent=v;tr.append(c);
+ }
+ return tr;
+}
+function showBudgetRunway(res){
+ runwayResult=res;
+ const no=(x,label)=>x===null?'期间未见'+label:'最早在第 '+x+' 月观察到'+label;
+ $('budget-runway-cards').replaceChildren(...[['维持现行',res.base],['试行方案',res.trial]].map(([title,q])=>{
+  const section=document.createElement('section'),name=document.createElement('h4'),risk=document.createElement('p'),services=document.createElement('p');
+  name.textContent=title+' · 期末 '+moneyBadge(q.closing);
+  risk.textContent=no(q.firstNegative,'期末现金为负')+'；'+no(q.firstOverdue,'债务逾期')+'。';
+  services.textContent=no(q.firstRisk,'基础服务缺口')+(q.peakRisk?'（最多同时影响 '+format.format(q.peakRisk)+' 人）':'')+'。';
+  section.append(name,risk,services);return section;
+ }));
+ const months=$('budget-runway-months');
+ months.replaceChildren(...res.base.rows.map((v,i)=>{
+  const q=res.trial.rows[i],d=q.closing-v.closing,row=budgetRunwayRow(['第 '+v.month+' 月',moneyBadge(v.closing),moneyBadge(q.closing),(d>0?'+':'')+moneyBadge(d)]);
+  row.dataset.runwayRisk=String(v.closing<0||q.closing<0||v.overdue>0||q.overdue>0);return row;
+ }));
+ const selector=$('budget-runway-month');
+ selector.replaceChildren(...res.base.rows.map((r,i)=>new Option('第 '+r.month+' 月',String(i))));
+ $('budget-runway-result').hidden=false;showBudgetRunwayMonth();
+ const d=res.endingDelta;
+ $('budget-runway-status').textContent='以第 '+(res.base.rows[0].month-1)+' 月城市为起点，两份副本均已结算 '+res.request.horizon+' 月。方案期末相差 '+(d>0?'+':'')+moneyBadge(d)+'。当前城市没有变更。';
+}
+function showBudgetRunwayMonth(){
+ if(!runwayResult)return;
+ const i=+$('budget-runway-month').value,a=runwayResult.base.rows[i],b=runwayResult.trial.rows[i];
+ if(!a||!b)return;
+ const number=n=>format.format(n)+' 人',percent=n=>n===null?'无同月记录':wellNum(n*100)+'%',cash=n=>n===null?'无同月记录':moneyBadge(n);
+ $('budget-runway-breakdown').replaceChildren(...[
+  ['期初市库','opening',cash],['结算经营净额','operating',cash],['其中经营扶持与配套','aid',cash],
+  ['其中应急与转介支出','incidents',cash],['其中直接市税','tax',cash],['公交基础支出（替换前）','busBase',cash],
+  ['客运实况入账调整','serviceAdjustment',cash],['实付债务','debtPaid',cash],['尚未足额偿还','overdue',cash],['一次性合约拨款','grant',cash],
+  ['其他现金变动','other',cash],['期末市库','closing',cash],['受任一基础服务缺口影响','atRisk',number],['其中缺水','waterRisk',number],
+  ['其中缺电','powerRisk',number],['其中无道路','noRoad',number],['已入住居民','residents',number],
+  ['常规消防覆盖','fireCoverage',percent],['常规消防月支出','fireExpense',cash]
+ ].map(([label,k,fmt])=>budgetRunwayRow([label,fmt(a[k]),fmt(b[k])])));
+}
+function startBudgetRunway(){
+ if(runwayJob||!$('budget-dialog').open)return;
+ const q=runway.assumptions({horizon:+$('budget-runway-horizon').value,tax:$('budget-runway-tax').valueAsNumber,
+  frequency:$('budget-runway-bus').value,fire:$('budget-runway-fire').valueAsNumber});
+ if(!q){for(const k of ['tax','fire'])if(!$('budget-runway-'+k).reportValidity())break;return;}
+ const nonce=globalThis.crypto?.randomUUID?.()||String(Date.now())+'-'+Math.random();
+ const src=new URL(location.href);src.searchParams.set('ledger-runner','1');src.searchParams.delete('view');src.searchParams.delete('menu');src.hash='';
+ const frozen=structuredClone(city);
+ if(serviceOps&&serviceOwner===city)frozen.transitService=serviceOps.snapshot();
+ const branches=['base','trial'].map(kind=>{
+  const frame=document.createElement('iframe');frame.setAttribute('sandbox','allow-scripts');frame.title=kind==='base'?'现行政策只读推演':'方案政策只读推演';frame.hidden=true;
+  return {kind,frame,progress:0,rows:null};
+ });
+ const setRunning=on=>{
+  $('budget-runway-run').disabled=on;$('budget-runway-cancel').hidden=!on;
+  for(const k of runwayFields)$('budget-runway-'+k).disabled=on;
+ };
+ const progress=()=>{
+  $('budget-runway-status').textContent='正在结算两份城市副本：现行 '+branches[0].progress+' / '+q.horizon+' 月，方案 '+branches[1].progress+' / '+q.horizon+' 月。';
+ };
+ const finish=(note='',result=null,focus=false)=>{
+  if(!runwayJob)return;
+  window.removeEventListener('message',receive);clearTimeout(timer);
+  for(const t of branches)t.frame.remove();
+  runwayJob=null;setRunning(false);
+  if(result)showBudgetRunway(result);else clearBudgetRunway(note);
+  if(focus&&$('budget-dialog').open)$('budget-runway-run').focus({preventScroll:true});
+ };
+ const receive=e=>{
+  const v=e.data,t=branches.find(b=>b.frame.contentWindow===e.source);
+  if(!t||v?.nonce!==nonce)return;
+  if(v.type==='city-runway-progress'&&Number.isSafeInteger(v.months)&&v.months>=t.progress&&v.months<=q.horizon){t.progress=v.months;progress();}
+  if(v.type!=='city-runway-result'||t.rows)return;
+  if(!Array.isArray(v.rows)){finish('这座城市未能完成推演；当前进度和存档没有变。');return;}
+  t.rows=v.rows;
+  if(!branches.every(b=>b.rows))return;
+  const result=runway.compare(branches[0].rows,branches[1].rows,q);
+  finish(result?'':'未能核对两份副本的逐月现金，未显示结果。当前城市没有变更。',result,true);
+ };
+ const timer=setTimeout(()=>finish('城市副本未在限定时间内完成，可以先试 3 个月。当前城市没有变更。',null,true),45000);
+ runwayJob={cancel:focus=>finish('已取消；政策、月份和存档没有变更。',null,focus)};
+ window.addEventListener('message',receive);clearBudgetRunway('正在建立两份城市副本……');setRunning(true);$('budget-runway-cancel').focus({preventScroll:true});
+ for(const t of branches){
+  t.frame.addEventListener('load',()=>t.frame.contentWindow?.postMessage({type:'city-runway-study',nonce,world:frozen,request:q,trial:t.kind==='trial'},'*'),{once:true});
+  t.frame.src=src.href;document.body.append(t.frame);
+ }
+}
+async function serveBudgetRunway(e){
+ const data=e.data;
+ if(!scenarioRunner||e.source!==parent||data?.type!=='city-runway-study'||typeof data.nonce!=='string'||runwayBranchStarted)return;
+ runwayBranchStarted=true;
+ const send=(type,rest)=>parent.postMessage({type,nonce:data.nonce,...rest},'*');
+ try{
+  const q=runway.assumptions(data.request);
+  if(!q||typeof data.trial!=='boolean')throw Error('invalid study');
+  const trial=stateStore.restore(data.world);
+  scenarioControl='runway-'+data.nonce;trial.systemLedger=SL.create(scenarioControl);
+  if(data.trial){
+   trial.finance.tax=q.tax;trial.finance.frequency=q.frequency;
+   if(!C.setBudget(trial.civic,'fire',q.fire))throw Error('invalid funding');
+  }
+  if(!changeCity(trial))throw Error('cannot initialize');
+  const rows=[];
+  for(let i=0;i<q.horizon;i++){
+   await new Promise(resolve=>setTimeout(resolve,0));
+   let row=null;
+   tick(drivers=>{
+    row=runway.settlement(SL.report(city.systemLedger).last,B.report(city.balance).last,runway.householdRisk(city.civic.lots,metrics.lots),drivers);
+   });
+   if(!row)throw Error('unreconciled cash');
+   rows.push(row);send('city-runway-progress',{months:i+1});
+  }
+  send('city-runway-result',{rows});
+ }catch{send('city-runway-result',{rows:null});}
+}
+window.addEventListener('message',serveBudgetRunway);
+$('budget-runway-run').onclick=startBudgetRunway;$('budget-runway-cancel').onclick=()=>runwayJob?.cancel(true);
+$('budget-runway-month').onchange=showBudgetRunwayMonth;
+for(const key of runwayFields)$('budget-runway-'+key).addEventListener('input',()=>clearBudgetRunway('假设已更改，请重新推演。'));
+$('budget-dialog').addEventListener('close',()=>runwayJob?.cancel(false));
 function budgetInfo(){
  showDifficulty();
  fillServiceBudgetQuote();
  if($('capital-outlook').open)renderCapitalOutlook();
- const f=city.finance,t=metrics.totals||{};$('tax').value=f.tax;$('frequency').value=f.frequency;budgetPolicyQuote();
+ const f=city.finance,t=metrics.totals||{};$('tax').value=f.tax;$('frequency').value=f.frequency;budgetPolicyQuote();resetBudgetRunway();
  const q=BudgetView.forecast(forecast,t,grant,city.network.cash,city.month);
  const shown=items=>lines(items.map(({label,amount})=>[label,amount===null?'无记录':moneyBadge(amount)]));
  if(q){
@@ -4445,7 +6919,7 @@ function showFinance(){
   includes=[['可动用现金',moneyBadge(city.network.cash)],['保护准备金',moneyBadge(q.reserve)],['未偿本金',moneyBadge(q.debt)],['已逾期',moneyBadge(q.overdue)],
    ['下月应偿本金',moneyBadge(d.principalDue)],['下月应偿利息',moneyBadge(d.interestDue)],['按当前现金可实际付',moneyBadge(d.paid)]];
  $('finance-current').innerHTML=lines(includes);
- const last=q.last;$('finance-last').textContent=last?'第 '+last.month+' 月：实付 '+moneyBadge(last.paid)+'，到期 '+moneyBadge(last.due)+'，未付 '+moneyBadge(last.overdue):'尚无已结算的偿付记录。';
+ const last=q.last;$('finance-last').textContent=last?'第 '+last.month+' 月：实付 '+moneyBadge(last.paid)+'，到期 '+moneyBadge(last.due)+'，未付 '+moneyBadge(last.overdue)+(last.reserveDrawn?'，准备金承担 '+moneyBadge(last.reserveDrawn):''):'尚无已结算的偿付记录。';
  const loans=$('finance-loans');loans.replaceChildren();
  for(const v of q.loans){
   const li=document.createElement('li');li.textContent=v.id+' · '+v.name+' · 余额 '+moneyBadge(v.balance)+' · '+percentBps(v.rateBps)+'/月 · 第 '+v.nextDue+' 月到期'+(v.overdueMonths?' · 已拖欠 '+v.overdueMonths+' 月':'');loans.append(li);
@@ -4457,7 +6931,7 @@ function showFinance(){
  const p=$('finance-product');if(!p.options.length)p.replaceChildren(...Object.entries(V.PRODUCTS).map(([k,v])=>new Option(v.name,k)));
  const q1=V.PRODUCTS[p.value];$('finance-loan-value').min=q1.min;$('finance-loan-value').max=q1.max;
  if(!Number.isFinite(+$('finance-loan-value').value)||+$('finance-loan-value').value<q1.min||+$('finance-loan-value').value>q1.max)$('finance-loan-value').value=q1.min;
- financeQuotePreview();
+ financeQuotePreview();renderDebtBackstop(q);
 }
 function renderFinanceScenario(amount,id,input){
  const outer=$('finance-scenario');if(!outer.open)return;
@@ -4481,7 +6955,7 @@ function renderFinanceScenario(amount,id,input){
   return box;
  }));
  if(!selected?.ok){next.textContent='所选产品没有可签约报价，无法对比现金与还款。';return;}
- next.textContent='按第 '+view.month+' 月营运结余不变估算，含已有借款。保护准备金不自动拨出；未含尚未发生的合约和临时开销。';
+ next.textContent='按第 '+view.month+' 月营运结余不变估算，含已有借款。保护准备金不自动拨出（已明确授权的下一期兜底除外）；未含尚未发生的合约和临时开销。';
  const baseline=view.current,newLoan=selected.next;
  const summary=[['不借：下月应付／预计实付',moneyBadge(baseline.due)+'／'+moneyBadge(baseline.paid)],
   ['借后：下月应付／预计实付',moneyBadge(newLoan.due)+'／'+moneyBadge(newLoan.paid)],
@@ -4505,6 +6979,46 @@ function financeQuotePreview(){
  $('finance-borrow').disabled=!q.ok||!!(pending||batch);
  renderFinanceScenario(f.valueAsNumber,id,input);
 }
+const backstopCap=$('debt-backstop-cap'),backstopFloor=$('debt-backstop-floor'),backstopApply=$('debt-backstop-apply');
+let backstopDraft=null;
+function resetBackstopDraft(){
+ backstopDraft=null;backstopApply.disabled=true;$('debt-backstop-quote').replaceChildren();
+}
+function renderDebtBackstop(q=V.report(city.credit)){
+ const order=q.backstop;
+ backstopCap.value=order?.cap||0;backstopFloor.value=order?.floor||0;resetBackstopDraft();
+ $('debt-backstop-status').textContent=order?'第 '+order.month+' 月已授权，至多 '+moneyBadge(order.cap)+'；保护 '+moneyBadge(order.floor)+'。当前没有拨款。':'没有排定调用。';
+ const history=$('debt-backstop-history');
+ history.replaceChildren(...q.history.filter(r=>r.backstopApplied).slice(-6).reverse().map(r=>{
+  const li=document.createElement('li');li.textContent='第 '+r.month+' 月 · 实际调用 '+moneyBadge(r.reserveDrawn)+' · 支付 '+moneyBadge(r.amount)+' · 月末逾期 '+moneyBadge(r.overdue);return li;
+ }));
+ if(!history.children.length)history.textContent='暂无授权结算。';
+}
+backstopCap.oninput=backstopFloor.oninput=()=>{
+ resetBackstopDraft();$('debt-backstop-status').textContent='输入仅为草稿，不会动用准备金。';
+};
+$('debt-backstop-preview').onclick=()=>{
+ if(!backstopCap.reportValidity()||!backstopFloor.reportValidity())return;
+ const q=V.quoteBackstop(city.credit,city,backstopCap.valueAsNumber,backstopFloor.valueAsNumber,financeInputs());
+ if(!q.ok){$('debt-backstop-status').textContent=q.reason;return;}
+ backstopDraft=q;
+ const old=city.credit.backstop,arrow=get=>moneyBadge(get(q.existing))+' → '+moneyBadge(get(q.proposed));
+ backstopApply.disabled=!!(pending||batch||saveConflict)||(q.cap===0?!old:old?.cap===q.cap&&old?.floor===q.floor&&old?.month===q.month);
+ $('debt-backstop-status').textContent='按现在的可用现金和预计经营净额试算第 '+q.month+' 月。实际只填补当时的新制债务，当前未拨款。';
+ $('debt-backstop-quote').innerHTML=lines([
+  ['实际偿付预计',arrow(v=>v.paid)],['拟调用准备金',arrow(v=>v.reserveDrawn)],['月末准备金',arrow(v=>v.reserve)],
+  ['月末逾期',arrow(v=>v.overdue)],['月末可用市库',arrow(v=>v.projectedCash)]
+ ]);
+};
+backstopApply.onclick=()=>{
+ if(!backstopDraft||pending||batch||!checkCanSave())return;
+ const tr=structuredClone(city),r=V.applyBackstop(tr.credit,backstopDraft,tr,financeInputs());
+ if(!r.ok||!r.changed||!save(tr)){
+  $('debt-backstop-status').textContent=r.reason||saveError||'授权未变化。';return;
+ }
+ city=tr;refresh();showFinance();
+ $('debt-backstop-status').textContent=tr.credit.backstop?'已保存下一期授权；现在没有拨款或扣款。':'已取消下一期授权；旧账未改。';
+};
 function openFinance(){
  if(pending||batch)return notify('请先处理当前蓝图',true);
  $('budget-dialog').close();$('finance-quote-feedback').textContent='';showFinance();$('finance-dialog').showModal();
@@ -4531,6 +7045,39 @@ function queueReserve(action){
 const marketNumber=new Intl.NumberFormat('zh-CN',{maximumFractionDigits:1}),marketFmt=x=>marketNumber.format(Number.isFinite(x)?x:0);
 let marketReturn=false,marketCargoTarget="",cargoReturnMarket=null,marketPolicyDraft=null;
 const cargoMove={ordered:'订购',committed:'进入待发仓',departed:'发运',unloaded:'卸货到城',delivered:'外部交付',rerouted:'改线',expired:'订单过期'};
+const cargoRuleDirection=$('cargo-rule-direction'),cargoRuleValue=$('cargo-rule-value');
+function renderCargoRule(){
+ const r=H.report(city.cargo),direction=cargoRuleDirection.value,next=r.routeRules[direction],saved=r.last?.routeRules?.[direction],rule=cargoRuleValue.value;
+ $('cargo-rule-history').textContent=(saved?'第 '+r.last.month+' 月已用：'+H.ROUTE_RULES[saved]+'；':'无已记录的上月线路规则；')+'下月已设：'+H.ROUTE_RULES[next]+'。';
+ $('cargo-rule-apply').disabled=!!(pending||batch)||next===rule;
+ const k=$('cargo-product').value,product=E.PRODUCTS[k];
+ if(!product)return;
+ const original=H.routeQuote(cargoGateways,direction,k,next),proposed=H.routeQuote(cargoGateways,direction,k,rule);
+ const dest=$('cargo-rule-routes');dest.replaceChildren();
+ if(!proposed?.length){
+  $('cargo-rule-quote').textContent=product.name+(proposed?'当前没有运营且能发运此商品的线路。':'不能按此方向交易。');return;
+ }
+ const name=g=>cargoGateways.find(q=>q.id===g.id)?.name||g.id,first=g=>g?name(g)+'（'+g.travel+' 月、¥'+g.fee.toFixed(2)+' / 单位）':'无运营线路';
+ $('cargo-rule-quote').textContent=product.name+' · 当前首选 '+first(original?.[0])+' → 所选方案 '+first(proposed[0])+'。按实际剩余额度装运，不是订单或到货保证。';
+ for(const [i,g] of proposed.slice(0,6).entries()){
+  const row=document.createElement('div');row.textContent=(i+1)+'. '+name(g)+' · '+g.travel+' 月 · ¥'+g.fee.toFixed(2)+' / 单位 · 方向额定 / 端站上限中的较小值 '+marketFmt(g.capacity);
+  dest.append(row);
+ }
+ if(proposed.length>6)dest.append(document.createTextNode('另有 '+(proposed.length-6)+' 条运营线路，排序仍纳入模拟。'));
+}
+function resetCargoRule(){
+ cargoRuleValue.value=H.report(city.cargo).routeRules[cargoRuleDirection.value];
+ renderCargoRule();
+}
+cargoRuleDirection.onchange=resetCargoRule;
+cargoRuleValue.onchange=renderCargoRule;
+$('cargo-rule-apply').onclick=()=>{
+ if(pending||batch||$('cargo-rule-apply').disabled)return;
+ const next=structuredClone(city);
+ if(!H.setRouteRule(next.cargo,cargoRuleDirection.value,cargoRuleValue.value))return;
+ if(!save(next)){notify(saveError,true);return;}
+ city=next;refresh();renderCargoRule();notify('已设定下一次货运结算的线路规则');
+};
 function renderCargo(){
  const r=H.report(city.cargo),q=r.last,t=q?.totals||{},f=marketFmt;
  $('cargo-period').textContent=q?'第 '+q.month+' 月已结算 · 未发出的进口请求不是库存，已发运出口不是收入。':'尚未结算。推进月份后，外贸缺口会生成订单。';
@@ -4556,9 +7103,10 @@ function renderCargo(){
  for(const v of r.history.slice(-18).reverse()){
   const li=document.createElement('li');li.textContent='第 '+v.month+' 月 · '+cargoMove[v.action]+' '+E.PRODUCTS[v.product].name+' '+f(v.quantity)+(v.mode?' · '+H.MODES[v.mode].name:'');events.append(li);
  }
+ renderCargoRule();
 }
 function openCargo(product){
- renderCargo();if(product&&H.GOODS.includes(product)){$('cargo-product').value=product;renderCargo();}
+ resetCargoRule();renderCargo();if(product&&H.GOODS.includes(product)){$('cargo-product').value=product;renderCargo();}
  $('cargo-close').textContent=cargoReturnMarket?'返回市场':'关闭';$('cargo-dialog').showModal();
 }
 $('cargo-open').onclick=()=>openCargo();
@@ -4578,8 +7126,55 @@ function openMarket(fromIndustry=false,fromCargo=false,product=null){
  const list=$('market-product');
  if(!list.children.length)list.replaceChildren(...Object.values(E.PRODUCTS).map(q=>new Option(q.name,q.id)));
  if(product&&Object.hasOwn(E.PRODUCTS,product))list.value=product;
- renderMarket();$('market-dialog').showModal();
+ renderMarket();showMarketLease();$('market-dialog').showModal();
 }
+const marketLeaseGood=$('market-lease-good'),marketLeaseUnits=$('market-lease-units'),marketLeaseApply=$('market-lease-apply');
+marketLeaseGood.replaceChildren(...W.STORABLE.map(k=>new Option(E.PRODUCTS[k].name,k)));
+let leaseProof=null;
+const leaseKey=()=>JSON.stringify([city.month,city.network.cash,marketLeaseGood.value,marketLeaseUnits.valueAsNumber]);
+function clearMarketLease(){
+ leaseProof=null;marketLeaseApply.disabled=true;$('market-lease-quote').replaceChildren();
+}
+function showMarketLease(){
+ const v=W.report(city.market),q=v.scheduledLease;
+ marketLeaseGood.value=q?.good||'materials';marketLeaseUnits.value=q?.units||0;clearMarketLease();
+ $('market-lease-status').textContent=q?'第 '+q.month+' 月已计划保管 '+E.PRODUCTS[q.good].name+'，最多 '+q.units+' 单位。尚未扣款。':'没有排定租仓。';
+ const history=$('market-lease-history');
+ history.replaceChildren(...v.leaseHistory.slice(-6).reverse().map(r=>{
+  const li=document.createElement('li');
+  li.textContent='第 '+r.month+' 月 · '+E.PRODUCTS[r.good].name+' · 实收存 '+marketFmt(r.used)+'／计划 '+r.units+' · 实付 ¥'+marketFmt(r.cost)+(r.eligible<r.units?' · 当时仓库上限或市库不足':'');
+  return li;
+ }));
+ if(!history.children.length)history.textContent='暂无已结算租仓。';
+}
+marketLeaseGood.onchange=marketLeaseUnits.oninput=()=>{
+ clearMarketLease();$('market-lease-status').textContent='试用参数未保存，不会扣款。';
+};
+$('market-lease-preview').onclick=()=>{
+ if(!marketLeaseUnits.reportValidity())return;
+ const name=marketLeaseGood.value,n=marketLeaseUnits.valueAsNumber,q=W.compareLease(city.market,city,name,n,{labor:L.report(city.labor)}),prev=city.market.lease;
+ if(!q)return;
+ leaseProof=leaseKey();marketLeaseApply.disabled=!!(pending||batch||saveConflict)||(n===0?!prev:prev?.good===name&&prev?.units===n);
+ $('market-lease-status').textContent=q.observed?'按第 '+q.baseline+' 月已结算供求、当前库存与市库比较，不重跑未来城市；需求变化会改变实付。':'暂无完整市场数据；只显示租费上限，可先排下期。';
+ const pair=f=>f(q.before)+' → '+f(q.after);
+ $('market-lease-quote').innerHTML=lines([
+  ['每实际多存一单位费率','¥'+q.rate],
+  ...(q.observed?[
+   ['所选商品月末库存／溢出',pair(x=>marketFmt(x.closing)+'／'+marketFmt(x.overflow))],
+   ['全市预计租费',pair(x=>'¥'+marketFmt(x.cost))],
+   ['所选商品可用仓位',pair(x=>marketFmt(x.capacity))]
+  ]:[]),
+  ['当前试用的最高费用','¥'+(n*q.rate)]
+ ]);
+};
+marketLeaseApply.onclick=()=>{
+ if(pending||batch||!leaseProof||leaseProof!==leaseKey()||!checkCanSave())return;
+ const tr=structuredClone(city),n=marketLeaseUnits.valueAsNumber;
+ if(!W.setLease(tr.market,tr,marketLeaseGood.value,n)||!save(tr)){
+  $('market-lease-status').textContent=saveError||'无法保存租仓计划。';return;
+ }
+ city=tr;refresh();showMarketLease();$('market-lease-status').textContent=n?'已排定下月一次；没有预付。':'已取消下一期；不改历史付款。';
+};
 function renderMarketTrend(ledger,key){
  const note=$('market-trend-note'),table=$('market-trend-table'),rows=$('market-trend-rows');
  rows.replaceChildren();table.hidden=true;
@@ -4728,14 +7323,19 @@ const saves=CitySaveSlots,fileDialog=$('file-dialog'),saveMode=sandbox?'sandbox'
 $('file-slot').textContent=saves.slotName(M,mapId,saveMode);
 // Export only the committed city, overlaid with the exact live dispatch state owned by it.
 // A backup must not apply the staged blueprint, settle a month, or require working localStorage.
-$('export').onclick=()=>{
+function captureCityBackupRaw(){
+ const live=serviceOps&&serviceOwner===city?serviceOps.snapshot():null;
+ return JSON.stringify(live?{...city,transitService:live}:city);
+}
+function downloadCityBackup(status){
  try{
-  const live=serviceOps&&serviceOwner===city?serviceOps.snapshot():null;
-  const raw=JSON.stringify(live?{...city,transitService:live}:city);
-  saves.download(raw,saves.downloadName(mapId,saveMode,city.month));
- }catch{$('file-status').textContent='无法生成当前城市的备份，现有存档未变更。';}
-};
-$('export-raw').onclick=()=>{if(recoveryRaw!==null)saves.download(recoveryRaw,'city-blueprint-'+mapId+'-'+saveMode+'-recovery.txt','application/octet-stream');};
+  const bytes=saves.download(captureCityBackupRaw(),saves.downloadName(mapId,saveMode,city.month));
+  $(status).textContent=saves.downloadNote(bytes);
+ }catch{$(status).textContent='无法生成当前城市的备份，现有存档未变更。';}
+}
+function downloadRawBackup(){if(recoveryRaw!==null)saves.download(recoveryRaw,'city-blueprint-'+mapId+'-'+saveMode+'-recovery.txt','application/octet-stream');}
+$('export').onclick=()=>downloadCityBackup('file-status');
+$('export-raw').onclick=downloadRawBackup;
 let importSeq=0,importCandidate=null;
 function clearImport(resetStatus=true){
  importSeq++;importCandidate=null;$('import-preview').hidden=true;$('import-target-wrap').hidden=true;
@@ -4744,17 +7344,109 @@ function clearImport(resetStatus=true){
 }
 function saveDescription(s){return '第 '+s.month+' 月 · '+s.network.edges.length+' 段道路 · 市库 ¥'+format.format(s.network.cash);}
 function hasUnconfirmedWork(){return Boolean(pending||batch||draft.length);}
-fileDialog.addEventListener('close',()=>clearImport());
-for(const id of ['starter','blank'])$(id).addEventListener('click',()=>{if(importCandidate||!$('import-target-wrap').hidden)clearImport();},true);
+const checkpoints=CitySaveCheckpoints.create(mapId,sandbox), checkpointNames={A:'A · 施工前',B:'B · 结算前'};
+const checkpointBoard=$('checkpoint-board'),checkpointStatus=$('checkpoint-status');
+let checkpointReview=null,checkpointDelete=null;
+function checkpointDescription(a){
+ return '第 '+a.month+' 月 · '+a.roads+' 段道路 · '+a.lots+' 个地块 · 市库 ¥'+format.format(a.cash);
+}
+function checkpointDifference(a){
+ const signed=n=>(n>0?'+':'')+format.format(n);
+ return signed(a.month)+' 月 · '+signed(a.roads)+' 段道路 · '+signed(a.lots)+' 个地块 · 市库 '+signed(a.cash)+' 元';
+}
+function clearCheckpoint(reset=true){
+ if(checkpointDelete){
+  const id=checkpointDelete.id, b=$('checkpoint-list').querySelector('[data-checkpoint="'+id+'"] [data-checkpoint-action="remove"]');
+  if(b){b.textContent='移除此点';b.setAttribute('aria-label','移除此点 '+checkpointNames[id]);}
+ }
+ checkpointReview=null;checkpointDelete=null;$('checkpoint-preview').hidden=true;
+ if(reset)checkpointStatus.textContent='';
+}
+function renderCheckpoints(focusId=null,action=null){
+ const list=$('checkpoint-list'), title=(id)=>checkpointNames[id];
+ list.replaceChildren(...Object.keys(checkpointNames).map(id=>{
+  const item=checkpoints.get(id),row=document.createElement('li'),head=document.createElement('strong'),note=document.createElement('p'),actions=document.createElement('div');
+  head.textContent=title(id);note.className='help';actions.className='dialog-actions';row.dataset.checkpoint=id;
+  note.textContent=item?checkpointDescription(item.summary)+' · '+new Date(item.at).toLocaleTimeString('zh-CN'):'尚未保存';
+  function btn(key,label,handler){
+   const b=document.createElement('button');b.type='button';b.dataset.checkpointAction=key;b.textContent=label;b.setAttribute('aria-label',label+' '+title(id));b.onclick=handler;return b;
+  }
+  if(!item)actions.append(btn('capture','记录当前进度',()=>takeCheckpoint(id)));
+  else actions.append(btn('preview','比较恢复点',()=>previewCheckpoint(id)),btn('remove',checkpointDelete===item?'确认移除此点':'移除此点',()=>deleteCheckpoint(id,item)));
+  row.append(head,note,actions);return row;
+ }));
+ if(focusId&&action)list.querySelector('[data-checkpoint="'+focusId+'"] [data-checkpoint-action="'+action+'"]')?.focus({preventScroll:true});
+}
+function takeCheckpoint(id){
+ clearCheckpoint();clearImport();
+ if(scenarioRunner||buildDepth||recoveryRaw!==null||!checkCanSave()){
+  checkpointStatus.textContent=saveError||'当前进度还不是可保存的本机城市。请保留原始备份后再试。';return;
+ }
+ try{
+  const capture=checkpoints.capture(id,captureCityBackupRaw());
+  if(!capture.ok){checkpointStatus.textContent=capture.reason==='size'?'恢复点合计超过 8 MiB。可导出 JSON，仍保留现有恢复点。':'未能记录此恢复点，原存档与现有恢复点未变更。';return;}
+  checkpointStatus.textContent='已记录 '+checkpointNames[id]+'。未写入本机城市，也未确认施工蓝图。';renderCheckpoints(id,'preview');
+ }catch{checkpointStatus.textContent='未能记录当前进度，原存档未变更。';}
+}
+function previewCheckpoint(id){
+ clearCheckpoint();clearImport();
+ if(scenarioRunner||buildDepth||hasUnconfirmedWork()){
+  checkpointStatus.textContent='仍有未确认的绘制或蓝图。先完成或取消，再恢复；不会丢弃草稿。';return;
+ }
+ const item=checkpoints.get(id);
+ if(!item)return;
+ try{
+  const raw=JSON.parse(item.raw);
+  if((raw.mapId||'river')!==mapId||Boolean(raw.sandbox)!==sandbox)throw new Error();
+  const candidate=stateStore.restore(raw),before=CitySaveCheckpoints.summarize(city),after=CitySaveCheckpoints.summarize(candidate);
+  if(!before||!after)throw new Error();
+  checkpointReview={item,candidate,base:city};
+  $('checkpoint-current').textContent=checkpointDescription(before);
+  $('checkpoint-incoming').textContent=checkpointDescription(after);
+  $('checkpoint-delta').textContent=checkpointDifference(CitySaveCheckpoints.delta(before,after));
+  $('checkpoint-preview').hidden=false;checkpointStatus.textContent='只查看差异，未替换存档。';$('checkpoint-cancel').focus({preventScroll:true});
+ }catch{checkpointStatus.textContent='恢复点无法读取或不属于这一格。当前存档未变更。';}
+}
+function deleteCheckpoint(id,item){
+ if(checkpointDelete!==item){
+  clearCheckpoint();checkpointDelete=item;
+  checkpointStatus.textContent='再次点「确认移除此点」只移除此标签页的恢复点，不改城市。';renderCheckpoints(id,'remove');return;
+ }
+ if(checkpoints.remove(id,item)){
+  clearCheckpoint();checkpointStatus.textContent='已移除恢复点，存档未变更。';renderCheckpoints(id,'capture');
+ }
+}
+$('checkpoint-cancel').onclick=()=>{
+ const id=checkpointReview?.item.id;clearCheckpoint();checkpointStatus.textContent='已取消恢复，存档未变更。';renderCheckpoints(id,'preview');
+};
+$('checkpoint-commit').onclick=()=>{
+ const review=checkpointReview;
+ if(!review)return;
+ if(scenarioRunner||buildDepth||hasUnconfirmedWork()){
+  checkpointStatus.textContent='还有未确认的绘制或蓝图。未替换存档。';return;
+ }
+ if(review.base!==city||checkpoints.get(review.item.id)!==review.item){
+  clearCheckpoint();checkpointStatus.textContent='预览后进度或恢复点已变更，请重新比较。未替换存档。';return;
+ }
+ try{
+  if(!changeCity(review.candidate)){checkpointStatus.textContent=saveError||'无法恢复，现有存档未变更。';return;}
+  clearCheckpoint();checkpointStatus.textContent='已恢复并写入原存档格，没有推进月份。此恢复点仍在。';renderCheckpoints(review.item.id,'preview');
+ }catch{checkpointStatus.textContent='恢复后发生画面更新问题。请重新打开这一格核对。';}
+};
+checkpointBoard.addEventListener('toggle',()=>{if(!checkpointBoard.open){clearCheckpoint();renderCheckpoints();}});
+renderCheckpoints();
+fileDialog.addEventListener('close',()=>{clearImport();clearCheckpoint();renderCheckpoints();});
+for(const id of ['starter','blank'])$(id).addEventListener('click',()=>{if(importCandidate||!$('import-target-wrap').hidden)clearImport();clearCheckpoint();renderCheckpoints();},true);
 $('import').onchange=async e=>{
  const file=e.target.files[0];e.target.value='';if(!file)return;
- clearImport();const seq=importSeq;
+ clearCheckpoint();renderCheckpoints();clearImport();const seq=importSeq;
  try{
-  if(file.size>4000000)throw Error('文件超过 4 MB。');
+  if(!saves.canPreview(file.size))throw Error(saves.fileLimitNote(file.size)+' 原存档未改动。');
   if(hasUnconfirmedWork())throw Error('还有未确认的绘制或蓝图。请先完成或取消后再导入。');
   $('file-status').textContent='正在读取备份…';
-  const raw=JSON.parse(await file.text());
+  const source=await file.text();
   if(seq!==importSeq||!fileDialog.open)return;
+  const raw=JSON.parse(source);
   if(raw?.version===1&&M.valid(raw.mapId||'river')&&((raw.mapId||'river')!==mapId||Boolean(raw.sandbox)!==sandbox)){
    const targetMap=raw.mapId||'river',targetMode=raw.sandbox?'sandbox':'career';
    $('file-status').textContent='文件属于 '+saves.slotName(M,targetMap,targetMode)+'，当前城市没有变更。';
@@ -4765,7 +7457,7 @@ $('import').onchange=async e=>{
   $('import-current').textContent=recoveryRaw===null?saveDescription(city):'原存档无法读取，可先导出原始数据';
   $('import-incoming').textContent=saveDescription(next);
   $('import-hint').textContent='仅替换「'+saves.slotName(M,mapId,saveMode)+'」这一格。'+(recoveryRaw===null?'需要保留现在的城市，请先导出。':'建议先选择「导出原始存档」保留恢复机会。');
-  $('file-status').textContent='备份已读取，尚未修改任何存档。';$('import-preview').hidden=false;$('import-cancel').focus({preventScroll:true});
+  $('file-status').textContent='备份已读取（'+saves.byteLabel(file.size)+'），尚未修改任何存档。浏览器是否有足够空间将在确认时检查。';$('import-preview').hidden=false;$('import-cancel').focus({preventScroll:true});
  }catch(x){if(seq===importSeq&&fileDialog.open)$('file-status').textContent='导入失败：'+(x instanceof SyntaxError?'文件不是有效的 JSON。':x.message);}
 };
 $('import-cancel').onclick=()=>{clearImport();$('file-status').textContent='已取消，存档未变更。';$('import').focus({preventScroll:true});};
@@ -4773,38 +7465,45 @@ $('import-commit').onclick=()=>{
  if(!importCandidate)return;
  if(hasUnconfirmedWork()){$('file-status').textContent='请先完成或取消未确认的绘制和蓝图。';return;}
  try{
-  if(!changeCity(importCandidate))throw Error(saveError||'无法更换存档。');
+  if(!changeCity(importCandidate)){$('file-status').textContent='未替换存档：'+(saveError||'无法更换存档。')+' 备份仍可预览。';return;}
   clearImport();$('file-status').textContent='已载入并保存。';$('close').focus({preventScroll:true});
- }catch(err){$('file-status').textContent='导入失败：'+err.message;}
+ }catch{$('file-status').textContent='读取后的游戏运行出错。请保留备份文件，重新打开这座城市后核对。';}
 };
 let nextStats=0,liveQueues=null;let lastFrame=0,lastSignature='',lastWorld=null,lastPreview=null,lastSelection=null,animate=typeof prefs.motion==='boolean'?prefs.motion:!matchMedia('(prefers-reduced-motion: reduce)').matches;
-FlowUI.attach();
+FlowUI.attach();renderAdaptiveHint();
 function scene(now){
- if(!previous)previous=now;const modal=modalOpen(),elapsed=Math.min(75,now-previous);
+ if(!previous)previous=now;const modal=modalOpen(),rawGap=now-previous,elapsed=Math.min(75,rawGap);
  if(!modal&&!pending&&!batch){flowClock+=elapsed;micro?.step(elapsed/1000);commuteTick();if(animate)clock+=elapsed;}
  previous=now;
  if(!modal&&!pending&&!batch&&playing&&now-lastAuto>3100&&checkCanSave()){lastAuto=now;const paid=tick();if(paid.length)notify('市政委托完成 · 拨款 ¥'+format.format(paid.reduce((s,p)=>s+p.reward,0)));}else if(!playing||pending||batch||modal)lastAuto=now;
- const resized2d=view.resize(),resized3d=mode3d&&renderer3d.resize();const sig=[mode3d,...(mode3d?Object.values(renderer3d.camera):[camera.x,camera.y,camera.zoom]),layer,tool,view.width,view.height].join('|');
- const visualWorld=batch?.scene||sceneWorld;
+ const resized2d=view.resize(),resized3d=mode3d&&renderer3d.resize();paintOverview(now);const sig=[mode3d,...(mode3d?Object.values(renderer3d.camera):[camera.x,camera.y,camera.zoom]),layer,tool,view.width,view.height].join('|');
+ const visualWorld=bandScene(batch?.scene||sceneWorld);
+ if(lensActive()&&(!bandWorldCache||bandWorldCache.statusScene!==visualWorld)){paintBandStatus();if(bandWorldCache)bandWorldCache.statusScene=visualWorld;}
  const changed=resized2d||resized3d||sig!==lastSignature||lastWorld!==visualWorld||lastPreview!==preview||lastSelection!==selected;
  const diagnostics=!modal&&(['traffic','parking','transit','serviceOps'].includes(layer)||Boolean(selected.edge||selected.parking)||!liveQueues)&&now>=nextStats;
- if(diagnostics){liveQueues=micro?.stats();nextStats=now+350;renderFlow(liveQueues);renderCommute();renderServiceOps();if(selected.edge||selected.parking)renderDetails();}
- if(!changed&&!diagnostics&&(modal||!animate||now-lastFrame<1000/drawProfiles[picture].fps)){window.requestAnimationFrame(scene);return;}
+ if(diagnostics){liveQueues=micro?.stats();nextStats=now+350;renderFlow(liveQueues);renderCommute();renderServiceOps();if(selected.edge||selected.parking){if(lensActive())withBuildCity(renderDetails);else renderDetails();}}
+ const quality=activeDraw(),automatic=picture==='adaptive';
+ const animateNow=!modal&&!document.hidden&&animate&&(automatic?graphicsPacer.due(adaptiveDraw,now,quality.fps,changed||diagnostics):now-lastFrame>=1000/quality.fps);
+ if(!changed&&!diagnostics&&!animateNow){window.requestAnimationFrame(scene);return;}
+ const renderStarted=automatic?performance.now():0;
  lastFrame=now;lastSignature=sig;lastWorld=visualWorld;lastPreview=preview;lastSelection=selected;
- const allActors=getAgents(clock),cap=drawProfiles[picture].actors;
+ const allActors=lensActive()?[]:getAgents(clock),cap=quality.actors;
  // Limit only rendered actors. Preserve the active route probe and keep transit
  // recognizable in light presets; the full movement simulation remains unchanged.
  const essential=a=>a.priority||['bus','tram','rail','metro','ferry','ship','plane','air','taxi'].includes(a.kind||a.mode);
- const actors=picture==='eco'&&allActors.length>cap
+ const actors=(picture==='eco'||automatic)&&allActors.length>cap
   ?[...allActors.filter(essential),...allActors.filter(a=>!essential(a))].slice(0,cap)
   :allActors.slice(0,cap);
- const draw={camera:mode3d?renderer3d.camera:camera,overlay:layer,wellbeing:layer==='wellbeing'?wellbeingMarkers():null,socialData:layer==='social'?socialReport:null,serviceStopMarks:layer==='serviceOps'?serviceStopMarks:[],progressTiles:layer==='progress'?withBuildCity(progressMapTiles):null,civicFilter:$('civic-kind').value,civicEvents:city.civicEvents?.active,justice:layer==='justice'?justiceSnapshot:null,care:layer==='care'?careSnapshot:null,labor:layer==='labor'?L.report(city.labor):null,education:layer==='schoolAccess'?Q.report(city.education):null,eventRisk,preview,selected,batchGhosts:batch?.ghosts,agents:actors,metrics:{...metrics,edgeTraffic,coverageGrid,closed:incident.closed||[],utilityMetrics,transitMetrics,districtMetrics,queue:liveQueues,signals:micro?.signals()},tool};
+ const draw={camera:mode3d?renderer3d.camera:camera,overlay:roadBand==='tunnel'?'elevation':layer,roadCut:roadBand,soil:layer==='soil'?soilMarkers():null,wellbeing:layer==='wellbeing'?wellbeingMarkers():null,socialData:layer==='social'?socialReport:null,serviceStopMarks:layer==='serviceOps'?serviceStopMarks:[],progressTiles:layer==='progress'?withBuildCity(progressMapTiles):null,civicFilter:$('civic-kind').value,civicEvents:city.civicEvents?.active,justice:layer==='justice'?justiceSnapshot:null,care:layer==='care'?careSnapshot:null,labor:layer==='labor'?L.report(city.labor):null,education:layer==='schoolAccess'?Q.report(city.education):null,eventRisk,preview:lensActive()?null:preview,selected,batchGhosts:lensActive()?null:batch?.ghosts,agents:lensActive()?[]:actors,metrics:{...metrics,edgeTraffic,coverageGrid,closed:incident.closed||[],utilityMetrics,transitMetrics,districtMetrics,queue:liveQueues,signals:micro?.signals()},tool};
  if(mode3d){
   try{renderer3d.render(visualWorld,draw,clock);}catch(e){console.warn('3D frame failed',e);switchScene(false,{persist:false,why:'三维图形遇到问题，已回到平面。'});}
  }else view.render(visualWorld,draw,clock);
+ if(automatic&&!modal&&!document.hidden&&(animate||changed)&&graphicsPacer.observe(adaptiveDraw,{at:now,gap:rawGap,work:performance.now()-renderStarted})){
+  applyDrawingBudget(false);renderAdaptiveHint();
+ }
  window.requestAnimationFrame(scene);
 }
-const TOOL_ALIASES={survey:'地形测量 海拔 坡度 产权 地权 剖面 距离',
+const TOOL_ALIASES={roadSection:'路段 划开 切分 分段 局部维修 局部改造 里程',crossing:'路面剖面 立体交叉 高架 隧道 净空 标高 路口 叠线',survey:'地形测量 海拔 坡度 产权 地权 剖面 距离',
  driveReview:'道路路线 驾车 路径 汽车 导航 出行 去程 返程',
  road:'建路 高速 高架 隧道 桥梁 车道 road',upgrade:'车道 扩宽 升级 高速 upgrade',junction:'转向 立交 单行',signal:'红绿灯 配时',
  parking:'泊位 车库 地下 换乘 P+R',active:'天桥 人行道 自行车 步行',bus:'巴士 公交线路',station:'车站 车库 港口 机场 轮渡',track:'铁路 轨道 电车 地铁',
@@ -4883,7 +7582,242 @@ $('build-catalog-open').onclick=()=>{
 };
 $('build-catalog-close').onclick=()=>catalogDialog.close();
 for(const id of ['build-catalog-search','build-catalog-type','build-catalog-state'])$(id).addEventListener(id.endsWith('search')?'input':'change',paintCatalog);
+const monthly=MonthReview,monthDialog=$('month-review-dialog');
+let monthChoice={to:0,from:0},monthHandoff=null,monthCamera=null;
+const actualMonthReport=()=>SL.report(city.systemLedger);
+function monthDescription(metric,value,delta=false){
+ if(!Number.isFinite(value))return '未记录';
+ const prefix=delta&&value>0?'+':'';
+ if(metric.unit==='rate')return prefix+wellNum(value*100)+(delta?' 个百分点':'%');
+ if(metric.unit==='money')return prefix+moneyBadge(value);
+ return prefix+wellNum(value)+(metric.unit==='people'?' 人':' 单位');
+}
+const monthDoors={
+ market:{label:'城市市场结算',id:'market-dialog',month:()=>W.report(city.market).month,open:()=>openMarket(),focus:'market-overview'},
+ cargo:{label:'外贸货运结算',id:'cargo-dialog',month:()=>H.report(city.cargo).last?.month,open:()=>openCargo(),focus:'cargo-period'},
+ budget:{label:'市政财政实际账目',id:'budget-dialog',month:()=>BudgetView.actual(actualMonthReport().last)?.month,open:()=>{budgetInfo();$('budget-dialog').showModal();},focus:'budget-actual-status'}
+};
+function openMonthSource(kind,to){
+ const action=monthDoors[kind];
+ if(!action||!monthDialog.open||!monthly.exact(action.month(),to)){
+  $('month-review-note').textContent='详细记录的月份已变化；本页的历史汇总仍可查阅。';return;
+ }
+ monthHandoff=action.id;monthDialog.close();action.open();
+ const dest=$(action.id),target=$(action.focus);
+ if(kind==='budget')$('budget-actual-wrap').querySelector('details').open=true;
+ if(dest.open){
+  dest.querySelector('[data-month-return]').hidden=false;
+  target.tabIndex=-1;target.focus({preventScroll:true});target.scrollIntoView({block:'nearest'});
+ }else{monthHandoff=null;showMonthReview();}
+}
+function returnToMonthReview(){
+ if(monthCamera){
+  const {view:old,selection,formerLayer,world}=monthCamera;monthCamera=null;
+  $('month-map-return').hidden=true;
+  if(world===city&&!pending&&!draft.length&&!batch){
+   if(old.mode!==(mode3d?'3d':'2d'))switchScene(old.mode==='3d',{persist:false});
+   if(old.mode==='3d'&&mode3d){renderer3d.reset(old);sync3dZoom();}
+   else if(old.mode==='2d'&&!mode3d)camera={x:old.x,y:old.y,zoom:old.zoom};
+   setLayer(formerLayer);selected=selection;renderDetails();lastSignature='';updatePreview();
+  }
+ }
+ if(!modalOpen())showMonthReview();
+}
+function locateMonthLabor(to){
+ if(pending||draft.length||batch||lensActive()){$('month-review-note').textContent='当前有施工草图、审核或剖视；不会移动地图。';return;}
+ const row=monthly.laborSite(L.report(city.labor),city.civic.lots,to),site=row&&city.civic.lots.find(l=>l.id===row.id);
+ if(!site){$('month-review-note').textContent='已结算住区已不存在或月份变化；没有移动地图。';return;}
+ monthCamera={view:currentCameraView(),selection:selected,formerLayer:layer,world:city};
+ monthDialog.close();setLayer('labor');focusView(site.x,site.y,1.35);selected={lot:site.id};renderDetails();updatePreview();
+ $('month-map-return').hidden=false;$('month-map-return').focus({preventScroll:true});
+ $('month-map-return').scrollIntoView({block:'nearest'});
+ notify('第 '+to+' 月记录：住区 '+row.id+' 有 '+row.people+' 人因岗位不可达而求职受阻。地图是现况。');
+}
+function paintMonthReview(){
+ const history=actualMonthReport(),saved=monthly.list(history,city.month),q=monthly.pair(history,city.month,monthChoice.to,monthChoice.from);
+ const to=$('month-review-to'),from=$('month-review-from'),list=$('month-review-sections'),details=$('month-review-records');
+ monthChoice={to:q.target||0,from:q.base||0};
+ to.replaceChildren(...saved.map(x=>new Option('第 '+x.month+' 月已结算',String(x.month))));
+ from.replaceChildren(...saved.filter(x=>x.month<q.target).map(x=>new Option('第 '+x.month+' 月已结算',String(x.month))));
+ if(!q.base)from.replaceChildren(new Option('没有更早的记录',''));
+ to.disabled=!q.target;from.disabled=!q.base;
+ if(q.target)to.value=String(q.target);if(q.base)from.value=String(q.base);
+ $('month-review-now').textContent='当前游戏：第 '+city.month+' 月 · 市库 '+moneyBadge(city.network.cash)+'（实时，不参与对比）';
+ $('month-review-note').textContent=!q.target?'还没有保留的实际月结。旧档未记录的月份不会补成零。':
+  '第 '+q.target+' 月已结算 · '+(q.base?'对比第 '+q.base+' 月'+(q.gap>1?'，间隔 '+q.gap+' 月，差值不是单月变化。':'。'):'只有该月可核对，没有基准月。');
+ const oldOpen=new Set([...list.querySelectorAll('details[open]')].map(x=>x.dataset.monthGroup));
+ const first=!list.children.length;
+ list.replaceChildren(...q.groups.map(g=>{
+  const d=document.createElement('details'),title=document.createElement('summary'),rows=document.createElement('ul');
+  d.dataset.monthGroup=g.id;d.open=oldOpen.has(g.id)||first&&g.id==='labor';title.textContent=g.title;rows.className='month-change-rows';
+  for(const x of g.rows){
+   const li=document.createElement('li'),name=document.createElement('b');li.dataset.metric=x.key;name.textContent=x.label;li.append(name);
+   for(const [k,label,value] of [['from','基准',x.before],['to','已结算',x.after],['delta','差值',x.delta]]){
+    const cell=document.createElement('span');cell.dataset.part=k;cell.textContent=label+'：'+(k==='delta'&&x.delta===null?'不比较':monthDescription(x,value,k==='delta'));li.append(cell);
+   }
+   rows.append(li);
+  }
+  d.append(title,rows);return d;
+ }));
+ const flags=$('month-review-flags'),fmt=keys=>keys?.map(k=>SL.REASONS[k]||k).join('；')||'无';
+ flags.textContent=q.changes?'新增：'+fmt(q.changes.new)+'。仍记录：'+fmt(q.changes.continuing)+'。本次不再记录：'+fmt(q.changes.gone)+'。未再记录不等于证明解决。':
+  q.flags?'所选月记录：'+fmt(q.flags)+'。没有可用的原因对照。':'没有可核对的原因记录。';
+ details.replaceChildren();
+ for(const [key,action] of Object.entries(monthDoors))if(monthly.exact(action.month(),q.target)){
+  const b=document.createElement('button');b.type='button';b.dataset.monthSource=key;b.textContent='打开第 '+q.target+' 月'+action.label;b.onclick=()=>openMonthSource(key,q.target);details.append(b);
+ }
+ const row=monthly.laborSite(L.report(city.labor),city.civic.lots,q.target);
+ if(row){const b=document.createElement('button');b.type='button';b.id='month-locate-labor';b.textContent='定位仍存在的受影响住区 '+row.id;b.disabled=!!(pending||draft.length||batch||lensActive());
+  b.title=b.disabled?'先完成草图、审核或退出剖视':'地图显示现况；标出上方月份确有记录的仍存住区';b.onclick=()=>locateMonthLabor(q.target);details.append(b);}
+ $('month-review-source-note').textContent=!q.target?'不会补造记录，也不会重算。':details.children.length?
+  '只打开月份一致的账目；详细面板的其他内容及地图仍显示现况。':
+  '更早月份只保留这里的汇总，不拿最新的详细账替代。';
+}
+function showMonthReview(latest=false){
+ if(latest)monthChoice={to:0,from:0};
+ paintMonthReview();if(!monthDialog.open)monthDialog.showModal();$('month-review-to').focus({preventScroll:true});
+}
+$('month-review-open').onclick=()=>showMonthReview(true);
+$('system-month-review').onclick=()=>{$('systems-dialog').close();showMonthReview(true);};
+$('month-review-close').onclick=()=>monthDialog.close();
+$('month-review-to').onchange=e=>{monthChoice={to:Number(e.currentTarget.value),from:0};paintMonthReview();};
+$('month-review-from').onchange=e=>{monthChoice.from=Number(e.currentTarget.value);paintMonthReview();};
+$('month-map-return').onclick=returnToMonthReview;
+for(const a of Object.values(monthDoors)){
+ const target=$(a.id),back=target.querySelector('[data-month-return]');
+ back.onclick=()=>{monthHandoff=null;back.hidden=true;target.close();if(!modalOpen())showMonthReview();};
+ target.addEventListener('close',()=>{if(monthHandoff===a.id){monthHandoff=null;back.hidden=true;}});
+}
+
 const finder=$('tool-search');
+const pinPanel=$('build-pins'),pinEditor=$('build-pins-editor'),pinRow=$('build-pin-list');
+const pinN=(min,max)=>({min,max}),pinKeys=Object.keys;
+const pinSpecs={
+ road:{profile:pinKeys(N.profiles),oneway:'bool',bus:'bool',shape:['line','curve','switchback'],roadBearing:['free','diag','ortho'],startZ:pinN(-70,70),endZ:pinN(-70,70),snap:'bool'},
+ frontage:{zone:pinKeys(labels),density:['1','2','3'],depth:pinN(18,72),side:['both','left','right'],frontageMode:['route','waypoints','region','rezone']},
+ track:{trackMode:pinKeys(T.MODES).filter(k=>T.MODES[k].track),trackStart:pinN(0,50),trackEnd:pinN(0,50)},
+ utility:{utilityType:['water','power'],utilityShape:['straight','waypoints'],utilitySnap:'bool'},
+ parking:{parkingMode:['build'],parkingType:pinKeys(P.LOTS),parkingFee:pinN(0,12)},
+ active:{activeAction:['build'],activeType:pinKeys(A.TYPES),activeApproach:['stairs','ramp'],activeHeight:pinN(6,24)},
+ station:{stationType:pinKeys(T.FACILITIES)},service:{service:pinKeys(C.SERVICES)},gridLife:{gridAsset:pinKeys(GR.TYPES)},
+ district:{districtType:pinKeys(D.TYPES)},industry:{industryKind:pinKeys(X.MODULES)},schoolBuild:{schoolType:pinKeys(Q.TYPES),schoolFunding:pinN(0,100)},
+ careBuild:{careType:pinKeys(K.TYPES)},justiceBuild:{justiceType:pinKeys(J.TYPES)},social:{socialType:pinKeys(R.TYPES)},
+ earth:{earthMode:pinKeys(F.TOOLS),earthRadius:pinN(16,96),earthTarget:pinN(-30,160),earthAmount:pinN(1,26),earthSmooth:pinN(1,100)}
+};
+const pinTools=BuildPins.api(pinSpecs);
+let quickPins=[],pinReadError=false;
+const pinLabels={
+ road:['profile',N.profiles],frontage:['zone',labels],track:['trackMode',T.MODES],utility:['utilityType',{water:'供水管网',power:'输配电网'}],
+ parking:['parkingType',P.LOTS],active:['activeType',A.TYPES],station:['stationType',T.FACILITIES],service:['service',serviceNames],
+ gridLife:['gridAsset',GR.TYPES],district:['districtType',D.TYPES],industry:['industryKind',X.MODULES],schoolBuild:['schoolType',Q.TYPES],
+ careBuild:['careType',K.TYPES],justiceBuild:['justiceType',J.TYPES],social:['socialType',R.TYPES],earth:['earthMode',F.TOOLS]
+};
+function readBuildPins(){
+ try{quickPins=pinTools.read(localStorage);pinReadError=false;}catch{pinReadError=true;}
+}
+function pinSummary(p){
+ const [field,names]=pinLabels[p.tool],data=p.options,v=names[data[field]],name=typeof v==='string'?v:v?.name||v?.label||data[field];
+ const tail=p.tool==='road'?[{line:'直线',curve:'曲线',switchback:'多点道路'}[data.shape],data.oneway?'单行':'双向',
+  data.bus?'公交车道':'',data.startZ||data.endZ?data.startZ+'→'+data.endZ+' m':'']:
+  p.tool==='frontage'?[{1:'低密',2:'中密',3:'高密'}[data.density],data.frontageMode==='rezone'?'改划':data.depth+' m']:
+  p.tool==='utility'?[data.utilityShape==='waypoints'?'多点':'直线']:p.tool==='parking'?[data.parkingFee?'¥'+data.parkingFee+'／次':'免费停车']:[];
+ return [name,...tail].filter(Boolean).join(' · ');
+}
+function pinLock(p){
+ if(p.tool==='service'&&!serviceKeys().includes(p.options.service))return '此城市不提供这个设施种类。';
+ const old=opts;opts={...opts,...p.options};
+ try{
+  const points=p.tool==='road'?[{z:p.options.startZ},{z:p.options.endZ}]:[];
+  return featureFor(p.tool,{points}).map(k=>G.checkFeature(city.progression,k)).find(q=>!q.ok)?.reason||'';
+ }finally{opts=old;}
+}
+function pinNotice(message,bad=false,editor=false){
+ const el=$(editor?'build-pin-editor-status':'build-pin-status');
+ el.textContent=message;el.classList.toggle('bad',bad);
+}
+const pinErrors={unsupported:'请选择一种可固定的建设规格；查看、拆除或运营调整不会保存。',duplicate:'这个规格已经在快捷栏里。',full:'快捷栏最多 6 项；先移除一项。',missing:'该快捷方式已变化，请重新选择。',boundary:'已到快捷栏边缘。',changed:'另一页面改动了这项，已经刷新快捷栏；请重新选择。'};
+function changeBuildPin(op,editor=false){
+ let row;
+ try{row=pinTools.write(localStorage,op);readBuildPins();}
+ catch{pinReadError=true;pinNotice('快捷设置暂时无法保存，没有覆盖原记录。',true,editor);return null;}
+ paintQuickBuild();if(editor)paintBuildPinEditor();
+ if(!row.ok){pinNotice(pinErrors[row.reason]||'没有更改快捷栏。',true,editor);return null;}
+ return row;
+}
+function safeActivatePin(id){
+ readBuildPins();const p=quickPins.find(x=>x.id===id);
+ if(!p)return pinNotice(pinErrors.missing,true);
+ if(pending)return pinNotice('这笔蓝图正在审核。确认或取消后再切换，原蓝图未动。',true);
+ const same=tool===p.tool&&pinTools.capture(tool,opts)&&pinTools.signature(pinTools.capture(tool,opts))===pinTools.signature(p);
+ if(draft.length&&!same)return pinNotice('先完成或撤回当前绘制。原草图没有丢失。',true);
+ if(!requireFullRoadView())return pinNotice('先退出道路分层查看，再选择建设工具。',true);
+ const locked=withBuildCity(()=>pinLock(p));
+ if(locked)return pinNotice('当前不可用：'+locked,true);
+ if(!same){
+  finder.value='';updateToolFinder();opts={...opts,...p.options};
+  $('tools').querySelector('[data-tool="'+p.tool+'"]')?.click();
+  if(p.tool==='utility')setLayer(p.options.utilityType);
+  if(p.tool==='service')setLayer(p.options.service);
+  showTools();updatePreview();
+ }
+ const text='已选择 '+pinSummary(p)+(draft.length?' · 保留草图':' · 请点地图核对位置');
+ pinNotice(text);notify(text);canvas.focus({preventScroll:true});canvas.scrollIntoView({block:'nearest'});
+}
+function paintQuickBuild(){
+ if(scenarioRunner)return;
+ const current=pinTools.capture(tool,opts),save=$('build-pin-current');
+ save.disabled=!current||pinReadError;save.title=current?'只保存当前建设工具及其选项':'只有建设规格可固定';
+ $('build-pin-edit').disabled=!quickPins.length||pinReadError;
+ $('build-pin-counter').textContent=quickPins.length?' · '+quickPins.length+'／'+BuildPins.limit:'';
+ pinRow.replaceChildren(...quickPins.map((p,i)=>{
+  const b=document.createElement('button'),a=document.createElement('strong'),sub=document.createElement('small'),shortcut=document.createElement('kbd');
+  const tag=pinSummary(p),locked=withBuildCity(()=>pinLock(p));
+  b.type='button';b.dataset.pinId=p.id;b.dataset.locked=String(!!locked);b.dataset.slot=String(i+1);
+  a.textContent=p.name||tag;sub.textContent=locked?'未满足建设条件':p.name?tag:(toolNames[p.tool]||p.tool);
+  b.title=locked||tag;b.setAttribute('aria-label',String(i+1)+'：'+a.textContent+(locked?'，'+locked:''));
+  shortcut.textContent=i+1;shortcut.setAttribute('aria-hidden','true');b.append(shortcut,a,sub);
+  b.onclick=()=>safeActivatePin(p.id);return b;
+ }));
+}
+function paintBuildPinEditor(focusId){
+ const list=$('build-pin-editor-list');
+ list.replaceChildren(...quickPins.map((p,i)=>{
+  const item=document.createElement('li'),label=document.createElement('label'),input=document.createElement('input'),bar=document.createElement('div');
+  item.dataset.editPin=p.id;label.textContent=pinSummary(p);input.maxLength=32;input.value=p.name;input.placeholder='自定义名称（可留空）';label.append(input);bar.className='row';
+  const act=(text,kind,extra,disabled=false)=>{
+   const b=document.createElement('button');b.type='button';b.dataset.pinAction=kind;b.textContent=text;b.disabled=disabled;
+   b.onclick=()=>{const prevIndex=quickPins.findIndex(v=>v.id===p.id),row=changeBuildPin({action:kind,id:p.id,expect:{template:pinTools.signature(p),name:p.name},...extra()},true);if(!row)return;
+    pinNotice(kind==='remove'?'已移除快捷项。':kind==='move'?'已调整快捷顺序。':'已保存名称。',false,true);
+    const next=row.pins.find(x=>x.id===p.id)||row.pins[Math.min(prevIndex,row.pins.length-1)];
+    list.querySelector('[data-edit-pin="'+next?.id+'"] input')?.focus({preventScroll:true});
+   };return b;
+  };
+  bar.append(act('保存名称','rename',()=>({name:input.value})),act('上移','move',()=>({direction:-1}),i===0),
+   act('下移','move',()=>({direction:1}),i===quickPins.length-1),act('移除','remove',()=>({})));
+  input.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();bar.firstElementChild.click();}};
+  item.append(label,bar);return item;
+ }));
+ if(focusId)list.querySelector('[data-edit-pin="'+focusId+'"] input')?.focus({preventScroll:true});
+}
+if(!scenarioRunner){
+ readBuildPins();if(quickPins.length)pinPanel.open=true;
+ if(pinReadError)pinNotice('无法读取本浏览器的快捷栏；没有覆盖原记录。',true);
+ $('build-pin-current').onclick=()=>{
+  const p=pinTools.capture(tool,opts);if(!p)return pinNotice(pinErrors.unsupported,true);
+  const row=changeBuildPin({action:'add',...p});
+  if(row){pinNotice('已固定 '+pinSummary(p)+'。只保存规格，不会施工。');pinRow.querySelector('[data-pin-id="'+row.id+'"]')?.focus({preventScroll:true});}
+ };
+ $('build-pin-edit').onclick=()=>{readBuildPins();paintBuildPinEditor();pinNotice('',false,true);pinEditor.showModal();$('build-pin-editor-list').querySelector('input')?.focus();};
+ $('build-pin-editor-close').onclick=()=>pinEditor.close();
+ pinEditor.addEventListener('close',()=>{paintQuickBuild();($('build-pin-edit').disabled?$('build-pin-current'):$('build-pin-edit')).focus({preventScroll:true});});
+ pinPanel.addEventListener('keydown',e=>{
+  if(!e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&/^[1-6]$/.test(e.key)&&!e.target.matches('input,textarea,select')){
+   const b=pinRow.querySelector('[data-slot="'+e.key+'"]');if(b){e.preventDefault();b.click();}
+  }
+ });
+ window.addEventListener('storage',e=>{if(e.key===BuildPins.key||e.key===null){readBuildPins();paintQuickBuild();}});
+}
+
 function updateToolFinder(){
  const tokens=finder.value.trim().toLowerCase().split(/\s+/).filter(Boolean);let found=0;
  for(const g of document.querySelectorAll('.tool-group')){
@@ -4918,7 +7852,8 @@ for(const dlg of document.querySelectorAll('dialog')){
 }
 showTools();refresh();if(!scenarioRunner&&(scenePrefs.enabled||parameters.get('view')==='3d'))switchScene(true,{persist:false});updateRawExport();if(recoveryRaw!==null)reportSaveProblem(recoveryHint);if(!scenarioRunner)window.requestAnimationFrame(scene);
  if(new URLSearchParams(location.search).get('menu')==='saves')$('file-dialog').showModal();
-window.Blueprint={serviceLineActivity:id=>serviceOps?.lineActivity(id),operationsCheck:operationsChecklist,editHistory:()=>CH.report(constructionHistory),drawing:()=>({tool,draft:draft.length,draftPoints:draft.map(p=>({x:p.x,y:p.y,z:p.z})),batch:batch?.items.length||0}),grid:()=>GR.report(city.grid),gridPlan:()=>gridPlan,publicNetwork:()=>({edges:(effective||city.network).edges.map(e=>({id:e.id,speed:e.speed,capacity:N.capacity(e)}))}),publicWorks:()=>PW.report(city.publicWorks),mobility:()=>structuredClone(city.workMobility),systems:()=>SL.report(city.systemLedger),lastStudy:()=>structuredClone(lastStudy),campus:()=>CL.report(city.campus),parks:()=>PL.report(city.parks),parkForecast:()=>parksView,careers:()=>CR.report(city.careers),careerProduction:()=>structuredClone(city.careerProduction),wellbeing:()=>WB.report(city.wellbeing),wellbeingApplied:()=>structuredClone(city.wellbeingApplied),cargo:()=>H.report(city.cargo),cargoGateways:()=>structuredClone(cargoGateways),credit:()=>V.report(city.credit),market:()=>W.report(city.market),balance:()=>B.report(city.balance),sceneStats:()=>renderer3d?.stats(),sceneMode:()=>mode3d?'3d':'2d',sceneCamera:()=>mode3d?{...renderer3d.camera}:{...camera},sceneProject:activeProject,sceneRaycast:p=>mode3d?renderer3d.raycast(p):view.screenToWorld(p,camera),progress:()=>G.report(city.progression,progressPoints()),social:()=>socialReport,industry:()=>industryReport,terrain:()=>({revision:city.terrain.revision,statistics:city.terrain.statistics}),ground:(x,y)=>F.height(city.terrain,landSurface,{x,y}),serviceOps:()=>serviceOps?.report(),labor:()=>L.report(city.labor),care:()=>K.report(city.care,city,careOpts()),justice:()=>J.report(city.justice,city,{network:effective||city.network,water:N.water}),education:()=>Q.report(city.education),events:()=>I.report(city.civicEvents),active:()=>activeResult,commute:()=>commuteModel?.stats(),batch:()=>batch&&({count:batch.items.length,cash:batch.world.network.cash}),preview:()=>preview,world:()=>city, metrics:()=>metrics,traffic:()=>trafficStats,view,camera:()=>({...camera}),setLayer,save,plan:()=>pending&&{title:pending.title,cost:pending.cash},forecast:()=>({...forecast}),incident:()=>incident,trafficSim:()=>micro?.stats(),map:()=>mapId,utility:()=>utilityMetrics,transit:()=>transitMetrics,districts:()=>districtMetrics,economy:()=>econ,agents:()=>getAgents(clock),coverage:()=>coverageGrid};
+window.Blueprint={graphics:()=>({preset:picture,...(picture==='adaptive'?graphicsPacer.stats(adaptiveDraw):activeDraw()),pixels:mode3d?renderer3d.dpr:view.dpr}),serviceLineActivity:id=>serviceOps?.lineActivity(id),operationsCheck:operationsChecklist,editHistory:()=>CH.report(constructionHistory),drawing:()=>({tool,draft:draft.length,draftPoints:draft.map(p=>({x:p.x,y:p.y,z:p.z})),batch:batch?.items.length||0}),grid:()=>GR.report(city.grid),gridPlan:()=>gridPlan,publicNetwork:()=>({edges:(effective||city.network).edges.map(e=>({id:e.id,speed:e.speed,capacity:N.capacity(e)}))}),publicWorks:()=>PW.report(city.publicWorks),mobility:()=>structuredClone(city.workMobility),systems:()=>SL.report(city.systemLedger),lastStudy:()=>structuredClone(lastStudy),campus:()=>CL.report(city.campus),parks:()=>PL.report(city.parks),parkForecast:()=>parksView,careers:()=>CR.report(city.careers),careerProduction:()=>structuredClone(city.careerProduction),wellbeing:()=>WB.report(city.wellbeing),wellbeingApplied:()=>structuredClone(city.wellbeingApplied),cargo:()=>H.report(city.cargo),cargoGateways:()=>structuredClone(cargoGateways),credit:()=>V.report(city.credit),market:()=>W.report(city.market),balance:()=>B.report(city.balance),sceneStats:()=>renderer3d?.stats(),sceneMode:()=>mode3d?'3d':'2d',sceneCamera:()=>mode3d?{...renderer3d.camera}:{...camera},sceneProject:activeProject,sceneRaycast:p=>mode3d?renderer3d.raycast(p):view.screenToWorld(p,camera),progress:()=>G.report(city.progression,progressPoints()),social:()=>socialReport,industry:()=>industryReport,terrain:()=>({revision:city.terrain.revision,statistics:city.terrain.statistics}),ground:(x,y)=>F.height(city.terrain,landSurface,{x,y}),serviceOps:()=>serviceOps?.report(),labor:()=>L.report(city.labor),care:()=>K.report(city.care,city,careOpts()),justice:()=>J.report(city.justice,city,{network:effective||city.network,water:N.water}),education:()=>Q.report(city.education),events:()=>I.report(city.civicEvents),active:()=>activeResult,commute:()=>commuteModel?.stats(),batch:()=>batch&&({count:batch.items.length,cash:batch.world.network.cash}),preview:()=>preview,world:()=>city, metrics:()=>metrics,traffic:()=>trafficStats,view,camera:()=>({...camera}),setLayer,save,plan:()=>pending&&{title:pending.title,cost:pending.cash},forecast:()=>({...forecast}),incident:()=>incident,trafficSim:()=>micro?.stats(),map:()=>mapId,utility:()=>utilityMetrics,transit:()=>transitMetrics,districts:()=>districtMetrics,economy:()=>econ,agents:()=>getAgents(clock),coverage:()=>coverageGrid};
+if(parameters.get('qa')==='runway')window.Blueprint.lastRunway=()=>structuredClone(runwayResult);
 if(parameters.get('qa')==='commute'){
  window.Blueprint.commuteFastForward=advanceCommuteObservation;
  window.Blueprint.commuteLatest=()=>commuteLast.at(-1);
