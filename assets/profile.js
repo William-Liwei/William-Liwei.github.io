@@ -22,13 +22,25 @@
   }
   var navLinks = $$('.section-links a');
   if (navLinks.length && 'IntersectionObserver' in window) {
+    var sections = navLinks.map(function (link) { return document.getElementById(link.hash.slice(1)); }).filter(Boolean);
+    function highlight(id) {
+      navLinks.forEach(function (link) {
+        if (link.hash === '#' + id) link.setAttribute('aria-current', 'location');
+        else link.removeAttribute('aria-current');
+      });
+    }
+    if (sections.length) highlight(sections[0].id);
     var observer = new IntersectionObserver(function (entries) {
       entries.forEach(function (entry) {
-        if (!entry.isIntersecting) return;
-        navLinks.forEach(function (link) { if(link.hash === '#' + entry.target.id) link.setAttribute('aria-current','location'); else link.removeAttribute('aria-current'); });
+        if (entry.isIntersecting) highlight(entry.target.id);
       });
     }, {rootMargin:'-15% 0px -60% 0px'});
-    navLinks.forEach(function(link) { var section = document.getElementById(link.hash.slice(1)); if(section) observer.observe(section); });
+    sections.forEach(function (section) { observer.observe(section); });
+    window.addEventListener('scroll', function () {
+      if (!sections.length) return;
+      if (window.scrollY < 40) highlight(sections[0].id);
+      else if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 24) highlight(sections[sections.length - 1].id);
+    }, {passive: true});
   }
   $$('.copy-bib').forEach(function (btn) {
     btn.hidden = false;
