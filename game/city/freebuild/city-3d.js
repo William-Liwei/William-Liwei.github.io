@@ -658,6 +658,7 @@ class City3D{
      }
     }
    }
+   if(g.front?.length===2){const [a,b]=g.front;outline([a,b],'#fff1ad',2.7);const z=lift(b,.8);cylinder(m,b.x,b.y,2.4,z,z+3.1,color('#fff2b8'),undefined,9,.15);}
    if(points.length===1){const p=points[0],z=lift(p,.6);cylinder(m,p.x,p.y,2.0,z,z+4.8,color(c),undefined,9,.12);}
   }
   if(opt.overlay==='works'){

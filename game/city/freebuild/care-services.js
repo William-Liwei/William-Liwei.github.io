@@ -1,8 +1,8 @@
 /* Fictional shared city operations, not real-world emergency or medical guidance. */
 (function(root,factory){
- const api=factory(typeof module==='object'?require('./network.js'):root.Network,typeof module==='object'?require('./active-travel.js'):root.ActiveTravel,typeof module==='object'?require('./civic-incidents.js'):root.CivicIncidents);
+ const api=factory(typeof module==='object'?require('./network.js'):root.Network,typeof module==='object'?require('./active-travel.js'):root.ActiveTravel,typeof module==='object'?require('./civic-incidents.js'):root.CivicIncidents,typeof module==='object'?require('./building-placement.js'):root.BuildingPlacement);
  if(typeof module==='object')module.exports=api;else root.CareServices=api;
-})(globalThis,function(N,A,I){
+})(globalThis,function(N,A,I,BP){
 'use strict';
 const TYPES={
  fire:{name:'消防救援站',icon:'消',color:'#ff9069',cost:14600,monthly:790,capacity:4,width:25,depth:19,stock:6,restock:2,minReady:3},
@@ -40,7 +40,7 @@ function create(seed='city-care'){
 function site(v){
  if(!valid(v)||!own(TYPES,v.type)||!sid(id(v.id)))return null;
  const spec=TYPES[v.type];
- return {id:id(v.id),type:v.type,x:v.x,y:v.y,funding:funding(v.funding),stock:spec.stock?int(v.stock,spec.stock,0,spec.stock):0};
+ return {id:id(v.id),type:v.type,x:v.x,y:v.y,...BP.field(v.angle),funding:funding(v.funding),stock:spec.stock?int(v.stock,spec.stock,0,spec.stock):0};
 }
 function referral(v){
  if(!valid(v)||!iid(id(v.id))||!id(v.lotId)||!id(v.provider))return null;
@@ -252,22 +252,21 @@ function plan(state,city,data={},opts={}){
  if(state.sites.length>=LIMIT.sites)return fail('城市服务设施数量已达上限');
  const spec=TYPES[data.type],p={x:data.x,y:data.y,z:0},water=waterOf(opts),net=networkOf(city,opts);
  const land=opts.land||opts.isLand||opts.isBuildable||((q)=>q.x>=2&&q.x<=1198&&q.y>=2&&q.y<=798&&!water(q));
- const footprint=[p,...[-1,1].flatMap(x=>[-1,1].map(y=>({x:p.x+spec.width*x/2,y:p.y+spec.depth*y/2,z:0})))];
+ const footprint=[p,...BP.corners({...p,angle:data.angle},spec.width,spec.depth)];
  if(footprint.some(q=>!land(q)))return fail('整个设施必须位于可建设的陆地上');
  const occupied=opts.occupied||[...list(city.civic?.services),...list(city.civic?.lots),...list(city.education?.sites),...list(city.justice?.sites),...list(city.parking?.lots),...list(city.transit?.stations)];
- const overlap=(f,w,h)=>valid(f)&&Math.abs(f.x-p.x)<(w+spec.width)/2+2&&Math.abs(f.y-p.y)<(h+spec.depth)/2+2;
+ const overlap=(f,w,h)=>valid(f)&&BP.overlaps({...p,width:spec.width,depth:spec.depth,angle:data.angle},{...f,width:w,depth:h},2);
  if(state.sites.some(f=>overlap(f,TYPES[f.type].width,TYPES[f.type].depth))||occupied.some(f=>f&&overlap(f,num(f.width,num(f.w,18)),num(f.depth,num(f.h,16)))))return fail('选址与已有地块或公共设施重叠');
  const access=roadAccess(net,water).access(p);
  if(access){
-  const d=access.d,w=d?(Math.abs(access.hit.x-p.x)*spec.width+Math.abs(access.hit.y-p.y)*spec.depth)/(2*d):Infinity;
-  if(d<w+N.crossSection(access.e).width/2+1)return fail('设施占地不能压住地面道路');
+  if(!BP.setback({...p,angle:data.angle},spec.width,spec.depth,access.hit,N.crossSection(access.e).width/2))return fail('设施占地不能压住地面道路');
  }
  if(data.type==='community'){
   const join=A.snap(opts.activeTravel||city.activeTravel||A.create(),net,p,{mode:'walk',radius:44,ground:true});
   if(!join||!dryConnector(p,join,water))return fail('社区中心需要干燥且连续的步行入口');
  }else if(!access)return fail('消防、诊所和医院须靠近有地面接入口的普通道路');
  if(num(opts.cash,num(city.network?.cash,Infinity))<spec.cost)return {ok:false,reason:'市库不足',cost:spec.cost};
- const chosen={type:data.type,x:p.x,y:p.y,funding:funding(data.funding),stock:spec.stock||0};
+ const chosen={type:data.type,x:p.x,y:p.y,...BP.field(data.angle),funding:funding(data.funding),stock:spec.stock||0};
  return {ok:true,cost:spec.cost,site:chosen,monthly:monthly(chosen),capacity:Math.floor(spec.capacity*chosen.funding/100)};
 }
 function add(state,draft){

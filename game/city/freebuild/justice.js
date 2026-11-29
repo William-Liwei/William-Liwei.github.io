@@ -1,8 +1,8 @@
 /* Fictional city justice logistics. Cases and outcomes are abstract game tokens. */
 (function(root,factory){
- const api=factory(typeof module==='object'?require('./network.js'):root.Network);
+ const api=factory(typeof module==='object'?require('./network.js'):root.Network,typeof module==='object'?require('./building-placement.js'):root.BuildingPlacement);
  if(typeof module==='object')module.exports=api;else root.Justice=api;
-})(globalThis,function(N){
+})(globalThis,function(N,BP){
 'use strict';
 const TYPES={
  police:{name:'警察局',icon:'警',color:'#a3bdf6',cost:14800,monthly:780,capacity:5,width:22,depth:17},
@@ -39,7 +39,7 @@ function create(seed='city-justice'){
 }
 function site(v){
  if(!valid(v)||!own(TYPES,v.type)||!jid(id(v.id)))return null;
- return {id:id(v.id),type:v.type,x:v.x,y:v.y,funding:funding(v.funding)};
+ return {id:id(v.id),type:v.type,x:v.x,y:v.y,funding:funding(v.funding),...BP.field(v.angle)};
 }
 function pending(v){
  if(!valid(v)||!iid(id(v.id))||!STAGES.includes(v.stage))return null;
@@ -177,19 +177,18 @@ function plan(state,city,data={},opts={}){
  const spec=TYPES[data.type],p={x:data.x,y:data.y,z:0};
  const water=typeof opts.water==='function'?opts.water:N.water;
  const land=opts.land||opts.isLand||opts.isBuildable||((q)=>q.x>=2&&q.x<=1198&&q.y>=2&&q.y<=798&&!water(q));
- const footprint=[p,...[-1,1].flatMap(x=>[-1,1].map(y=>({x:p.x+spec.width*x/2,y:p.y+spec.depth*y/2,z:0})))];
+ const footprint=[p,...BP.corners({...p,angle:data.angle},spec.width,spec.depth)];
  if(footprint.some(q=>!land(q)))return fail('整个设施必须位于可建设的陆地上');
  const dims=f=>state.sites.includes(f)?TYPES[f.type]:{width:num(f.width,num(f.w,18)),depth:num(f.depth,num(f.h,16))};
- const overlap=f=>valid(f)&&Math.abs(f.x-p.x)<(dims(f).width+spec.width)/2+2&&Math.abs(f.y-p.y)<(dims(f).depth+spec.depth)/2+2;
+ const overlap=f=>valid(f)&&BP.overlaps({...p,width:spec.width,depth:spec.depth,angle:data.angle},{...f,...dims(f)},2);
  const occupied=opts.occupied||[...(city.civic?.services||[]),...(city.civic?.lots||[]),...(city.education?.sites||[]),...(city.parking?.lots||[]),...(city.transit?.stations||[])];
  if([...state.sites,...occupied].some(overlap))return fail('选址与已有地块或公共设施重叠');
  const net=networkOf(city,opts),access=roadAccess(net,water).access(p);
  if(!access)return fail('设施需要在地面普通道路旁接入');
  const roadWidth=N.crossSection(access.e).width/2;
- const d=access.d,w=d?(Math.abs(access.hit.x-p.x)*spec.width+Math.abs(access.hit.y-p.y)*spec.depth)/(2*d):Infinity;
- if(d<w+roadWidth+1)return fail('设施占地不能压住地面道路');
+ if(!BP.setback({...p,angle:data.angle},spec.width,spec.depth,access.hit,roadWidth))return fail('设施占地不能压住地面道路');
  if(num(opts.cash,num(city.network?.cash,Infinity))<spec.cost)return {ok:false,reason:'市库不足',cost:spec.cost};
- const chosen={type:data.type,x:p.x,y:p.y,funding:funding(data.funding)};
+ const chosen={type:data.type,x:p.x,y:p.y,...BP.field(data.angle),funding:funding(data.funding)};
  return {ok:true,cost:spec.cost,site:chosen,monthly:fixedCost(chosen),capacity:Math.floor(spec.capacity*chosen.funding/100)};
 }
 function add(state,draft){

@@ -325,7 +325,7 @@
     if(found.distance<opt.roadSetback)return bad('设施不能与道路重叠。');
     if(state.services.some(q=>dist(p,q)<opt.lotPitch*.75)||state.lots.some(q=>dist(p,q)<opt.lotPitch*.54))return bad('这个位置已被占用。');
     if(state.services.length>=120)return bad('设施达到上限。');
-    const id=next(state,'s'),service={id,type:data.type,x:p.x,y:p.y};
+    const id=next(state,'s'),service={id,type:data.type,x:p.x,y:p.y,...(Number.isFinite(data.angle)?{angle:data.angle}:{})};
     state.services.push(service);
     return {ok:true,id,service,cost:SERVICES[data.type].cost};
   }

@@ -1,5 +1,5 @@
 /* Parking geometry and persistence are shared by the city and traffic workshop. */
-(function(root,factory){const api=factory(typeof module==='object'?require('./network.js'):root.Network);if(typeof module==='object')module.exports=api;else root.Parking=api;})(globalThis,function(Net){
+(function(root,factory){const api=factory(typeof module==='object'?require('./network.js'):root.Network,typeof module==='object'?require('./building-placement.js'):root.BuildingPlacement);if(typeof module==='object')module.exports=api;else root.Parking=api;})(globalThis,function(Net,BP){
 'use strict';
 const LOTS={
  small:{label:'社区停车场',slots:14,w:20,h:14,cost:4200,monthly:58,dwell:42},
@@ -25,7 +25,7 @@ function normalize(stored){
   if(lot.x<0||lot.x>1200||lot.y<0||lot.y>800)continue;
   seen.add(lot.id);state.next=Math.max(state.next,+lot.id.slice(1)+1);
   const share=reservedShare(lot.transferShare);
-  state.lots.push({id:lot.id,type:lot.type,x:lot.x,y:lot.y,fee:validFee(lot.fee),...(share===null?{}:{transferShare:share})});
+  state.lots.push({id:lot.id,type:lot.type,x:lot.x,y:lot.y,fee:validFee(lot.fee),...BP.field(lot.angle),...(share===null?{}:{transferShare:share})});
  }
  if(Number.isSafeInteger(stored.next)&&stored.next>0&&stored.next<1e10)state.next=Math.max(state.next,stored.next);
  return state;
@@ -43,14 +43,13 @@ function validate(state,net,p,type,isLand,occupied=[]){
  const spec=lotType(type);
  if(!spec)return {ok:false,reason:'请选择停车设施'};
  if(!Number.isFinite(p.x)||!Number.isFinite(p.y))return {ok:false,reason:'无有效位置'};
- for(const sx of [-.5,0,.5])for(const sy of [-.5,0,.5]){
-  if(!isLand({x:p.x+spec.w*sx,y:p.y+spec.h*sy,z:0}))return {ok:false,reason:'停车场的整个占地必须在陆地内'};
- }
+ const footprint=BP.corners(p,spec.w,spec.h);
+ const middle=footprint.map((q,i)=>{const n=footprint[(i+1)%4];return {x:(q.x+n.x)/2,y:(q.y+n.y)/2,z:0};});
+ if([p,...footprint,...middle].some(q=>!isLand(q)))return {ok:false,reason:'停车场的整个占地必须在陆地内'};
  const a=access(net,p);
  if(!a)return {ok:false,reason:'停车入口需距普通地面道路不超过 34 米（不能只连高速或匝道）'};
- const footprint=a.dist>0?(spec.w*Math.abs(p.x-a.near.x)+spec.h*Math.abs(p.y-a.near.y))/(2*a.dist):0;
- if(a.dist<=footprint+a.half+1.5)return {ok:false,reason:'占地与路面重叠，把停车场移到路边'};
- const overlaps=(q,x,y)=>Math.abs(q.x-p.x)<(x+spec.w)/2+2&&Math.abs(q.y-p.y)<(y+spec.h)/2+2;
+ if(!BP.setback(p,spec.w,spec.h,a.near,a.half,1.5))return {ok:false,reason:'占地与路面重叠，把停车场移到路边'};
+ const overlaps=(q,x,y)=>BP.overlaps({...p,width:spec.w,depth:spec.h},{...q,width:x,depth:y},2);
  if(state.lots.some(l=>overlaps(l,LOTS[l.type].w,LOTS[l.type].h))||occupied.some(l=>overlaps(l,l.w||11,l.h||11)))return {ok:false,reason:'停车占地与已有设施重叠'};
  if(state.lots.length>=150)return {ok:false,reason:'此城市的停车设施已达上限'};
  return {ok:true,access:a,spec};

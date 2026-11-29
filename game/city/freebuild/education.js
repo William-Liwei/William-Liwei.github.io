@@ -1,8 +1,8 @@
 /* Bounded resident cohorts and seats for City Blueprint. */
 (function(root,factory){
- const api=factory(typeof module==='object'?require('./network.js'):root.Network,typeof module==='object'?require('./active-travel.js'):root.ActiveTravel);
+ const api=factory(typeof module==='object'?require('./network.js'):root.Network,typeof module==='object'?require('./active-travel.js'):root.ActiveTravel,typeof module==='object'?require('./building-placement.js'):root.BuildingPlacement);
  if(typeof module==='object')module.exports=api;else root.Education=api;
-})(globalThis,function(N,A){
+})(globalThis,function(N,A,BP){
 'use strict';
 const TYPES={
  primary:{name:'小学',icon:'小',color:'#f2ce86',capacity:32,range:290,duration:6,cost:10500,monthly:540,width:22,depth:17},
@@ -40,7 +40,7 @@ function create(seed='city-school'){
 function site(raw){
  const p=pt(raw);
  if(!isGood(p)||!has(TYPES,raw.type)||!/^Edu[1-9][0-9]{0,7}$/.test(id(raw.id)))return null;
- return {id:id(raw.id),type:raw.type,x:p.x,y:p.y,funding:funding(raw.funding)};
+ return {id:id(raw.id),type:raw.type,x:p.x,y:p.y,funding:funding(raw.funding),...BP.field(raw.angle)};
 }
 function group(raw){
  if(!raw||!['adult',...keys].includes(raw.stage)||!grades.includes(raw.grade))return null;
@@ -140,10 +140,7 @@ function plan(state,city,data={},opts={}){
  if(state.sites.length>=MAX_SITES)return fail('学校数量已达上限');
  const water=typeof opts.water==='function'?opts.water:N.water;
  const land=opts.land||opts.isLand||opts.isBuildable||((q)=>q.x>=2&&q.x<=1198&&q.y>=2&&q.y<=798&&!water(q));
- const footprint=[
-  p,{x:p.x-spec.width/2,y:p.y-spec.depth/2},{x:p.x+spec.width/2,y:p.y-spec.depth/2},
-  {x:p.x-spec.width/2,y:p.y+spec.depth/2},{x:p.x+spec.width/2,y:p.y+spec.depth/2}
- ];
+ const footprint=[p,...BP.corners({...p,angle:data.angle},spec.width,spec.depth)];
  if(footprint.some(q=>!land({...q,z:0})))return fail('整个校园占地必须在可用陆地上');
  const net=opts.network||city.network||{edges:[],nodes:[]},active=opts.activeTravel||city.activeTravel||A.create();
  const access=A.snap(active,net,p,{mode:'walk',radius:44,ground:true});
@@ -151,17 +148,15 @@ function plan(state,city,data={},opts={}){
  const road=N.snap({nodes:[],edges:net.edges.filter(e=>e.kind==='road')},p,24,true);
  if(road){
   const e=net.edges.find(x=>x.id===road.edge);
-  const d=N.dist(road,p);
-  const w=d?(Math.abs(road.x-p.x)*spec.width+Math.abs(road.y-p.y)*spec.depth)/(2*d):Infinity;
-  if(d<w+N.crossSection(e).width/2+1)return fail('校园占地不能压住地面道路');
+  if(!BP.setback({...p,angle:data.angle},spec.width,spec.depth,road,N.crossSection(e).width/2))return fail('校园占地不能压住地面道路');
  }
  const block=opts.occupied||[...(city.civic?.lots||[]),...(city.civic?.services||[]),...(city.transit?.stations||[]),...(city.parking?.lots||[])];
- const overlap=(q,w,h)=>Math.abs(q.x-p.x)<(spec.width+w)/2+2&&Math.abs(q.y-p.y)<(spec.depth+h)/2+2;
+ const overlap=(q,w,h)=>BP.overlaps({...p,width:spec.width,depth:spec.depth,angle:data.angle},{...q,width:w,depth:h},2);
  if(state.sites.some(v=>overlap(v,TYPES[v.type].width,TYPES[v.type].depth))||
  block.some(v=>pt(v)&&overlap(v,num(v.width,num(v.w,11)),num(v.depth,num(v.h,11)))))return fail('占地与既有地块或设施重叠');
  const cash=num(opts.cash,num(city.network?.cash,Infinity));
  if(spec.cost>cash)return {ok:false,reason:'市库不足',cost:spec.cost};
- const chosen={id:'Edu'+state.next,type,x:p.x,y:p.y,funding:funding(data.funding)};
+ const chosen={id:'Edu'+state.next,type,x:p.x,y:p.y,funding:funding(data.funding),...BP.field(data.angle)};
  return {ok:true,site:chosen,cost:spec.cost,monthly:monthly(chosen),capacity:Math.floor(spec.capacity*chosen.funding/100)};
 }
 function add(state,city,data,opts){

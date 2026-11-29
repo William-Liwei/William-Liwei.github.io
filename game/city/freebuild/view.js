@@ -568,7 +568,8 @@
       if(overlay==='services')circle(c,x,y,+s.radius||65,col+'22',col+'87',1.1);
       let badgeY=y,badgeX=x;
       if(model){
-        const pt=(u,v,z=0)=>({x:x+u-z*.30,y:y+v-z*.65});
+        const a=s.angle||0,ca=Math.cos(a),sa=Math.sin(a);
+        const pt=(u,v,z=0)=>({x:x+u*ca-v*sa-z*.30,y:y+u*sa+v*ca-z*.65});
         const deck=(a,b,e,f,h)=>[pt(a,b,h),pt(e,b,h),pt(e,f,h),pt(a,f,h)];
         const block=(a,b,e,f,h,roof=col,wall='#cfceba',dark='#a6aa9b',base=0)=>{
           const g=deck(a,b,e,f,base), t=deck(a,b,e,f,h);
@@ -1127,6 +1128,7 @@
         const spec=globalThis.Parking?.LOTS?.[lot.type];if(!spec)continue;
         const {x,y}=lot,r=parking[lot.id],full=r&&r.occupied>=r.capacity,col=!r?'#617081':full?'#b66a71':'#4782a7';
         const w=spec.w/2,h=spec.h/2,sel=selected.parking===lot.id;
+        c.save();c.translate(x,y);c.rotate(lot.angle||0);c.translate(-x,-y);
         shape(c,[{x:x-w,y:y-h},{x:x+w,y:y-h},{x:x+w,y:y+h},{x:x-w,y:y+h}],col,sel?'#fff2b8':'#c3e1ec',sel?1.8:.8);
         if(lot.type==='garage'){
           shape(c,[{x:x-w,y:y-h-6},{x:x+w,y:y-h-6},{x:x+w,y:y-h},{x:x-w,y:y-h}],'#7493a7');
@@ -1135,11 +1137,10 @@
         if(lot.type==='underground'){
           shape(c,[{x:x-w+1,y:y-h+1},{x:x+w-1,y:y-h+1},{x:x+w-3,y:y+h-1},{x:x-w+3,y:y+h-1}],'#283449','#abc4dc',.65);
           for(let i=0;i<3;i++)line(c,[{x:x-w+3+i*.6,y:y+h-2-i*1.3},{x:x+w-3-i*.6,y:y+h-2-i*1.3}],'#789bb9',.55);
-          label(c,'P↓',x,y-1,8.5,'#f4f8ff',850);
         }else{
           for(let v=-w+2;v<=w-1;v+=4)line(c,[{x:x+v,y:y-h+1},{x:x+v,y:y-h+4}],'#e1edf2',.6);
-          label(c,'P',x,y+1,8.8,'#f4f8f8',850);
         }
+        c.restore();label(c,lot.type==='underground'?'P↓':'P',x,y+1,8.8,'#f4f8f8',850);
         if(drawParking||sel)label(c,r?r.occupied+'/'+r.capacity:'未接通',x,y+h+6,7.9,'#253d4e',800);
       }
       if(overlay==='parking'&&camera.zoom>=.65){
@@ -1299,6 +1300,7 @@
         for(const [i,point] of array(preview.marks).entries()){
           const p=p3(point);circle(c,p.x,p.y,6.4,col,accent,1.2);label(c,String(i+1),p.x,p.y,5.4,accent,850);
         }
+        if(preview.front?.length===2){const [a,b]=preview.front.map(p3);line(c,[a,b],'#172e34',4);line(c,[a,b],'#fff1ad',2);arrow(c,b,Math.atan2(b.y-a.y,b.x-a.x),'#fff1ad',4.6);}
         if(preview.snapped){const p=proposed.at(-1);circle(c,p.x,p.y,7.4,null,accent,1.3);}
         for(const marker of array(preview.impactMarks)){const p=p3(marker);circle(c,p.x,p.y,5.4,'#883445','#ffe1d8',1.2);label(c,'!',p.x,p.y,7,'#fff5df',850);}
         for(const marker of array(preview.gainMarks)){const p=p3(marker);circle(c,p.x,p.y,5.4,'#176751','#b7fae5',1.2);label(c,'+',p.x,p.y,7,'#f2fff8',850);}
