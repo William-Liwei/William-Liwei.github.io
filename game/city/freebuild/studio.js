@@ -312,7 +312,7 @@ const aidDialog=$('housing-aid-dialog'),aidCap=$('housing-aid-cap');
   const k=$('housing-aid-lot').value;if(!city.civic.lots.some(l=>l.id===k&&l.type==='residential'))return;
   aidDialog.close();setLayer('wellbeing');selectWellbeingLot(k);
  };
- $('wellbeing-show').onclick=()=>setLayer('wellbeing');
+ $('wellbeing-show').onclick=()=>{showObserve('layers');setLayer('wellbeing');};
 $('wellbeing-sort').onchange=renderWellbeing;
 $('wellbeing-lot').onchange=renderWellbeingDetail;
 $('wellbeing-map-score').onchange=()=>{wellMarkerCache=null;lastSignature='';setLayer('wellbeing');};
@@ -405,14 +405,23 @@ function districtOpts(net=effective||city.network){const stations=city.transit.s
 let turnNode=null,turnEnter=null,movingService=null;
 function showTools(){const v=withBuildCity(()=>showToolsWork());placementOptions();renderEditActions();paintQuickBuild();return v;}
 function showToolsWork(){
- $('tools').querySelectorAll('button').forEach(b=>{b.classList.toggle('active',b.dataset.tool===tool);b.setAttribute('aria-pressed',b.dataset.tool===tool);});
+ $('tools').querySelectorAll('[data-tool]').forEach(b=>{b.classList.toggle('active',b.dataset.tool===tool);b.setAttribute('aria-pressed',b.dataset.tool===tool);});
+ const chosen=$('tools').querySelector('[data-tool].active');
+ $('tool-current-name').textContent=chosen?.textContent.trim()||toolNames[tool]||'设施调整';
  let s='';
  if(['road','upgrade'].includes(tool)){
   const profile=N.profiles[opts.profile],dedicated=N.crossSection({...profile,oneway:opts.oneway||profile.oneway,bus:true}).busOffsets.length;
   if(!dedicated)opts.bus=false;
   s=htmlSel('profile','道路断面',Object.fromEntries(Object.entries(N.profiles).map(([k,v])=>[k,v.name])))+checkbox('oneway','单向通行：起点 → 终点')+(tool==='upgrade'&&opts.oneway?checkbox('flip','单行方向反转'):'' )+(dedicated?checkbox('bus','预留 '+dedicated+' 条公交专用车道'):'<p class="help">公交专用道需在同一方向保留普通车道；可改用单向或更宽的普通道路。</p>');
  }
- if(tool==='road')s+=htmlSel('shape','铺设方式',{line:'任意角度直线',curve:'自由曲线（控制点）',switchback:'多点山路（分段标高）'})+(opts.shape==='line'?htmlSel('roadBearing','直线方向',{free:'任意角度',diag:'每 45° 对齐',ortho:'每 90° 对齐'}):'')+'<div class="row">'+value('startZ','起点高程 m',-70,70)+value('endZ',opts.shape==='switchback'?'下一个点高程 m':'终点高程 m',-70,70)+'</div>'+checkbox('snap','吸附到同层路口／路段')+'<div class="row"><button id="ground">地面</button><button id="bridge">桥 +18 m</button><button id="tunnel">隧道 −16 m</button><button id="grade">上坡 0→18</button></div>';
+ if(tool==='road'){
+  const advanced=$('road-advanced')?.open?' open':'';
+  s+=htmlSel('shape','铺设方式',{line:'任意角度直线',curve:'自由曲线（控制点）',switchback:'多点山路（分段标高）'})+
+   '<div class="row road-height-presets" aria-label="道路高程预设"><button id="ground">地面</button><button id="bridge">桥 +18 m</button><button id="tunnel">隧道 −16 m</button><button id="grade">上坡 0→18</button></div>'+
+   '<details id="road-advanced"'+advanced+'><summary>精调方向、高程与吸附</summary>'+
+   (opts.shape==='line'?htmlSel('roadBearing','直线方向',{free:'任意角度',diag:'每 45° 对齐',ortho:'每 90° 对齐'}):'')+
+   '<div class="row">'+value('startZ','起点高程 m',-70,70)+value('endZ',opts.shape==='switchback'?'下一个点高程 m':'终点高程 m',-70,70)+'</div>'+checkbox('snap','吸附到同层路口／路段')+'</details>';
+ }
  if(tool==='roadSection')s='<p id="road-section-summary" class="help" role="status"></p><label class="field">距原起点的沿路里程 m<input id="road-section-distance" type="number" step="any" min="0" required></label><div class="row"><button type="button" id="road-section-review">审核道路分段</button><button type="button" id="road-section-reset">清除选择</button></div>';
  if(tool==='frontage')s=htmlSel('frontageMode','选择方式',{route:'两点自动沿路',waypoints:'经指定街道（多点）',region:'框选区域内街道',rezone:'改划未开发地块'})+htmlSel('zone','用地',labels)+htmlSel('density','容许密度',{1:'低密 · 低层',2:'中密 · 多层',3:'高密 · 塔楼'})+(opts.frontageMode!=='rezone'?value('depth','纵深 m',18,72)+htmlSel('side',opts.frontageMode==='region'?'相对于道路铺设方向':'相对于画线前进方向',{both:'双侧',left:'左侧',right:'右侧'}):'');
  if(tool==='active'){
@@ -592,7 +601,24 @@ function showToolsWork(){
  }
  if($('finish')){$('finish').onclick=finish;$('undo').onclick=()=>{if(tool==='frontage')strokeUndo(false);else{draft.pop();updatePreview();hintDraft();}};if(tool==='frontage'||utilityWaypoints())hintDraft();}
 }
-$('tools').onclick=e=>{let b=e.target.closest('[data-tool]');if(!b||!requireFullRoadView())return;if(b.dataset.tool!==tool){if(pending&&(!continuousPlan(pending)||!adoptPending(false)))return;if(batch)batch.roadChain=null;draftGesture=null;tool=b.dataset.tool;pinnedRoadUpgrade=null;strokeHistory=[];draft=[];selected={};turnNode=null;turnEnter=null;turnPreview=null;if(tool==='bus')setLayer('transit');if(tool==='line'||tool==='track'||tool==='station')setLayer('routes');if(tool==='utility')setLayer(opts.utilityType);if(tool==='district')setLayer('resources');if(tool==='signal'||tool==='junction'||tool==='driveReview')setLayer('traffic');if(tool==='crossing'){crossingFocus=null;crossingPair=null;}if(tool==='survey'){surveyPoints=[];setLayer('earth');}if(tool==='driveReview')driveProbe={ids:[],direction:'there'};if(tool==='parking')setLayer('parking');if(tool==='active'){activeResult=null;bikeProof=null;accessProof=null;setLayer('active');}if(tool==='service')setLayer(opts.service);if(tool==='schoolBuild')setLayer('schoolAccess');if(tool==='justiceBuild')setLayer('justice');if(tool==='careBuild')setLayer('care');if(tool==='taxiDepot')setLayer('serviceOps');if(tool==='earth')setLayer('earth');if(tool==='industry')setLayer('industry');if(tool==='social')setLayer('social');if(tool==='landTitle')setLayer('progress');if(tool==='polygon'||tool==='frontage')setLayer('zones');showTools();updatePreview()}};
+const toolSwitch=$('tool-switch');
+let queuedTool=null,allowToolDrop=false;
+$('tool-switch-keep').onclick=()=>toolSwitch.close();
+$('tool-switch-drop').onclick=()=>{
+ const b=queuedTool;
+ toolSwitch.close();
+ if(!b)return;
+ allowToolDrop=true;
+ try{b.click();}finally{allowToolDrop=false;}
+};
+toolSwitch.addEventListener('close',()=>{if(!toolSwitch.open)queuedTool=null;});
+$('tools').onclick=e=>{let b=e.target.closest('[data-tool]');if(!b||!requireFullRoadView())return;if(b.dataset.tool!==tool){
+ if(draft.length&&!pending&&!allowToolDrop){
+  queuedTool=b;
+  $('tool-switch-message').textContent='切换到「'+b.textContent.trim()+'」会放弃这笔未完成的 '+draft.length+' 个绘制点。已加入清单的草图会保留。';
+  if(!toolSwitch.open)toolSwitch.showModal();$('tool-switch-keep').focus();return;
+ }
+ buildCategory=buildGroups.indexOf(b.closest('.tool-group'));if(finder.value)finder.value='';updateToolFinder();if(pending&&(!continuousPlan(pending)||!adoptPending(false)))return;if(batch)batch.roadChain=null;draftGesture=null;tool=b.dataset.tool;pinnedRoadUpgrade=null;strokeHistory=[];draft=[];selected={};turnNode=null;turnEnter=null;turnPreview=null;if(tool==='bus')setLayer('transit');if(tool==='line'||tool==='track'||tool==='station')setLayer('routes');if(tool==='utility')setLayer(opts.utilityType);if(tool==='district')setLayer('resources');if(tool==='signal'||tool==='junction'||tool==='driveReview')setLayer('traffic');if(tool==='crossing'){crossingFocus=null;crossingPair=null;}if(tool==='survey'){surveyPoints=[];setLayer('earth');}if(tool==='driveReview')driveProbe={ids:[],direction:'there'};if(tool==='parking')setLayer('parking');if(tool==='active'){activeResult=null;bikeProof=null;accessProof=null;setLayer('active');}if(tool==='service')setLayer(opts.service);if(tool==='schoolBuild')setLayer('schoolAccess');if(tool==='justiceBuild')setLayer('justice');if(tool==='careBuild')setLayer('care');if(tool==='taxiDepot')setLayer('serviceOps');if(tool==='earth')setLayer('earth');if(tool==='industry')setLayer('industry');if(tool==='social')setLayer('social');if(tool==='landTitle')setLayer('progress');if(tool==='polygon'||tool==='frontage')setLayer('zones');showTools();updatePreview()}};
 const turnPoint=(e,n)=>{
  const f=Math.min(.45,(16+N.crossSection(e).width*.24)/Math.max(e.len,1));
  return N.sample(e.pts,e.a===n.id?f:1-f);
@@ -1358,34 +1384,61 @@ function showFirstCity(){
 }
 $('first-city-open').onclick=showFirstCity;
 $('first-city-close').onclick=()=>firstCityDialog.close();
+function showObserve(key,focus=false){
+ const next=$('observe-'+key);
+ if(!next)return;
+ for(const b of document.querySelectorAll('[data-observe]')){
+  const active=b.dataset.observe===key;
+  b.setAttribute('aria-pressed',String(active));
+  $(b.getAttribute('aria-controls')).hidden=!active;
+  if(active&&focus)b.focus({preventScroll:true});
+ }
+ $('reports-region').scrollTop=0;
+}
 function operationsChecklist(){
  const developed=city.civic.lots.filter(l=>l.level>0),homes=developed.filter(l=>l.type==='residential');
- const residents=homes.reduce((n,l)=>n+Math.max(0,l.occupants||0),0);
- const dry=homes.reduce((n,l)=>{const m=metrics.lots?.[l.id];return n+(!m?.roadId||m.water<.25||m.power<.25?Math.max(0,l.occupants||0):0)},0);
+ let served=0,connectedDry=0,disconnected=0;
+ for(const l of homes){
+  const m=metrics.lots?.[l.id],n=Math.max(0,l.occupants||0);
+  if(!m?.roadId)disconnected+=n;
+  else if(m.water<.25||m.power<.25)connectedDry+=n;
+  else served+=n;
+ }
+ const residents=served+connectedDry+disconnected;
  const severed=developed.filter(l=>!metrics.lots?.[l.id]?.roadId).length,blocked=trafficStats.disrupted||0;
  const pausedBus=(effective||city.network).buses.filter(b=>b.broken).length;
  const financial=forecast.net<0;
  const open=(cargoGateways||[]).filter(g=>g.connected).length;
+ const queued=Number(city.cargo?.last?.totals?.queued)||0;
  return [
-  {id:'access',action:pausedBus?'service-ops-interruptions':'mobility-open',title:'道路与通勤',state:severed||blocked||pausedBus?'watch':'okay',detail:(severed||blocked?severed+' 宗已开发地块失去道路 · '+blocked+' 人原通勤受影响':'已开发地块道路畅通；'+(trafficStats.unserved||0)+' 人尚未匹配通勤')+(pausedBus?' · '+pausedBus+' 条道路公交暂停':'')},
-  {id:'utility',action:'grid-open',title:'供水与供电',state:dry?'watch':'okay',detail:residents?Math.round(residents-dry)+' / '+Math.round(residents)+' 位住户获基本水电':'先规划住宅与临街水电，入住后开始统计'},
-  {id:'budget',action:'budget',title:'下一月财政',state:financial?'watch':'okay',detail:(financial?'预计赤字 ':'预计结余 ')+'¥'+format.format(Math.abs(Math.round(forecast.net||0)))+' · 这是预测，不计入本月现金'},
-  {id:'cargo',action:'cargo-open',title:'对外货运',state:open?'okay':'watch',detail:open?open+' 个实际连通的口岸可接受货运':'暂无实际连通口岸；检查出口接点、货站与线路'}
+  {id:'access',action:'mobility-open',title:'道路与通勤',state:severed||blocked?'watch':'okay',detail:severed||blocked?severed+' 宗已开发地块失去道路；'+blocked+' 人原通勤受影响':'道路接入正常；'+(trafficStats.unserved||0)+' 人尚未匹配通勤'},
+  ...(pausedBus?[{id:'bus',action:'service-ops-interruptions',title:'道路公交停运',state:'watch',detail:pausedBus+' 条线路断开。查看受影响线路与断点。'}]:[]),
+  {id:'utility',action:'grid-open',title:'供水与供电',state:connectedDry?'watch':disconnected||!residents?'setup':'okay',detail:connectedDry?Math.round(connectedDry)+' 位已接道路住户仍缺水或电':disconnected?'先恢复道路接入，再检查这些住户的水电':residents?Math.round(served)+' 位住户已获基本水电':'住户入住后开始统计'},
+  {id:'budget',action:'budget',title:'下一月财政',state:financial?'watch':'okay',detail:(financial?'预计赤字 ':'预计结余 ')+'¥'+format.format(Math.abs(Math.round(forecast.net||0)))+' · 未计入本月现金'},
+  {id:'cargo',action:'cargo-open',title:'对外货运',state:!open&&queued>0?'watch':open?'okay':'setup',detail:open?open+' 个口岸可接受货运':queued>0?'无连通口岸；上次结算还有 '+format.format(queued)+' 单位排队':'无连通口岸；需要对外运货时再设接点或货站'}
  ];
 }
 function renderOperationsCheck(){
+ const all=operationsChecklist(),alerts=all.filter(q=>q.state==='watch'),other=all.filter(q=>q.state!=='watch');
  $('operations-month').textContent='第 '+city.month+' 月';
- $('operations-rows').replaceChildren(...operationsChecklist().map(q=>{
+ const label=alerts.length?alerts.length+' 项需要关注':'暂无待处理事项';
+ if($('operations-status').textContent!==label)$('operations-status').textContent=label;
+ function row(q){
   const b=document.createElement('button'),t=document.createElement('strong'),d=document.createElement('small');
   b.type='button';b.className='operations-note';b.dataset.state=q.state;b.dataset.check=q.id;
   t.textContent=q.title;d.textContent=q.detail;b.append(t,d);b.onclick=()=>{
    if(q.action!=='service-ops-interruptions')return $(q.action)?.click();
+   showObserve('layers');
    setLayer('serviceOps');
    const line=Object.values(serviceOps?.report().lines||{}).find(l=>l.mode==='bus'&&!l.valid);
    if(line){const select=$('service-ops-line');select.closest('details').open=true;select.value=line.id;serviceLineForm();renderServiceOps();select.focus({preventScroll:true});}
    $('service-ops-title').scrollIntoView({block:'nearest',behavior:'instant'});
   };return b;
- }));
+ }
+ for(const [id,items] of [['operations-rows',alerts],['operations-other',other]]){
+  const el=$(id),signature=JSON.stringify(items);
+  if(el.dataset.signature!==signature){el.dataset.signature=signature;el.replaceChildren(...items.map(row));}
+ }
 }
 function transitDemandLots(){
  const other=Object.fromEntries(Object.entries(districtMetrics.districts).filter(([,d])=>!X.TYPES[d.type]));
@@ -1484,7 +1537,7 @@ function renderJustice(){
  }
  if(!logs.children.length)logs.textContent='暂无流转记录。';
 }
-$('justice-show').onclick=()=>setLayer('justice');
+$('justice-show').onclick=()=>{showObserve('layers');setLayer('justice');};
 function renderLabor(){
  const v=L.report(city.labor),t=v.totals||{},f=forecast?.laborTax||v.fiscal||{};
  const employed=t.employed??t.matched??0,jobseekers=t.unemployed??t.seeking??0,open=t.vacancies??0;
@@ -2379,7 +2432,7 @@ $('transition-apply').onclick=()=>{
  if(!save(tr)){$('transition-note').textContent=saveError;return;}
  city=tr;refresh();renderTransition();$('transition-note').textContent='已保存，下次结算只按实际参训扣款。';
 };
-$('labor-show').onclick=()=>setLayer('labor');
+$('labor-show').onclick=()=>{showObserve('layers');setLayer('labor');};
 function makeService(tr,lines=commuteMap?.lines||[],n=tr.network,transfers=commuteMap?.transfers||[]){
  return S.create(tr.transitService,{network:n,transitState:tr.transit,transitMetrics,commuteLines:lines,transfers,loads:load,isLand:onLand,transitOptions:transitOpts(n)});
 }
@@ -2887,7 +2940,7 @@ $('service-interchange-direction').onchange=$('service-interchange-station').onc
 $('service-activity').addEventListener('toggle',renderServiceActivity);
 $('service-activity-direction').addEventListener('change',renderServiceActivity);
 $('service-ops-line').onchange=()=>{serviceLineForm();renderServiceOps();};
-$('service-ops-show').onclick=()=>setLayer('serviceOps');
+$('service-ops-show').onclick=()=>{showObserve('layers');setLayer('serviceOps');};
 $('service-bus-repair').onclick=()=>openBusRepair($('service-ops-line').value);
 $('service-ops-locate').onclick=()=>{
  const to=serviceOps?.report().lines[$('service-ops-line').value]?.issue?.from?.point;
@@ -3296,7 +3349,7 @@ function renderCare(){
  }
  if(!logs.children.length)logs.textContent='暂无服务记录。';
 }
-$('care-show').onclick=()=>setLayer('care');
+$('care-show').onclick=()=>{showObserve('layers');setLayer('care');};
 const outreachDesc=r=>r.enrolled+'／'+r.eligible+' 户 · 使用 '+r.spent+'／'+r.slots+' 个名额 · 可达户平均生病风险分 '+(r.protectedRisk*100).toFixed(1)+'／100';
 let outreachQuote=null;
 function outreachOpts(){return {...careOpts(),metrics:R.riskMetrics(city.social,metrics,city)};}
@@ -3511,7 +3564,7 @@ $('admission-locate').onclick=()=>{
  if(!lot)return;
  focusView(lot.x,lot.y,1.15);setLayer('schoolAccess');selected={lot:lot.id};renderDetails();
 };
-$('education-show').onclick=()=>setLayer('schoolAccess');
+$('education-show').onclick=()=>{showObserve('layers');setLayer('schoolAccess');};
 let districtEvidence=null;
 function districtEvidenceOf(old,parts){
  const money=q=>q?.total?.net||0,of=(r,test)=>Object.values(r?.districts||{}).filter(test).reduce((n,q)=>n+(q.net||0),0);
@@ -4091,7 +4144,7 @@ function detailLand(){
  $('progress-land-info').textContent=b.ok?'地块 '+id+' · ¥'+format.format(b.cost)+' · 购买需再次确认':b.reason||'选择地块';
  $('progress-land-buy').disabled=!b.ok||!!pending;
 }
-$('progress-show').onclick=()=>setLayer('progress');
+$('progress-show').onclick=()=>{showObserve('layers');setLayer('progress');};
 $('progress-tiles').onchange=()=>{selectedTile=$('progress-tiles').value;detailLand();lastSignature='';};
 $('progress-land-buy').onclick=()=>withBuildCity(()=>chooseLand($('progress-tiles').value));
 function socialOptions(tr=city){
@@ -4139,7 +4192,7 @@ function renderSocialData(q){
  }
  if(!detail.children.length)detail.textContent='暂无服务记录。';
 }
-$('social-show').onclick=()=>setLayer('social');
+$('social-show').onclick=()=>{showObserve('layers');setLayer('social');};
 const familyCapName=n=>n?'每月最多 '+n+' 位照护者':'不联动';
 let familyQuote=null;
 function resetFamilyQuote(){
@@ -4426,7 +4479,7 @@ $('industry-chain-close').onclick=()=>$('industry-chain-dialog').close();
 $('industry-chain-site').onchange=()=>renderIndustryChain(true);
 $('industry-chain-product').onchange=()=>renderIndustryChain();
 $('industry-filter').onchange=industryDetail;
-$('industry-show').onclick=()=>setLayer('industry');
+$('industry-show').onclick=()=>{showObserve('layers');setLayer('industry');};
 $('industry-zones').onchange=industryDetail;
 $('industry-policy').onchange=()=>$('industry-policy-help').textContent=X.POLICIES[$('industry-policy').value]?.description||'';
 $('industry-policy-apply').onclick=()=>{
@@ -4458,7 +4511,7 @@ function renderEarthInfo(){
  const t=city.terrain.statistics;
  $('earth-stats').textContent=t.operations+' 项完成 · 累计土方 '+format.format(t.cut+t.fill)+' m³ · 已付 ¥'+format.format(t.cost);
 }
-$('earth-show').onclick=()=>setLayer('earth');
+$('earth-show').onclick=()=>{showObserve('layers');setLayer('earth');};
 function zoneBox(a,b){return [a,{x:b.x,y:a.y},b,{x:a.x,y:b.y}];}
 // A short-lived input quote reuses one qualifying road projection and the
 // title checks for this exact city snapshot, including detached batch worlds.
@@ -5987,37 +6040,38 @@ function pointerActionWork(p){
   if(batch&&batch.items.length>size)leaveServiceMove();
  }
  else if(tool==='inspect'){
-  const power=layer==='gridLife'&&gridAt(p);if(power){selected={grid:power.id};renderDetails();return;}
-  const building=layer==='campuses'&&campusAt(p);if(building){selected={campus:building.id};renderDetails();return;}
-  const park=layer==='parks'&&parkHit(p);if(park){selected={park:park.id};renderDetails();return;}
-  const v=socialAt(p);if(v){selected={social:v.id};renderDetails();return;}
-  const module=industryAt(p);if(module){selected={industry:module.id};renderDetails();return;}
-  const h=careAt(p);if(h){selected={care:h.id};renderDetails();return;}
-  const j=justiceAt(p);if(j){selected={justice:j.id};renderDetails();return;}
-  const school=schoolAt(p);if(school){selected={school:school.id};renderDetails();return;}
+  const inspectPicked=()=>{renderDetails();if(Object.keys(selected).length){showObserve('inspect');if(batchMobileLayout.matches&&!mapFocus)setMobilePanel('data',false);}};
+  const power=layer==='gridLife'&&gridAt(p);if(power){selected={grid:power.id};inspectPicked();return;}
+  const building=layer==='campuses'&&campusAt(p);if(building){selected={campus:building.id};inspectPicked();return;}
+  const park=layer==='parks'&&parkHit(p);if(park){selected={park:park.id};inspectPicked();return;}
+  const v=socialAt(p);if(v){selected={social:v.id};inspectPicked();return;}
+  const module=industryAt(p);if(module){selected={industry:module.id};inspectPicked();return;}
+  const h=careAt(p);if(h){selected={care:h.id};inspectPicked();return;}
+  const j=justiceAt(p);if(j){selected={justice:j.id};inspectPicked();return;}
+  const school=schoolAt(p);if(school){selected={school:school.id};inspectPicked();return;}
   if(layer==='active'){
    const link=nearestPolyline(city.activeTravel.links,p,15);
-   if(link){selected={active:link.id};renderDetails();return;}
+   if(link){selected={active:link.id};inspectPicked();return;}
   }
   const lotPark=parkingHit(p);
-  if(lotPark){selected={parking:lotPark.id};renderDetails();return;}
+  if(lotPark){selected={parking:lotPark.id};inspectPicked();return;}
   if(layer==='parking'){
    const s=Object.values((liveQueues||micro?.stats())?.parking?.sites||{}).filter(x=>x.type==='curb');
    const curb=nearestAt(s,p,11);
-   if(curb){selected={parking:curb.id};renderDetails();return;}
+   if(curb){selected={parking:curb.id};inspectPicked();return;}
   }
   const du=city.districts.districts.find(q=>inPoly(p,q.points)),f0=nearestAt(city.transit.stations,p),u0=['water','power'].includes(layer)?nearestPolyline(city.utilities.lines.filter(l=>l.type===layer),p):null;
   const lot=city.civic.lots.filter(l=>l.level>0).sort((a,b)=>N.dist(a,p)-N.dist(b,p))[0];
   if(['traffic','parking'].includes(layer)){
-   const road=edgeAt(p);if(road){selected={edge:road.id};renderDetails();return;}
+   const road=edgeAt(p);if(road){selected={edge:road.id};inspectPicked();return;}
   }
   const f=nearestAt(city.civic.services,p,15);
   // A click inside an ordinary facility may inspect it, even when a
   // surrounding special district would otherwise consume the click.
-  if(!f0&&!u0&&f&&CivicRelocation.supports(f.type)&&Math.abs(f.x-p.x)<=12.5&&Math.abs(f.y-p.y)<=12.5){selected={service:f.id};renderDetails();return;}
-  if(f0||u0||du||lot&&N.dist(lot,p)<8/camera.zoom){selected=f0?{station:f0.id}:u0?{utility:u0.id}:du?{district:du.id}:{lot:lot.id};renderDetails();return;}
+  if(!f0&&!u0&&f&&CivicRelocation.supports(f.type)&&Math.abs(f.x-p.x)<=12.5&&Math.abs(f.y-p.y)<=12.5){selected={service:f.id};inspectPicked();return;}
+  if(f0||u0||du||lot&&N.dist(lot,p)<8/camera.zoom){selected=f0?{station:f0.id}:u0?{utility:u0.id}:du?{district:du.id}:{lot:lot.id};inspectPicked();return;}
   const z=city.civic.zones.find(z=>inPoly(p,z.polygon||z.poly||[])),e=edgeAt(p);
-  selected=f?{service:f.id}:e?{edge:e.id}:z?{zone:z.id}:{};renderDetails();}
+  selected=f?{service:f.id}:e?{edge:e.id}:z?{zone:z.id}:{};inspectPicked();}
  else if(tool==='erase'||tool==='upgrade'){
    if(tool==='erase'){
     const v=layer==='social'&&socialAt(p);
@@ -6481,6 +6535,7 @@ function showWorld(){
 }
 canvas.addEventListener('contextmenu',e=>e.preventDefault());
 const fingers=new Map();let touchGesture=null;
+const mobilePanelOpen=()=>!!document.body.dataset.mobilePanel;
 function screenPoint(x,y){const r=canvas.getBoundingClientRect();return {x:x-r.left,y:y-r.top};}
 function touchCenter(){
  const a=[...fingers.values()],first=a[0],second=a[1]||first;
@@ -6489,15 +6544,16 @@ function touchCenter(){
 function beginTouch(moved=false){
  if(moved||fingers.size>1)draftGesture=null;
  const c=touchCenter();
- touchGesture={...c,last:c,zoom:camera.zoom,world:view.screenToWorld(screenPoint(c.x,c.y),camera),moved:moved||fingers.size>1||panMode||(mode3d&&orbitTouch)};
+ touchGesture={...c,last:c,zoom:camera.zoom,world:view.screenToWorld(screenPoint(c.x,c.y),camera),moved:moved||fingers.size>1||panMode||panHeld||mapFocus||mobilePanelOpen()||(mode3d&&orbitTouch)};
 }
 canvas.addEventListener('pointerdown',e=>{
+ if(drag||e.pointerType!=='touch'&&fingers.size)return;
  if(e.pointerType==='touch'){
   fingers.set(e.pointerId,{x:e.clientX,y:e.clientY});canvas.setPointerCapture(e.pointerId);
   beginTouch();if(touchGesture.moved){hover=null;updatePreview();}return;
  }
  if(e.button<0||e.button>2)return;
- const moved=e.button!==0||e.shiftKey||e.altKey||panHeld||panMode||mapFocus;
+ const moved=e.button!==0||e.shiftKey||e.altKey||panHeld||panMode||mapFocus||mobilePanelOpen();
  drag={id:e.pointerId,world:atPoint(e),x:e.clientX,y:e.clientY,lastX:e.clientX,lastY:e.clientY,moved,orbit:(e.button===2||e.altKey)&&!e.shiftKey&&!panHeld&&!panMode};
  canvas.setPointerCapture(e.pointerId);
  if(moved){canvas.style.cursor='grabbing';hover=null;updatePreview();}
@@ -6538,16 +6594,17 @@ canvas.addEventListener('pointermove',e=>{
  }else{hover=atPoint(e);updatePreview();}
 });
 canvas.addEventListener('pointerleave',()=>{hover=null;updatePreview();});
+function onCanvas(e){const b=canvas.getBoundingClientRect();return e.clientX>=b.left&&e.clientX<b.right&&e.clientY>=b.top&&e.clientY<b.bottom;}
 function releasePointer(e,cancelled=false){
  if(cancelled)draftGesture=null;
  if(fingers.has(e.pointerId)){
-  const tap=!cancelled&&fingers.size===1&&!touchGesture.moved;
+  const tap=!cancelled&&fingers.size===1&&!touchGesture?.moved&&!panMode&&!panHeld&&!mapFocus&&!mobilePanelOpen()&&!(mode3d&&orbitTouch)&&onCanvas(e);
   fingers.delete(e.pointerId);
   if(fingers.size)beginTouch(true);else touchGesture=null;
   if(tap){canvas.focus({preventScroll:true});if(mapFocus)return;if(!pickBandRoad(screenPoint(e.clientX,e.clientY))){const hit=atPoint(e);if(hit)pointerAction(hit);}}else if(mode3d)scenePreference();
  }else if(drag?.id===e.pointerId){
   const d=drag;drag=null;panCursor();
-  if(!cancelled&&!d.moved&&Math.hypot(e.clientX-d.x,e.clientY-d.y)<=5){
+  if(!cancelled&&!d.moved&&!panMode&&!panHeld&&!mapFocus&&!mobilePanelOpen()&&onCanvas(e)&&Math.hypot(e.clientX-d.x,e.clientY-d.y)<=5){
    canvas.focus({preventScroll:true});if(!pickBandRoad(screenPoint(e.clientX,e.clientY))){hover=atPoint(e);if(hover)pointerAction(hover);}
   }else {if(mode3d)scenePreference();updatePreview();}
  }
@@ -6562,7 +6619,8 @@ function syncNavigation(){
  $('scene-orbit').setAttribute('aria-pressed',String(mode3d&&orbitTouch));
  const name=mapFocus?'地图专注':panHeld?'临时平移':panMode?'平移锁定':mode3d&&orbitTouch?'触屏转向':'点击选点／施工';
  $('navigation-state').textContent=name+' · '+(mapFocus||panHeld||panMode?'移动不会加入蓝图。':mode3d&&orbitTouch?'单指点按不施工；拖动调整角度。':'拖动不加点；短按才选点。');
- $('pan').textContent=panMode?'平移锁定':'✥';
+ $('pan').textContent=panMode?'移动中':'移动';
+ $('pan').setAttribute('aria-label',panMode?'移动模式，按下返回施工':'切换到移动模式');
  panCursor();
 }
 $('pan').onclick=()=>{panMode=!panMode;if(panMode)orbitTouch=false;syncNavigation();hover=null;updatePreview();};
@@ -6576,7 +6634,7 @@ function toggleMapFocus(){
  drag=null;hover=null;panHeld=false;syncNavigation();
  view.resize();if(mode3d)renderer3d.resize();
  lastSignature='';updatePreview();
- if(mapFocus){$('map-region').scrollIntoView({block:'start',behavior:'instant'});$('map-focus').focus({preventScroll:true});}
+ if(mapFocus){setMobilePanel('',false);$('map-region').scrollIntoView({block:'start',behavior:'instant'});$('map-focus').focus({preventScroll:true});}
 }
 $('map-focus').onclick=toggleMapFocus;
 syncNavigation();
@@ -6739,6 +6797,7 @@ document.addEventListener('keydown',e=>{
  if(!writing&&!modalOpen()&&!e.target.closest('button,a,summary')&&e.code==='Space'){e.preventDefault();panHeld=true;syncNavigation();hover=null;updatePreview();return;}
  if(!writing&&!modalOpen()&&!e.metaKey&&!e.ctrlKey&&e.code==='KeyX'){e.preventDefault();snapHeld=true;updatePreview();return;}
  if(e.key==='Escape'){
+  if(!modalOpen()&&document.body.dataset.mobilePanel){e.preventDefault();setMobilePanel('');return;}
   if(!modalOpen()&&mapFocus){e.preventDefault();toggleMapFocus();return;}
   if(!modalOpen()&&lensActive()){changeBand('all');e.preventDefault();return;}
   if(!modalOpen()&&!pending&&tool==='crossing'&&crossingFocus){crossingFocus=null;crossingPair=null;updatePreview();e.preventDefault();return;}
@@ -6757,6 +6816,7 @@ document.addEventListener('keydown',e=>{
  // Focused controls retain native repeat/selection. Map shortcuts are also
  // available from the page background, without breaking menus or search.
  const interactive=e.target.closest('button,a,summary');
+ if(!e.repeat&&e.code==='KeyV'&&!interactive&&!mapFocus){e.preventDefault();$('pan').click();return;}
  if(!e.repeat&&e.code==='KeyM'&&(!interactive||e.target===$('map-focus'))){e.preventDefault();toggleMapFocus();return;}
  if(!mapFocus&&!interactive&&e.code==='KeyR'&&placementType()&&(!pending||pending.geometry.placementInput)){e.preventDefault();if(!e.repeat)rotatePlacement(e.shiftKey?-1:1);return;}
  if(!interactive&&mode3d&&['q','e','r','f'].includes(e.key.toLowerCase())){
@@ -7868,6 +7928,15 @@ for(const a of Object.values(monthDoors)){
 }
 
 const finder=$('tool-search');
+const buildGroups=[...$('tools').querySelectorAll('.tool-group')];let buildCategory=0;
+const categoryButtons=buildGroups.map((group,i)=>{
+ const b=document.createElement('button');b.type='button';b.innerHTML=CityBuildPalette.icon('category',group.dataset.buildIcon);
+ const name=document.createElement('span');name.textContent=group.dataset.buildName;b.append(name);
+ b.title=group.querySelector('h3').textContent;b.setAttribute('aria-label',b.title);
+ group.id='build-group-'+i;b.setAttribute('aria-controls',group.id);
+ b.onclick=()=>{buildCategory=i;finder.value='';updateToolFinder();};$('build-categories').append(b);return b;
+});
+
 const pinPanel=$('build-pins'),pinEditor=$('build-pins-editor'),pinRow=$('build-pin-list');
 const pinN=(min,max)=>({min,max}),pinKeys=Object.keys;
 const pinSpecs={
@@ -7978,7 +8047,7 @@ function paintBuildPinEditor(focusId){
  if(focusId)list.querySelector('[data-edit-pin="'+focusId+'"] input')?.focus({preventScroll:true});
 }
 if(!scenarioRunner){
- readBuildPins();if(quickPins.length)pinPanel.open=true;
+ readBuildPins();if(quickPins.length){pinPanel.open=true;$('construction-extras').open=true;}
  if(pinReadError)pinNotice('无法读取本浏览器的快捷栏；没有覆盖原记录。',true);
  $('build-pin-current').onclick=()=>{
   const p=pinTools.capture(tool,opts);if(!p)return pinNotice(pinErrors.unsupported,true);
@@ -7998,32 +8067,48 @@ if(!scenarioRunner){
 
 function updateToolFinder(){
  const tokens=finder.value.trim().toLowerCase().split(/\s+/).filter(Boolean);let found=0;
- for(const g of document.querySelectorAll('.tool-group')){
+ for(const [i,g] of buildGroups.entries()){
+  categoryButtons[i].setAttribute('aria-pressed',String(!tokens.length&&i===buildCategory));
   let matches=0;
   for(const b of g.querySelectorAll('[data-tool]')){
    const k=b.dataset.tool,name=(b.textContent+' '+(TOOL_ALIASES[k]||k)).toLowerCase();
    b.hidden=!tokens.every(x=>name.includes(x));if(!b.hidden)matches++;
   }
-  g.hidden=matches===0;found+=matches;
+  g.hidden=tokens.length?matches===0:i!==buildCategory;found+=matches;
  }
  $('tool-search-count').hidden=!tokens.length;
  $('tool-search-count').textContent=found?'找到 '+found+' 项，可选择建造工具':'没有找到工具，试试「道路」「分区」或「电网」。';
 }
 finder.addEventListener('input',updateToolFinder);
 finder.addEventListener('keydown',e=>{
- if(e.key==='Escape'){e.stopPropagation();finder.value='';updateToolFinder();canvas.focus({preventScroll:true});}
+ if(e.key==='Escape'){e.stopPropagation();if(finder.value){finder.value='';updateToolFinder();}else if(mobilePanelOpen())setMobilePanel('');else canvas.focus({preventScroll:true});}
  if(e.key==='Enter'){const hits=[...$('tools').querySelectorAll('[data-tool]:not([hidden])')];if(hits.length===1){e.preventDefault();hits[0].click();hits[0].focus({preventScroll:true});}}
 });
 document.addEventListener('keydown',e=>{
  if(e.key==='/'&&!e.ctrlKey&&!e.metaKey&&!modalOpen()&&!e.target.matches('input,textarea,select,[contenteditable=true]')){
-  e.preventDefault();finder.focus();finder.select();
+  e.preventDefault();if(batchMobileLayout.matches&&!mapFocus)setMobilePanel('build',false);finder.focus();finder.select();
  }
 });
-for(const link of $('mobile-dock').querySelectorAll('a')){
- link.onclick=e=>{e.preventDefault();const target=$(link.hash.slice(1));if(!target)return;
- target.scrollIntoView({block:'start',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
- target.focus({preventScroll:true});};
+function setMobilePanel(request,focus=true){
+ const panel=batchMobileLayout.matches&&!mapFocus?request:'';
+ if(panel)document.body.dataset.mobilePanel=panel;else delete document.body.dataset.mobilePanel;
+ $('dock-map').setAttribute('aria-pressed',String(!panel));
+ for(const [key,id] of [['build','construction-region'],['data','reports-region']]){
+  $('dock-'+key).setAttribute('aria-expanded',String(panel===key));
+  $(id).inert=batchMobileLayout.matches&&panel!==key;
+ }
+ if(focus&&batchMobileLayout.matches)(panel?$(panel==='build'?'construction-region':'reports-region'):canvas).focus({preventScroll:true});
 }
+for(const b of document.querySelectorAll('[data-observe]'))b.onclick=()=>showObserve(b.dataset.observe,true);
+$('observe-inspect-tool').onclick=()=>{
+ const button=$('tools').querySelector('[data-tool="inspect"]');
+ if(button)button.click();
+ if(batchMobileLayout.matches)setMobilePanel('');else canvas.focus({preventScroll:true});
+};
+$('dock-map').onclick=()=>setMobilePanel('');
+for(const key of ['build','data'])$('dock-'+key).onclick=()=>setMobilePanel(document.body.dataset.mobilePanel===key?'':key);
+batchMobileLayout.addEventListener('change',()=>setMobilePanel('',false));
+setMobilePanel('',false);updateToolFinder();
 for(const dlg of document.querySelectorAll('dialog')){
  const heading=dlg.querySelector('h2');
  if(heading&&!dlg.hasAttribute('aria-labelledby')&&!dlg.hasAttribute('aria-label')){heading.id ||=dlg.id+'-title';dlg.setAttribute('aria-labelledby',heading.id);}
