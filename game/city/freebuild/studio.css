@@ -582,3 +582,22 @@ body.map-focus-mode #map-region #batch-review,body.map-focus-mode #plan-review{d
 #observe-inspect #details{overflow-wrap:anywhere}
 .observe-page :is(h2,header){scroll-margin-top:58px}
 @media(max-width:570px){.observe-nav button{min-height:44px}}
+
+/* Road stroke is a draft action, visibly distinct from the construction confirmation. */
+#map-commands #edit-finish-road{background:#263c45;border-color:#73949a;color:#e2f3f2;min-width:max-content}
+#map-commands #edit-finish-road[hidden]{display:none!important}
+@media(max-width:570px){
+ #map-commands .edit-strip:has(#edit-finish-road:not([hidden])) #edit-label{display:none}
+ #map-commands #edit-finish-road{min-height:40px}
+}
+
+/* Keep the batch receipt visible without making the drawing area jump on every segment. */
+#mobile-batch-toggle{display:none}
+@media(max-width:570px){
+ #mobile-batch-dock:not([hidden]){padding:4px 8px}
+ #mobile-batch-toggle{min-height:44px;width:100%;display:flex;justify-content:space-between;align-items:center;text-align:left;gap:4px;background:#243741;border-color:#627c80}
+ #mobile-batch-toggle strong{font-size:.83rem;color:#e5eae6}
+ #mobile-batch-toggle b{font-size:.78rem;color:#f3d5a1;white-space:nowrap}
+ #mobile-batch-dock[data-expanded=false] #batch-review{display:none!important}
+ #mobile-batch-dock[data-expanded=true] #batch-review:not([hidden]){margin-top:5px}
+}
