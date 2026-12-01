@@ -68,7 +68,6 @@ window.ABOUT_DATA = {
         { type: "github", url: "https://github.com/William-Liwei/uniflow" }
       ],
       id: "uniflow",
-      selected: true,
       thumbnail: "uniflow.png",
       summary: "Unifies multiscale temporal information into a shared token sequence and generates time series in parallel with geometry-aware categorical flow matching.",
       abstract: "UniFlow combines shared-semantic multiscale tokenization with non-autoregressive time-series generation. Shared-index voting consolidates complementary temporal views into one public-ID sequence, while scale-specific codebooks retain reconstruction details. Geometry-aware categorical flow matching starts from learned low-rank anchors and generates the shared identities in parallel. Experiments across four benchmarks evaluate generative fidelity, cross-scale consistency, and inference efficiency.",
@@ -143,7 +142,6 @@ window.ABOUT_DATA = {
       badges: [{ type: "ccf", text: "CCF-B" }, { type: "paper", text: "Full Paper" }, { type: "oral", text: "Oral" }, { type: "author", text: "Sole Author" }],
       links: [{ type: "doi", label: "DOI", url: "https://doi.org/10.1007/978-981-92-0372-7_31" }],
       id: "clusterpatchtst",
-      selected: true,
       thumbnail: "clusterpatchtst.png",
       summary: "Combines causal clustering and uncertainty modeling to address structural differences between series in forecasting.",
       abstract: "Uses causal clustering to capture cross-series structural heterogeneity and uncertainty modeling to improve robust and reliable forecasting.",
@@ -247,7 +245,6 @@ window.ABOUT_DATA = {
       badges: [{ type: "ccf", text: "CCF-C" }, { type: "oral", text: "Oral" }, { type: "author", text: "First Author" }],
       links: [{ type: "doi", label: "DOI", url: "https://doi.org/10.1007/978-981-96-9815-8_27" }, { type: "github", url: "https://github.com/William-Liwei/EnergyPatchTST" }],
       id: "energypatchtst",
-      selected: true,
       thumbnail: "energypatchtst.png",
       summary: "Pairs multiscale temporal modeling with uncertainty estimation to forecast energy demand and describe the reliability of predictions.",
       abstract: "Combines multiscale Patch Transformers with uncertainty estimation for energy forecasting; the platform received a software copyright and 300+ GitHub stars.",
