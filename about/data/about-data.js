@@ -53,7 +53,8 @@ window.ABOUT_DATA = {
       year: 2027,
       badges: [{ type: "ccf", text: "CCF-A" }, { type: "paper", text: "Accepted" }],
       id: "protoflowts",
-      selected: true
+      selected: true,
+      thumbnail: "protoflowts.png"
     },
     {
       title: "UniFlow: Unified Multi-Scale Flow Matching for Time Series Generation",
