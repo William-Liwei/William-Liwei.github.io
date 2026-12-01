@@ -24,6 +24,7 @@ window.ABOUT_DATA = {
     orcid: "https://orcid.org/0009-0008-8108-4854"
   },
   news: [
+    { year: 2026, month: 12, content: "<strong>ProtoFlowTS</strong> accepted to the <strong>AAAI 2027 Main Technical Track</strong>." },
     { year: 2026, month: 11, content: "Our preprint <strong>UniFlow</strong> is now available on <a href=\"https://arxiv.org/abs/2611.04825\" target=\"_blank\" rel=\"noopener\">arXiv</a>." },
     { year: 2026, month: 10, content: "Awarded the <strong>National Scholarship</strong> and the <strong>Baosteel Scholarship</strong>." },
     { year: 2026, month: 9, content: "SDFlow accepted for <strong>Poster Presentation</strong> at <strong>NeurIPS 2026 (CCF-A)</strong>." },
@@ -44,6 +45,16 @@ window.ABOUT_DATA = {
   // Stable id keeps shared publication links valid when titles or figures change.
   // Every selected: true entry appears on About, ordered by display_order.
   publications: [
+    {
+      title: "ProtoFlowTS: Retrieval-Grounded Residual Flow for Text-Conditioned Time-Series Generation",
+      display_order: 0,
+      authors: "<strong>Li, W.</strong>, Xiao, J., Li, X., Sheng, L., Li, M., Dai, H., & Chen, G.",
+      venue: "AAAI Conference on Artificial Intelligence (AAAI 2027)",
+      year: 2027,
+      badges: [{ type: "ccf", text: "CCF-A" }, { type: "paper", text: "Accepted" }],
+      id: "protoflowts",
+      selected: true
+    },
     {
       title: "UniFlow: Unified Multi-Scale Flow Matching for Time Series Generation",
       display_order: 3,
@@ -381,7 +392,7 @@ window.ABOUT_DATA = {
       year_end: 2026,
       month_end: 9,
       details: [
-        "Co-leading work on text-conditioned time-series generation: semantic prototype retrieval, latent-space localization, and residual Flow Matching (manuscript under review)."
+        "<strong>ProtoFlowTS</strong> was accepted to the AAAI 2027 Main Technical Track."
       ]
     },
     {
