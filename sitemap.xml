@@ -32,6 +32,7 @@
   <url><loc>https://www.weili.space/2026/08/26/%E5%9C%A8AI%E6%97%B6%E4%BB%A3%E6%89%BE%E5%88%B0%E8%87%AA%E5%B7%B1%E7%9A%84vibe/</loc><lastmod>2026-08-26T11:05:16.000Z</lastmod></url>
   <url><loc>https://www.weili.space/2026/10/07/CS%E4%BF%9D%E7%A0%94%E7%BB%8F%E9%AA%8C%E5%88%86%E4%BA%AB/</loc><lastmod>2026-10-07T08:42:34.000Z</lastmod></url>
   <url><loc>https://www.weili.space/2026/11/07/SDFlow-UniFlow/</loc><lastmod>2026-11-06T16:00:00.000Z</lastmod></url>
+  <url><loc>https://www.weili.space/2026/12/02/Three-CCF-A-Time-Series-Papers/</loc><lastmod>2026-12-02T08:10:00.000Z</lastmod></url>
   <url><loc>https://www.weili.space/about/</loc></url>
   <url><loc>https://www.weili.space/about/publications/</loc></url>
   <url><loc>https://www.weili.space/archives/</loc></url>
@@ -52,6 +53,7 @@
   <url><loc>https://www.weili.space/archives/2026/08/</loc></url>
   <url><loc>https://www.weili.space/archives/2026/10/</loc></url>
   <url><loc>https://www.weili.space/archives/2026/11/</loc></url>
+  <url><loc>https://www.weili.space/archives/2026/12/</loc></url>
   <url><loc>https://www.weili.space/archives/page/2/</loc></url>
   <url><loc>https://www.weili.space/blog/</loc></url>
   <url><loc>https://www.weili.space/blog/page/2/</loc></url>
@@ -78,6 +80,7 @@
   <url><loc>https://www.weili.space/tags/%E8%BD%AF%E4%BB%B6%E8%91%97%E4%BD%9C%E6%9D%83/</loc></url>
   <url><loc>https://www.weili.space/tags/%E9%80%89%E8%AF%BE/</loc></url>
   <url><loc>https://www.weili.space/tags/%E9%9A%8F%E7%AC%94/</loc></url>
+  <url><loc>https://www.weili.space/tags/AAAI/</loc></url>
   <url><loc>https://www.weili.space/tags/AI/</loc></url>
   <url><loc>https://www.weili.space/tags/APCL/</loc></url>
   <url><loc>https://www.weili.space/tags/CCF-A/</loc></url>
@@ -93,8 +96,10 @@
   <url><loc>https://www.weili.space/tags/ICASSP/</loc></url>
   <url><loc>https://www.weili.space/tags/ISCC/</loc></url>
   <url><loc>https://www.weili.space/tags/KDD/</loc></url>
+  <url><loc>https://www.weili.space/tags/NeurIPS/</loc></url>
   <url><loc>https://www.weili.space/tags/Ollama/</loc></url>
   <url><loc>https://www.weili.space/tags/playwright/</loc></url>
+  <url><loc>https://www.weili.space/tags/ProtoFlowTS/</loc></url>
   <url><loc>https://www.weili.space/tags/Python/</loc></url>
   <url><loc>https://www.weili.space/tags/SDFlow/</loc></url>
   <url><loc>https://www.weili.space/tags/SQLite/</loc></url>

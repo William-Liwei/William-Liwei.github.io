@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><meta charset="UTF-8"><script id="site-asset-versions" type="application/json">{"/assets/blog-search.js":"1e700bdfddab","/assets/fonts/fonts.css":"192edc81ba05","/assets/gateway.css":"5f6a615b4f77","/assets/journal.css":"ac291d776d73","/assets/journal.js":"6801f16d19e6","/assets/profile.css":"9b958b318af2","/assets/profile.js":"5e0578360521","/assets/reading-progress.js":"933e2527048a","/assets/site-language.js":"4392f59b1055","/assets/site-motion.js":"3a0ed70e3cf0","/assets/site-search.css":"e988e92234fd","/assets/site-theme.js":"0e53b0908c1a","/assets/site.css":"0e697c0700b9"}</script><script id="site-asset-runtime">(function(){'use strict';var versions=JSON.parse(document.getElementById('site-asset-versions').textContent);window.siteAssetUrl=function(value){try{var url=new URL(value,document.baseURI);if(url.origin!==location.origin||!versions[url.pathname])return value;url.searchParams.set('v',versions[url.pathname]);return url.href;}catch(error){return value;}};})();</script>
+  
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  
+  <title>从结构发现到可控生成：我们在时间序列方向的三篇 CCF-A 工作小结 | Wei Li</title>
+  <meta name="generator" content="hexo-theme-yilia-plus">
+<meta name="description" content="梳理我们在时间序列方向的三篇 CCF-A 录用工作：KDD 2026（APCL）、NeurIPS 2026（SDFlow）与 AAAI 2027（ProtoFlowTS），串起“结构发现—高效生成—文本可控生成”的研究脉络。">
+<meta name="author" content="Wei Li">
+<link rel="canonical" href="https://www.weili.space/2026/12/02/Three-CCF-A-Time-Series-Papers/">
+<meta property="og:type" content="article">
+<meta property="og:title" content="从结构发现到可控生成：我们在时间序列方向的三篇 CCF-A 工作小结 | Wei Li">
+<meta property="og:url" content="https://www.weili.space/2026/12/02/Three-CCF-A-Time-Series-Papers/">
+<meta property="og:site_name" content="Wei Li">
+<meta property="og:description" content="梳理我们在时间序列方向的三篇 CCF-A 录用工作：KDD 2026（APCL）、NeurIPS 2026（SDFlow）与 AAAI 2027（ProtoFlowTS），串起“结构发现—高效生成—文本可控生成”的研究脉络。">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:image" content="https://www.weili.space/assets/social/db5b0a48ee7873bddb13.png">
+<meta property="og:image:alt" content="Wei Li — Blog">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="从结构发现到可控生成：我们在时间序列方向的三篇 CCF-A 工作小结 | Wei Li">
+<meta name="twitter:description" content="梳理我们在时间序列方向的三篇 CCF-A 录用工作：KDD 2026（APCL）、NeurIPS 2026（SDFlow）与 AAAI 2027（ProtoFlowTS），串起“结构发现—高效生成—文本可控生成”的研究脉络。">
+<meta name="twitter:image" content="https://www.weili.space/assets/social/db5b0a48ee7873bddb13.png">
+<link rel="alternate" type="application/atom+xml" title="Wei Li — Blog" href="https://www.weili.space/atom.xml">
+<meta property="article:author" content="Wei Li">
+<meta property="article:published_time" content="2026-12-02T08:10:00.000Z">
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"BlogPosting","headline":"从结构发现到可控生成：我们在时间序列方向的三篇 CCF-A 工作小结","description":"梳理我们在时间序列方向的三篇 CCF-A 录用工作：KDD 2026（APCL）、NeurIPS 2026（SDFlow）与 AAAI 2027（ProtoFlowTS），串起“结构发现—高效生成—文本可控生成”的研究脉络。","url":"https://www.weili.space/2026/12/02/Three-CCF-A-Time-Series-Papers/","mainEntityOfPage":"https://www.weili.space/2026/12/02/Three-CCF-A-Time-Series-Papers/","image":"https://www.weili.space/assets/social/db5b0a48ee7873bddb13.png","datePublished":"2026-12-02T08:10:00.000Z","author":{"@type":"Person","@id":"https://www.weili.space/#person","name":"Wei Li","alternateName":"William","url":"https://www.weili.space/about/","jobTitle":"Incoming PhD Student in Computer Science","sameAs":["https://github.com/William-Liwei","https://scholar.google.com/citations?user=jLPVuhoAAAAJ","https://orcid.org/0009-0008-8108-4854"]}}</script>
+  <link rel="icon" href="/favicon.ico">
+  <script src="/assets/site-theme.js?v=0e53b0908c1a"></script>
+  <link rel="stylesheet" href="/assets/fonts/fonts.css?v=192edc81ba05">
+  <link rel="stylesheet" href="/assets/site.css?v=0e697c0700b9">
+  <link rel="stylesheet" href="/assets/journal.css?v=ac291d776d73">
+  
+  <script src="/assets/journal.js?v=6801f16d19e6" defer></script>
+  <script src="/assets/reading-progress.js?v=933e2527048a" defer></script>
+  
+  <script>
+    window.MathJax = {tex: {inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true}, options: {skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code']}};
+  </script>
+  <script defer src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+  
+<link rel="stylesheet" href="/assets/site-search.css?v=e988e92234fd"></head>
+
+<body class="journal">
+  <a class="skip-link" href="#main">跳至正文</a>
+  <nav class="site-nav" aria-label="Primary"><div class="wrap nav-inner"><a class="brand" href="/" aria-label="Wei Li, home"><span class="brand-mark">WL</span><span class="brand-name">Wei Li</span></a><div class="nav-links"><a href="/about/">About</a><a href="/blog/" aria-current="page">Blog</a><a href="/ccf/">CCF Online</a></div><a class="site-search-link" href="/search/?lang=zh" aria-label="全站搜索" title="全站搜索"><svg viewbox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg></a><button class="theme-toggle " id="theme-toggle" type="button" aria-label="Switch color theme" title="Switch color theme"><svg class="icon-sun" viewbox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.4 1.4M17.6 17.6 19 19M5 19l1.4-1.4M17.6 6.4 19 5"/></svg><svg class="icon-moon" viewbox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8Z"/></svg></button></div></nav>
+  <main id="main" class="wrap journal-main"><article class="journal-post">
+  <header class="post-heading">
+    <a class="back-link" href="/blog/">← Blog</a>
+    <h1>从结构发现到可控生成：我们在时间序列方向的三篇 CCF-A 工作小结</h1>
+    <div class="post-meta"><time datetime="2026-12-02T08:10:00.000Z">2026.12.02</time><span>Wei Li</span><span class="reading-time">约 5 分钟阅读</span></div>
+    
+    <div class="post-tags"><a class="tag" href="/tags/%E8%AE%BA%E6%96%87/">论文</a><a class="tag" href="/tags/KDD/">KDD</a><a class="tag" href="/tags/APCL/">APCL</a><a class="tag" href="/tags/CCF-A/">CCF-A</a><a class="tag" href="/tags/%E6%97%B6%E9%97%B4%E5%BA%8F%E5%88%97/">时间序列</a><a class="tag" href="/tags/Flow-Matching/">Flow Matching</a><a class="tag" href="/tags/SDFlow/">SDFlow</a><a class="tag" href="/tags/NeurIPS/">NeurIPS</a><a class="tag" href="/tags/AAAI/">AAAI</a><a class="tag" href="/tags/ProtoFlowTS/">ProtoFlowTS</a></div>
+  </header>
+  
+  <div class="post-reading">
+  
+  <details class="post-toc"><summary>文章目录</summary><nav aria-label="Table of contents"><ol class="toc"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%80%E8%A7%88%EF%BC%9A%E4%B8%89%E7%AF%87%E5%B7%A5%E4%BD%9C%E5%90%84%E8%87%AA%E8%A7%A3%E5%86%B3%E4%BB%80%E4%B9%88%E9%97%AE%E9%A2%98%EF%BC%9F"><span class="toc-text">一览：三篇工作各自解决什么问题？</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#1-%E7%9C%8B%E6%87%82%E7%BB%93%E6%9E%84%EF%BC%9AAPCL%EF%BC%88KDD-2026%EF%BC%89"><span class="toc-text">1. 看懂结构：APCL（KDD 2026）</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#2-%E9%AB%98%E6%95%88%E7%94%9F%E6%88%90%EF%BC%9ASDFlow%EF%BC%88NeurIPS-2026%EF%BC%89"><span class="toc-text">2. 高效生成：SDFlow（NeurIPS 2026）</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#3-%E6%96%87%E6%9C%AC%E5%8F%AF%E6%8E%A7%E7%94%9F%E6%88%90%EF%BC%9AProtoFlowTS%EF%BC%88AAAI-2027%EF%BC%89"><span class="toc-text">3. 文本可控生成：ProtoFlowTS（AAAI 2027）</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%B0%8F%E7%BB%93%E4%B8%8E%E5%BB%B6%E4%BC%B8"><span class="toc-text">小结与延伸</span></a></li></ol></nav></details>
+  <div class="post-body"><p>最近，我们的工作 <strong>ProtoFlowTS</strong> 正式被 <strong>AAAI 2027 Main Technical Track</strong> 录用。趁这个节点，把这段时间围绕时间序列做的三篇 <strong>CCF-A</strong> 一作工作（<strong>KDD 2026 · APCL</strong>、<strong>NeurIPS 2026 · SDFlow</strong>、<strong>AAAI 2027 · ProtoFlowTS</strong>）放在一起做一个简要梳理。</p>
+<p>回头看，这三篇工作其实串起了一条比较清晰的递进主线：<strong>先让模型在无标签数据中“看懂结构”，再让模型在潜空间里“高效生成”，最后进一步做到“听懂自然语言、按需可控生成”。</strong></p>
+<span id="more"></span>
+
+<hr>
+<h2 id="一览：三篇工作各自解决什么问题？"><a href="#一览：三篇工作各自解决什么问题？" class="headerlink" title="一览：三篇工作各自解决什么问题？"></a>一览：三篇工作各自解决什么问题？</h2><table>
+<thead>
+<tr>
+<th>工作</th>
+<th>会议</th>
+<th>核心问题</th>
+<th>核心思路</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>APCL</strong></td>
+<td>KDD 2026（CCF-A）</td>
+<td>无标签时序<strong>聚类数未知</strong>，表征与聚类互相掣肘</td>
+<td>层次原型对比学习 + MDL 引导原型动态分裂&#x2F;合并</td>
+</tr>
+<tr>
+<td><strong>SDFlow</strong></td>
+<td>NeurIPS 2026（CCF-A）</td>
+<td>长时序生成<strong>误差累积、推理慢</strong>、高维潜空间几何失配</td>
+<td>相似性量化 VQ 潜空间 + 低秩锚点初始化 + 非自回归 Flow Matching</td>
+</tr>
+<tr>
+<td><strong>ProtoFlowTS</strong></td>
+<td>AAAI 2027 Main Track（CCF-A）</td>
+<td>文本条件生成把<strong>分布定位与细节合成混为一谈</strong></td>
+<td>冻结训练集语义原型库 + 路由检索起点 + 残差潜空间 Flow Matching</td>
+</tr>
+</tbody></table>
+<hr>
+<h2 id="1-看懂结构：APCL（KDD-2026）"><a href="#1-看懂结构：APCL（KDD-2026）" class="headerlink" title="1. 看懂结构：APCL（KDD 2026）"></a>1. 看懂结构：APCL（KDD 2026）</h2><p><strong>Adaptive Prototypical Contrastive Learning for Time Series Clustering</strong><br><strong>KDD 2026 · Research Track · Poster</strong>（独立作者）<br><a target="_blank" rel="noopener" href="https://dl.acm.org/doi/10.1145/3770855.3817773">ACM DL</a> · <a target="_blank" rel="noopener" href="https://github.com/William-Liwei/apcl">代码</a> · <a href="/2026/05/31/KDD2026-APCL/">详细解读</a></p>
+<p>真实场景里的工业、传感或金融时间序列往往既没有标签，也很难提前知道“到底应该分成几类”。传统做法通常先凭经验固定一个聚类数 $K$，再做表示学习或聚类——$K$ 设错，特征空间和聚类边界就会一起跑偏。</p>
+<p><strong>APCL</strong> 尝试把“学表征”和“定类别数”放到同一个闭环里解决：</p>
+<ul>
+<li><strong>MDL 引导原型演化</strong>：依据最小描述长度（MDL）准则，让原型在训练中自适应分裂与合并，不需要提前盲猜 $K$；</li>
+<li><strong>层次原型与退火分配</strong>：通过粗细双层原型刻画多尺度时序模式，并结合从软到硬的退火机制处理类别间的模糊边界。</li>
+</ul>
+<p><img src="/assets/media/f8422e4453627bfbca40.webp" alt="APCL 方法框架" decoding="async" data-full="/about/images/apcl.png" width="1400" height="473"></p>
+<hr>
+<h2 id="2-高效生成：SDFlow（NeurIPS-2026）"><a href="#2-高效生成：SDFlow（NeurIPS-2026）" class="headerlink" title="2. 高效生成：SDFlow（NeurIPS 2026）"></a>2. 高效生成：SDFlow（NeurIPS 2026）</h2><p><strong>SDFlow: Similarity-Driven Flow Matching for Time Series Generation</strong><br><strong>NeurIPS 2026 · Main Track · Poster</strong>（共一第一）<br><a target="_blank" rel="noopener" href="https://arxiv.org/abs/2605.05736">arXiv</a> · <a target="_blank" rel="noopener" href="https://github.com/William-Liwei/SDFlow">代码</a></p>
+<p>看懂数据结构之后，下一个自然的问题是如何高质量地<strong>生成</strong>时间序列，尤其是<strong>长序列</strong>。自回归 token 生成容易在长程推理中累积误差且采样较慢；而在高维潜空间直接从标准高斯噪声起步，又常常忽略了真实时序数据内在的低维几何结构。</p>
+<p><strong>SDFlow</strong> 在冻结的相似性量化 VQ 潜空间中引入<strong>非自回归流匹配</strong>：</p>
+<ul>
+<li><strong>低秩锚点初始化</strong>：结合低秩流形结构构造更贴近数据几何的生成起点，缓解高维潜空间建模困难；</li>
+<li><strong>离散结构与连续动力结合</strong>：通过码本类别监督连接离散 token 语义与连续流匹配传输，在保留离散表示优势的同时实现整段序列的并行合成。</li>
+</ul>
+<p><img src="/assets/media/c8fa59f26b37b11af481.webp" alt="SDFlow 方法框架" decoding="async" loading="lazy" data-full="/about/images/sdflow.png" width="1400" height="670"></p>
+<hr>
+<h2 id="3-文本可控生成：ProtoFlowTS（AAAI-2027）"><a href="#3-文本可控生成：ProtoFlowTS（AAAI-2027）" class="headerlink" title="3. 文本可控生成：ProtoFlowTS（AAAI 2027）"></a>3. 文本可控生成：ProtoFlowTS（AAAI 2027）</h2><p><strong>ProtoFlowTS: Retrieval-Grounded Residual Flow for Text-Conditioned Time-Series Generation</strong><br><strong>AAAI 2027 · Main Technical Track</strong>（共一第一）</p>
+<p>很多实际需求不只是无条件合成，而是希望<strong>用一句自然语言描述直接控制生成结果</strong>（例如“前期出现短周期波动，中期持续下行，尾段回升并形成双峰”）。已有方法大多把文本直接注入单一条件生成器，把“先定位到合理的数据分布区域”和“再精修满足文本约束的局部波形”耦合在了一起，导致语义对齐和分布保真度往往顾此失彼。</p>
+<p><strong>ProtoFlowTS</strong> 提出了一个三阶段的 <strong>Route–Retrieve–Refine（路由—检索—精修）</strong> 框架：</p>
+<ol>
+<li><strong>离线潜空间构建</strong>：先仅用时间序列训练 VQ-VAE，得到稳定的离散潜空间；</li>
+<li><strong>冻结语义原型库</strong>：在训练集上联合时序潜变量与文本嵌入构建冻结的原型库，避免测试泄露并保留真实分布骨架；</li>
+<li><strong>路由检索 + 残差流精修</strong>：推理时先将查询文本路由到对应语义原型族，检索出一个合理的潜空间起点，再通过残差潜空间 Flow Matching 对起点做条件精修，生成既符合文字描述又不偏离真实分布的时间序列。</li>
+</ol>
+<p><img src="/assets/media/431ff00808cc6f634e16.webp" alt="ProtoFlowTS 方法框架" decoding="async" loading="lazy" data-full="/about/images/protoflowts.png" width="1400" height="599"></p>
+<hr>
+<h2 id="小结与延伸"><a href="#小结与延伸" class="headerlink" title="小结与延伸"></a>小结与延伸</h2><p>把这三篇工作放在一起看，其实背后贯穿着同一种建模习惯：<strong>先显式刻画数据的结构与原型，再把生成过程建立在这层结构之上</strong>——无论是无监督结构发现（APCL）、几何锚点引导的并行生成（SDFlow），还是基于语义原型检索的残差条件生成（ProtoFlowTS），都是同一条思路在不同任务上的延伸。</p>
+<p>沿着这条主线，我们也在继续推进多尺度统一表示与生成（如预印本 <a target="_blank" rel="noopener" href="https://arxiv.org/abs/2611.04825">UniFlow</a>），并把 APCL 与 SDFlow 的研究思路整理成了交互式时序数据工作台 <a target="_blank" rel="noopener" href="https://william-liwei.github.io/shuprophet/">SHU Prophet（鼠先知）</a>，尝试让这些方法从论文走向可验证的工程原型。</p>
+<p>非常感谢一路指导和合作的各位老师与伙伴。如果你也在做<strong>时间序列表示学习、离散潜空间建模、流匹配或可控数据合成</strong>，欢迎交流指正！</p>
+<p>引用信息与 BibTeX：<a href="/zh/about/publications/#protoflowts">ProtoFlowTS</a> · <a href="/zh/about/publications/#sdflow">SDFlow</a> · <a href="/zh/about/publications/#apcl">APCL</a>。完整列表见<a href="/zh/about/publications/">论文列表</a>。</p>
+</div>
+  </div>
+  
+  <section class="related-posts" aria-labelledby="related-heading"><h2 id="related-heading">继续阅读</h2><ul><li><a href="/2026/11/07/SDFlow-UniFlow/"><span>科研</span><strong>SDFlow 与 UniFlow：面向高效、多尺度时间序列生成的两项近期工作</strong><span aria-hidden="true">→</span></a></li><li><a href="/2026/08/09/APCL-Kudos-Research-Showcase/"><span>科研</span><strong>APCL 上线 Kudos Research Showcase</strong><span aria-hidden="true">→</span></a></li><li><a href="/2026/05/31/KDD2026-APCL/"><span>科研</span><strong>KDD2026-APCL</strong><span aria-hidden="true">→</span></a></li></ul></section>
+  
+  <nav class="post-neighbors" aria-label="Adjacent posts">
+    <div></div>
+    <div><span class="muted">下一篇</span><a href="/2026/11/07/SDFlow-UniFlow/">SDFlow 与 UniFlow：面向高效、多尺度时间序列生成的两项近期工作</a></div>
+  </nav>
+</article>
+
+</main>
+  <footer class="site-footer"><div class="wrap footer-inner"><span>© 2026 Wei Li</span><nav class="footer-links" aria-label="Footer"><a href="/">Home</a><a href="/about/">About</a><a href="/blog/">Blog</a><a href="/links/">Directory</a><a href="/atom.xml">RSS</a></nav></div></footer>
+</body>
+</html>
