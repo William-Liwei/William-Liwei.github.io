@@ -24,7 +24,7 @@ window.ABOUT_DATA = {
     orcid: "https://orcid.org/0009-0008-8108-4854"
   },
   news: [
-    { year: 2026, month: 12, content: "<strong>ProtoFlowTS</strong> accepted to the <strong>AAAI 2027 Main Technical Track</strong>." },
+    { year: 2026, month: 12, content: "<strong>ProtoFlowTS</strong> accepted to the <strong>AAAI 2027 Main Technical Track (CCF-A)</strong>." },
     { year: 2026, month: 11, content: "Our preprint <strong>UniFlow</strong> is now available on <a href=\"https://arxiv.org/abs/2611.04825\" target=\"_blank\" rel=\"noopener\">arXiv</a>." },
     { year: 2026, month: 10, content: "Awarded the <strong>National Scholarship</strong> and the <strong>Baosteel Scholarship</strong>." },
     { year: 2026, month: 9, content: "SDFlow accepted for <strong>Poster Presentation</strong> at <strong>NeurIPS 2026 (CCF-A)</strong>." },
@@ -48,13 +48,21 @@ window.ABOUT_DATA = {
     {
       title: "ProtoFlowTS: Retrieval-Grounded Residual Flow for Text-Conditioned Time-Series Generation",
       display_order: 0,
-      authors: "<strong>Li, W.</strong>, Xiao, J., Li, X., Sheng, L., Li, M., Dai, H., & Chen, G.",
+      authors: "<strong>Li, W.*</strong>, Xiao, J.*, Li, X., Sheng, L., Li, M., Dai, H., & Chen, G.",
       venue: "AAAI Conference on Artificial Intelligence (AAAI 2027)",
       year: 2027,
-      badges: [{ type: "ccf", text: "CCF-A" }, { type: "paper", text: "Accepted" }],
+      badges: [{ type: "ccf", text: "CCF-A" }, { type: "paper", text: "Main Track" }, { type: "author", text: "First Author" }],
       id: "protoflowts",
       selected: true,
-      thumbnail: "protoflowts.png"
+      thumbnail: "protoflowts.png",
+      summary: "Grounds text-conditioned time-series generation in a frozen semantic prototype bank and refines query-specific temporal details through residual latent flow matching.",
+      abstract: "ProtoFlowTS introduces a three-stage route-retrieve-refine framework for text-conditioned time-series generation. It learns a VQ-VAE latent space from time series, builds a frozen training-only prototype repository, routes each text query to semantic prototype families to retrieve a latent start state, and refines query-specific details with residual latent flow matching.",
+      bibtex: `@inproceedings{li2027protoflowts,
+  title={ProtoFlowTS: Retrieval-Grounded Residual Flow for Text-Conditioned Time-Series Generation},
+  author={Li, Wei and Xiao, Jingge and Li, Xiaofan and Sheng, L. and Li, M. and Dai, H. and Chen, G.},
+  booktitle={Proceedings of the AAAI Conference on Artificial Intelligence},
+  year={2027}
+}`
     },
     {
       title: "UniFlow: Unified Multi-Scale Flow Matching for Time Series Generation",
@@ -390,7 +398,7 @@ window.ABOUT_DATA = {
       year_end: 2026,
       month_end: 9,
       details: [
-        "<strong>ProtoFlowTS</strong> was accepted to the AAAI 2027 Main Technical Track."
+        "Co-led <strong>ProtoFlowTS (AAAI 2027, Main Technical Track)</strong> as first-listed co-first author: semantic prototype retrieval, latent-space localization, and residual Flow Matching for text-conditioned time-series generation."
       ]
     },
     {
