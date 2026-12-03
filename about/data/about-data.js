@@ -24,7 +24,7 @@ window.ABOUT_DATA = {
     orcid: "https://orcid.org/0009-0008-8108-4854"
   },
   news: [
-    { year: 2026, month: 12, content: "<strong>ProtoFlowTS</strong> accepted to the <strong>AAAI 2027 Main Technical Track (CCF-A)</strong>." },
+    { year: 2026, month: 12, content: "<strong>ProtoFlowTS</strong> accepted to the <strong>AAAI 2027 Main Technical Track (CCF-A)</strong>. <a href=\"/2026/12/02/Three-CCF-A-Time-Series-Papers/\">Read the overview →</a>" },
     { year: 2026, month: 11, content: "Our preprint <strong>UniFlow</strong> is now available on <a href=\"https://arxiv.org/abs/2611.04825\" target=\"_blank\" rel=\"noopener\">arXiv</a>." },
     { year: 2026, month: 10, content: "Awarded the <strong>National Scholarship</strong> and the <strong>Baosteel Scholarship</strong>." },
     { year: 2026, month: 9, content: "SDFlow accepted for <strong>Poster Presentation</strong> at <strong>NeurIPS 2026 (CCF-A)</strong>." },
@@ -52,6 +52,7 @@ window.ABOUT_DATA = {
       venue: "AAAI Conference on Artificial Intelligence (AAAI 2027)",
       year: 2027,
       badges: [{ type: "ccf", text: "CCF-A" }, { type: "paper", text: "Main Track" }, { type: "author", text: "First Author" }],
+      links: [{ type: "blog", url: "/2026/12/02/Three-CCF-A-Time-Series-Papers/" }],
       id: "protoflowts",
       selected: true,
       thumbnail: "protoflowts.png",
@@ -125,7 +126,10 @@ window.ABOUT_DATA = {
       year: 2026,
       month: 9,
       badges: [{ type: "ccf", text: "CCF-A" }, { type: "paper", text: "Full Paper" }, { type: "poster", text: "Poster" }, { type: "author", text: "First Author" }],
-      links: [{ type: "arxiv", url: "https://arxiv.org/abs/2605.05736" }],
+      links: [
+        { type: "arxiv", url: "https://arxiv.org/abs/2605.05736" },
+        { type: "github", url: "https://github.com/William-Liwei/SDFlow" }
+      ],
       id: "sdflow",
       selected: true,
       thumbnail: "sdflow.png",
@@ -330,6 +334,7 @@ window.ABOUT_DATA = {
       icon: "talk",
       title: "Talks & Presentations",
       items: [
+        { event: "Poster Presentation at NeurIPS 2026", role: 'Presented "SDFlow"' },
         { event: "Poster Presentation at KDD 2026", role: 'Presented "APCL"' },
         { event: "Oral Presentation at DASFAA 2026", role: 'Presented "ClusterPatchTST"' },
         { event: "Poster Presentation at ICASSP 2026", role: 'Presented "ScatterFusion" and "AWGformer"' },
@@ -411,7 +416,7 @@ window.ABOUT_DATA = {
       year_end: 2026,
       month_end: 9,
       details: [
-        "Studying pattern recognition and machine learning, with a focus on sign-language recognition, sequence modeling, and transferring time-series methods."
+        "Studied pattern recognition and machine learning, with a focus on sign-language recognition, sequence modeling, and transferring time-series methods."
       ]
     },
     {
@@ -447,8 +452,8 @@ window.ABOUT_DATA = {
       display_order: 5,
       year_start: 2024,
       month_start: 3,
-      year_end: 2026,
-      month_end: 9,
+      year_end: 2025,
+      month_end: 12,
       details: [
         "Developed a specialized database using MySQL and Streamlit for managing cultural heritage data (Buddhist head sculptures).",
         "Participated in data analysis and management tasks related to cultural relic preservation."
