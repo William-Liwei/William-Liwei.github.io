@@ -59,7 +59,7 @@ window.ABOUT_DATA = {
       abstract: "ProtoFlowTS introduces a three-stage route-retrieve-refine framework for text-conditioned time-series generation. It learns a VQ-VAE latent space from time series, builds a frozen training-only prototype repository, routes each text query to semantic prototype families to retrieve a latent start state, and refines query-specific details with residual latent flow matching.",
       bibtex: `@inproceedings{li2027protoflowts,
   title={ProtoFlowTS: Retrieval-Grounded Residual Flow for Text-Conditioned Time-Series Generation},
-  author={Li, Wei and Xiao, Jingge and Li, Xiaofan and Sheng, L. and Li, M. and Dai, H. and Chen, G.},
+  author={Li, Wei and Xiao, Jingge and Li, Xiaofan and Sheng, Li and Li, Meng and Dai, Haipeng and Chen, Guihai},
   booktitle={Proceedings of the AAAI Conference on Artificial Intelligence},
   year={2027}
 }`
