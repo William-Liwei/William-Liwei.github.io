@@ -26,6 +26,10 @@
     waste:{name:'环卫站',cost:6200,monthly:370,range:250,capacity:390,color:'#94c68b',effect:'削减相连街区的工业污染，为高密度住宅和商业提供额外市政支持。'},
     logistics:{name:'物流中心',cost:10300,monthly:690,range:290,capacity:360,color:'#d6a680',effect:'增加工业岗位需求和产出税收，少量改善商业供货；紧邻住宅会有卡车噪声。'}
   };
+  // Legacy civic records remain readable for save migration, but these four domains
+  // are no longer offered as new civic builds. Dedicated modules own new capacity,
+  // coverage, commute/response and operating costs.
+  const SERVICE_TYPES = Object.fromEntries(Object.entries(SERVICES).filter(([type])=>!['fire','police','school','clinic'].includes(type)));
   const DEFAULTS={lotPitch:25,roadSetback:7,frontage:31,maxAccess:48,serviceAccess:46,requireUtilities:true};
   const SQ = n => n*n, clamp=(n,a=0,b=1)=>Math.max(a,Math.min(b,n));
   const finite = n => typeof n==='number' && Number.isFinite(n);
@@ -551,5 +555,5 @@
     }
     return true;
   }
-  return {create,addZone,zoneFrontage,quoteRezoning,applyRezoning,addService,remove,setBudget,evaluate,quoteDirectTax,acceptsService,growthGates,tick,network,projectRoad,serviceAt,inPolygon,drawBuilding,ZONES,SERVICES,DEFAULTS};
+  return {create,addZone,zoneFrontage,quoteRezoning,applyRezoning,addService,remove,setBudget,evaluate,quoteDirectTax,acceptsService,growthGates,tick,network,projectRoad,serviceAt,inPolygon,drawBuilding,ZONES,SERVICES,SERVICE_TYPES,DEFAULTS};
 });

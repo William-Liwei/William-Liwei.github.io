@@ -17,7 +17,7 @@ $('map-name').textContent=map.name;document.querySelector('.brand p').textConten
 const serviceNames={fire:'消防',police:'警务',water:'供水',power:'电力',health:'医疗',clinic:'医疗',education:'教育',school:'教育',waste:'环卫站',park:'绿地',library:'图书馆',plaza:'市民广场',logistics:'物流中心'};
 const labels={residential:'住宅',commercial:'商业',office:'办公',industrial:'工业'};
 const techLabels={earthworks:'整地',arterial:'六/八车道路',signals:'交通信号',highway:'高速公路',bridge:'高架与桥梁',tunnel:'隧道',tram:'有轨电车',busLane:'公交专用车道',metro:'地铁',rail:'客运铁路',cargoRail:'货运铁路',cargoPort:'货运港口',cargoYard:'货物转运场',airport:'客运机场',cargoAirport:'货运机场',vocational:'职业学校',research:'科研院所',university:'大学',universityArea:'大学特别区',hospital:'综合医院',elder:'养老院',crematorium:'火葬场',industryProcessor:'产业加工厂',industryStorage:'产业仓库',mine:'采矿区',oil:'石油区',industryIntensive:'集约采集政策'};
-const defaults={gridAsset:'solar',campusDistrict:'',campusAsset:'engineering',parkDistrict:'',parkMode:'asset',parkAsset:'gate',parkPath:'trail',socialType:"cemetery",industryKind:"extractor",earthMode:"level",earthRadius:42,earthAmount:5,earthTarget:10,earthSmooth:60,frontageMode:"route",careType:"fire",justiceType:"police",schoolType:'primary',schoolFunding:100,activeType:'sidewalk',activeAction:'build',activeHeight:6,activeApproach:'stairs',profile:'r2',oneway:false,bus:false,startZ:0,endZ:0,shape:'line',roadBearing:'free',signalAction:'switch',signalPriority:'on',signalEW:50,signalCycle:26,signalOffset:0,parkingType:'small',parkingFee:0,parkingMode:'build',parkingShare:'shared',snap:true,flip:false,zone:'residential',density:2,depth:38,side:'both',service:'fire',utilityType:'water',utilitySnap:true,utilityShape:'straight',stationType:'tramStop',trackMode:'tram',trackStart:0,trackEnd:0,transitMode:'tram',districtType:'farm'};
+const defaults={gridAsset:'solar',campusDistrict:'',campusAsset:'engineering',parkDistrict:'',parkMode:'asset',parkAsset:'gate',parkPath:'trail',socialType:"cemetery",industryKind:"extractor",earthMode:"level",earthRadius:42,earthAmount:5,earthTarget:10,earthSmooth:60,frontageMode:"route",careType:"fire",justiceType:"police",schoolType:'primary',schoolFunding:100,activeType:'sidewalk',activeAction:'build',activeHeight:6,activeApproach:'stairs',profile:'r2',oneway:false,bus:false,startZ:0,endZ:0,shape:'line',roadBearing:'free',signalAction:'switch',signalPriority:'on',signalEW:50,signalCycle:26,signalOffset:0,parkingType:'small',parkingFee:0,parkingMode:'build',parkingShare:'shared',snap:true,flip:false,zone:'residential',density:2,depth:38,side:'both',service:'waste',utilityType:'water',utilitySnap:true,utilityShape:'straight',stationType:'tramStop',trackMode:'tram',trackStart:0,trackEnd:0,transitMode:'tram',districtType:'farm'};
 function normalizeSignals(input,nodes){
  const valid=new Set(nodes.map(n=>n.id));
  if(!input||typeof input!=='object')return {};
@@ -7799,7 +7799,7 @@ const TOOL_ALIASES={roadSection:'路段 划开 切分 分段 局部维修 局部
  inspect:'查看 选择',erase:'移除 删除'
 };
 const catalogBuckets={
- service:['公共服务','service',C.SERVICES,'市政服务 临街 绿地 垃圾 供水 供电'],
+ service:['公共服务','service',C.SERVICE_TYPES,'市政服务 临街 绿地 垃圾 供水 供电'],
  school:['学校与校园','schoolType',Q.TYPES,'学位 教育 入学 通学 培训'],
  campus:['学校与校园','campusAsset',CL.ASSETS,'大学 研究 学位 校园'],
  care:['消防与医疗','careType',K.TYPES,'救护 消防 诊疗 医疗 应急'],
@@ -7994,7 +7994,7 @@ const pinSpecs={
  utility:{utilityType:['water','power'],utilityShape:['straight','waypoints'],utilitySnap:'bool'},
  parking:{parkingMode:['build'],parkingType:pinKeys(P.LOTS),parkingFee:pinN(0,12)},
  active:{activeAction:['build'],activeType:pinKeys(A.TYPES),activeApproach:['stairs','ramp'],activeHeight:pinN(6,24)},
- station:{stationType:pinKeys(T.FACILITIES)},service:{service:pinKeys(C.SERVICES)},gridLife:{gridAsset:pinKeys(GR.TYPES)},
+ station:{stationType:pinKeys(T.FACILITIES)},service:{service:pinKeys(C.SERVICE_TYPES)},gridLife:{gridAsset:pinKeys(GR.TYPES)},
  district:{districtType:pinKeys(D.TYPES)},industry:{industryKind:pinKeys(X.MODULES)},schoolBuild:{schoolType:pinKeys(Q.TYPES),schoolFunding:pinN(0,100)},
  careBuild:{careType:pinKeys(K.TYPES)},justiceBuild:{justiceType:pinKeys(J.TYPES)},social:{socialType:pinKeys(R.TYPES)},
  earth:{earthMode:pinKeys(F.TOOLS),earthRadius:pinN(16,96),earthTarget:pinN(-30,160),earthAmount:pinN(1,26),earthSmooth:pinN(1,100)}
