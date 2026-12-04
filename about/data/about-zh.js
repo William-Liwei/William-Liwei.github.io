@@ -144,6 +144,8 @@ window.ABOUT_ZH = {
   "Optimization": "优化",
   "Bayesian Networks": "贝叶斯网络",
   "Genetic Algorithms": "遗传算法",
+  "NeurIPS 2026 Financial Assistance Award": "NeurIPS 2026 参会资助奖（Financial Assistance Award）",
+  "Neural Information Processing Foundation": "NeurIPS 基金会",
   "National Scholarship": "国家奖学金",
   "Ministry of Education of China": "教育部",
   "Baosteel Scholarship": "宝钢奖学金",

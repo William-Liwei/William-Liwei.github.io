@@ -362,6 +362,7 @@ window.ABOUT_DATA = {
     { title: "Research on Product Assembly Strategy Optimization", desc: "Led a research project applying Bayesian decision networks and genetic algorithms to optimize complex assembly strategies for products with variable components and processes.", tags: ["Optimization", "Bayesian Networks", "Genetic Algorithms"], links: [] }
   ],
   honors: [
+    { year: 2026, month: 10, name: "NeurIPS 2026 Financial Assistance Award", level: "Neural Information Processing Foundation" },
     { year: 2026, month: 10, name: "National Scholarship", level: "Ministry of Education of China" },
     { year: 2026, month: 10, name: "Baosteel Scholarship", level: "Baosteel Education Foundation" },
     { year: 2026, month: 5, name: "ASC Student Supercomputer Challenge", level: "International First Prize" },
