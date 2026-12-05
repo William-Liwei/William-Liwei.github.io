@@ -318,6 +318,7 @@ window.ABOUT_DATA = {
       icon: "review",
       title: "Academic Service",
       items: [
+        { event: "Knowledge-Based Systems (Q1, CCF-C)", role: "Reviewer (Invited)" },
         { event: "IEEE International Conference on Acoustics, Speech, and Signal Processing (ICASSP 2027)", role: "Reviewer (Invited)" },
         { event: "Frontiers in Physics (Interdisciplinary Physics)", role: "Reviewer" },
         { event: "Conference on Neural Information Processing Systems (NeurIPS 2026)", role: "Ethics Reviewer (Invited)" },
