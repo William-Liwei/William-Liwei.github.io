@@ -1,0 +1,127 @@
+name: Refresh CCF Online Deadlines
+
+on:
+  schedule:
+    # Weekly on Monday at 03:17 UTC (11:17 Asia/Shanghai)
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  refresh-and-deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install js-yaml in temporary workspace
+        run: |
+          mkdir -p /tmp/ccf-refresh
+          npm --prefix /tmp/ccf-refresh install --no-save js-yaml@4.1.0
+          cp ccf/assets/lib.js /tmp/ccf-refresh/lib.mjs
+
+      - name: Refresh CCF conference deadlines
+        id: refresh
+        run: |
+          node --input-type=module <<'EOF'
+          import { readFileSync, writeFileSync } from 'node:fs';
+          import { createRequire } from 'node:module';
+          import { createConferenceIndex, findConferenceRows, processConferences } from '/tmp/ccf-refresh/lib.mjs';
+
+          const require = createRequire('/tmp/ccf-refresh/package.json');
+          const yaml = require('js-yaml');
+
+          const MIRRORS = [
+            'https://raw.githubusercontent.com/ccfddl/ccfddl.github.io/page/conference',
+            'https://ccfddl.com/conference'
+          ];
+
+          async function fetchFile(name) {
+            const errors = [];
+            for (const base of MIRRORS) {
+              try {
+                const res = await fetch(`${base}/${name}`, { signal: AbortSignal.timeout(45000) });
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                return await res.text();
+              } catch (err) {
+                errors.push(`${base}: ${err.message}`);
+              }
+            }
+            throw new Error(`Failed to fetch ${name}: ${errors.join('; ')}`);
+          }
+
+          const confs = yaml.load(await fetchFile('allconf.yml'));
+          const accs = yaml.load(await fetchFile('allacc.yml'));
+          const rows = processConferences(confs, accs);
+          if (!Array.isArray(rows) || rows.length < 100) {
+            throw new Error(`Unexpected conference row count: ${rows?.length}`);
+          }
+
+          const ccfList = JSON.parse(readFileSync('ccf/data/ccf-list.json', 'utf8'));
+          const ccfConf = createConferenceIndex(ccfList.filter((r) => r.type === '会议'));
+          for (const row of rows) {
+            if (row.rank && row.rank !== 'N') continue;
+            const level = findConferenceRows(ccfConf, row)?.[0]?.level;
+            if (level) row.rank = level;
+          }
+
+          const prev = JSON.parse(readFileSync('ccf/data/conferences.json', 'utf8'));
+          const rowsChanged = JSON.stringify(prev.rows) !== JSON.stringify(rows);
+          const nowIso = new Date().toISOString();
+          const prevTime = Date.parse(prev.updated || 0);
+          const stale = !Number.isFinite(prevTime) || (Date.now() - prevTime) > 6 * 86400 * 1000;
+
+          if (!rowsChanged && !stale) {
+            console.log('[ccf-refresh] Conferences unchanged and snapshot is fresh; skipping commit.');
+            writeFileSync(process.env.GITHUB_OUTPUT, 'changed=false\n', { flag: 'a' });
+            process.exit(0);
+          }
+
+          writeFileSync('ccf/data/conferences.json', JSON.stringify({ updated: nowIso, rows }));
+          const meta = JSON.parse(readFileSync('ccf/data/meta.json', 'utf8'));
+          meta.built = nowIso.slice(0, 10);
+          meta.conferencesUpdated = nowIso;
+          writeFileSync('ccf/data/meta.json', JSON.stringify(meta));
+          console.log(`[ccf-refresh] Updated ${rows.length} conference rows (${nowIso}).`);
+          writeFileSync(process.env.GITHUB_OUTPUT, 'changed=true\n', { flag: 'a' });
+          EOF
+
+      - name: Commit updated CCF snapshot
+        if: steps.refresh.outputs.changed == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add ccf/data/conferences.json ccf/data/meta.json
+          git diff --cached --quiet || git commit -m "chore(ccf): auto-refresh conference deadlines"
+          git push
+
+      - name: Setup Pages
+        if: steps.refresh.outputs.changed == 'true'
+        uses: actions/configure-pages@v5
+
+      - name: Upload artifact
+        if: steps.refresh.outputs.changed == 'true'
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: .
+
+      - name: Deploy to GitHub Pages
+        if: steps.refresh.outputs.changed == 'true'
+        id: deployment
+        uses: actions/deploy-pages@v5
