@@ -27,7 +27,7 @@ window.ABOUT_DATA = {
     { year: 2026, month: 12, content: "<strong>ProtoFlowTS</strong> accepted to the <strong>AAAI 2027 Main Technical Track (CCF-A)</strong>. <a href=\"/2026/12/02/Three-CCF-A-Time-Series-Papers/\">Read the overview →</a>" },
     { year: 2026, month: 11, content: "Our preprint <strong>UniFlow</strong> is now available on <a href=\"https://arxiv.org/abs/2611.04825\" target=\"_blank\" rel=\"noopener\">arXiv</a>." },
     { year: 2026, month: 10, content: "Awarded the <strong>National Scholarship</strong> and the <strong>Baosteel Scholarship</strong>." },
-    { year: 2026, month: 9, content: "SDFlow accepted for <strong>Poster Presentation</strong> at <strong>NeurIPS 2026 (CCF-A)</strong>." },
+    { year: 2026, month: 9, content: "SDFlow accepted for <strong>Poster Presentation</strong> at <strong>NeurIPS 2026 (CCF-A)</strong>. <a href=\"/2026/11/07/SDFlow-UniFlow/\">Read the paper story →</a>" },
     { year: 2026, month: 8, content: "APCL accepted to <strong>KDD 2026 (CCF-A)</strong> and presented as a poster. <a href=\"/2026/05/31/KDD2026-APCL/\">Read the paper story →</a>" },
     { year: 2026, month: 5, content: "Won <strong>International First Prize</strong> at <strong>ASC26</strong>." },
     { year: 2026, month: 2, content: "One full paper (ClusterPatchTST) accepted for <strong>Oral Presentation</strong> at <strong>DASFAA 2026 (CCF-B)</strong>." },
@@ -75,7 +75,8 @@ window.ABOUT_DATA = {
       badges: [{ type: "paper", text: "Preprint" }, { type: "author", text: "Co-first Author" }],
       links: [
         { type: "arxiv", url: "https://arxiv.org/abs/2611.04825" },
-        { type: "github", url: "https://github.com/William-Liwei/uniflow" }
+        { type: "github", url: "https://github.com/William-Liwei/uniflow" },
+        { type: "blog", url: "/2026/11/07/SDFlow-UniFlow/" }
       ],
       id: "uniflow",
       thumbnail: "uniflow.png",
@@ -128,7 +129,8 @@ window.ABOUT_DATA = {
       badges: [{ type: "ccf", text: "CCF-A" }, { type: "paper", text: "Full Paper" }, { type: "poster", text: "Poster" }, { type: "author", text: "First Author" }],
       links: [
         { type: "arxiv", url: "https://arxiv.org/abs/2605.05736" },
-        { type: "github", url: "https://github.com/William-Liwei/SDFlow" }
+        { type: "github", url: "https://github.com/William-Liwei/SDFlow" },
+        { type: "blog", url: "/2026/11/07/SDFlow-UniFlow/" }
       ],
       id: "sdflow",
       selected: true,
@@ -153,7 +155,10 @@ window.ABOUT_DATA = {
       year: 2026,
       month: 2,
       badges: [{ type: "ccf", text: "CCF-B" }, { type: "paper", text: "Full Paper" }, { type: "oral", text: "Oral" }, { type: "author", text: "Sole Author" }],
-      links: [{ type: "doi", label: "DOI", url: "https://doi.org/10.1007/978-981-92-0372-7_31" }],
+      links: [
+        { type: "doi", label: "DOI", url: "https://doi.org/10.1007/978-981-92-0372-7_31" },
+        { type: "blog", url: "/2026/02/04/DASFAA2026Accepted/" }
+      ],
       id: "clusterpatchtst",
       thumbnail: "clusterpatchtst.png",
       summary: "Combines causal clustering and uncertainty modeling to address structural differences between series in forecasting.",
@@ -173,7 +178,10 @@ window.ABOUT_DATA = {
       year: 2026,
       month: 1,
       badges: [{ type: "ccf", text: "CCF-B" }, { type: "author", text: "Sole Author" }],
-      links: [{ type: "doi", label: "DOI", url: "https://doi.org/10.1109/ICASSP55912.2026.11462616" }],
+      links: [
+        { type: "doi", label: "DOI", url: "https://doi.org/10.1109/ICASSP55912.2026.11462616" },
+        { type: "blog", url: "/2026/01/24/ICASSP2026Accepted/" }
+      ],
       id: "scatterfusion",
       thumbnail: "scatterfusion.png",
       abstract: "Combines hierarchical scattering transforms with multiscale fusion to extract stable time-frequency representations under noise and scale variation.",
@@ -194,7 +202,8 @@ window.ABOUT_DATA = {
       badges: [{ type: "ccf", text: "CCF-B" }, { type: "author", text: "Sole Author" }],
       links: [
         { type: "doi", label: "DOI", url: "https://doi.org/10.1109/ICASSP55912.2026.11461228" },
-        { type: "arxiv", url: "https://arxiv.org/abs/2601.20409" }
+        { type: "arxiv", url: "https://arxiv.org/abs/2601.20409" },
+        { type: "blog", url: "/2026/01/24/ICASSP2026Accepted/" }
       ],
       id: "awgformer",
       thumbnail: "awgformer.png",
@@ -235,7 +244,11 @@ window.ABOUT_DATA = {
       year: 2025,
       month: 6,
       badges: [{ type: "ccf", text: "CCF-C" }, { type: "oral", text: "Oral" }, { type: "author", text: "Sole Author" }],
-      links: [{ type: "doi", label: "DOI", url: "https://doi.org/10.1007/978-3-032-04549-2_3" }, { type: "github", url: "https://github.com/William-Liwei/SWIFT" }],
+      links: [
+        { type: "doi", label: "DOI", url: "https://doi.org/10.1007/978-3-032-04549-2_3" },
+        { type: "github", url: "https://github.com/William-Liwei/SWIFT" },
+        { type: "blog", url: "/2025/06/25/SWIFT/" }
+      ],
       id: "swift",
       thumbnail: "swift.png",
       abstract: "Combines state-space modeling with wavelet-based multiscale decomposition to learn stable temporal representations for long-horizon forecasting.",
@@ -256,7 +269,11 @@ window.ABOUT_DATA = {
       year: 2025,
       month: 5,
       badges: [{ type: "ccf", text: "CCF-C" }, { type: "oral", text: "Oral" }, { type: "author", text: "First Author" }],
-      links: [{ type: "doi", label: "DOI", url: "https://doi.org/10.1007/978-981-96-9815-8_27" }, { type: "github", url: "https://github.com/William-Liwei/EnergyPatchTST" }],
+      links: [
+        { type: "doi", label: "DOI", url: "https://doi.org/10.1007/978-981-96-9815-8_27" },
+        { type: "github", url: "https://github.com/William-Liwei/EnergyPatchTST" },
+        { type: "blog", url: "/2025/05/31/EnergyPatchTST/" }
+      ],
       id: "energypatchtst",
       thumbnail: "energypatchtst.png",
       summary: "Pairs multiscale temporal modeling with uncertainty estimation to forecast energy demand and describe the reliability of predictions.",

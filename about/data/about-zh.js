@@ -80,7 +80,7 @@ window.ABOUT_ZH = {
   "Proposes a lightweight multiscale state-space architecture for efficient time series forecasting.": "提出轻量级多尺度状态空间架构，实现高效的时间序列预测。",
   "Combines adaptive triple-fusion modeling with ARIMA-state space dynamics to forecast national Olympic medal counts.": "结合自适应三重融合建模与 ARIMA 状态空间动力学，预测各国奥运奖牌分布。",
   "Awarded the <strong>National Scholarship</strong> and the <strong>Baosteel Scholarship</strong>.": "获得<strong>国家奖学金</strong>与<strong>宝钢奖学金</strong>。",
-  "SDFlow accepted for <strong>Poster Presentation</strong> at <strong>NeurIPS 2026 (CCF-A)</strong>.": "SDFlow 被 <strong>NeurIPS 2026（CCF-A）</strong>录用，以<strong>海报</strong>形式展示。",
+  "SDFlow accepted for <strong>Poster Presentation</strong> at <strong>NeurIPS 2026 (CCF-A)</strong>. <a href=\"/2026/11/07/SDFlow-UniFlow/\">Read the paper story →</a>": "SDFlow 被 <strong>NeurIPS 2026（CCF-A）</strong>录用，以<strong>海报</strong>形式展示。<a href=\"/2026/11/07/SDFlow-UniFlow/\">阅读研究介绍 →</a>",
   "APCL accepted to <strong>KDD 2026 (CCF-A)</strong> and presented as a poster. <a href=\"/2026/05/31/KDD2026-APCL/\">Read the paper story →</a>": "APCL 被 <strong>KDD 2026（CCF-A）</strong>录用并进行海报展示。<a href=\"/2026/05/31/KDD2026-APCL/\">阅读研究介绍 →</a>",
   "Won <strong>International First Prize</strong> at <strong>ASC26</strong>.": "获得 <strong>ASC26</strong> <strong>国际一等奖</strong>。",
   "One full paper (ClusterPatchTST) accepted for <strong>Oral Presentation</strong> at <strong>DASFAA 2026 (CCF-B)</strong>.": "ClusterPatchTST 被 <strong>DASFAA 2026（CCF-B）</strong>录用为完整论文，并进行<strong>口头报告</strong>。",
