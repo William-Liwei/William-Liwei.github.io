@@ -318,16 +318,16 @@ window.ABOUT_DATA = {
       icon: "review",
       title: "Academic Service",
       items: [
-        { event: "Knowledge-Based Systems (Q1, CCF-C)", role: "Reviewer (Invited)" },
-        { event: "IEEE International Conference on Acoustics, Speech, and Signal Processing (ICASSP 2027)", role: "Reviewer (Invited)" },
-        { event: "Frontiers in Physics (Interdisciplinary Physics)", role: "Reviewer (Invited)" },
         { event: "Conference on Neural Information Processing Systems (NeurIPS 2026)", role: "Ethics Reviewer (Invited)" },
         { event: "AAAI Conference on Artificial Intelligence (AAAI 2027)", role: "Program Committee Member / Reviewer (Invited)" },
         { event: "Neural Networks (Q1, CCF-B)", role: "Reviewer (Invited)" },
-        { event: "Ain Shams Engineering Journal (Q1)", role: "Reviewer (Invited)" },
-        { event: "International Conference on Artificial Neural Networks (ICANN 2026)", role: "Reviewer (Invited)" },
         { event: "AAAI Conference on Artificial Intelligence (AAAI 2026)", role: "Reviewer" },
-        { event: "International Conference on Artificial Neural Networks (ICANN 2025)", role: "Reviewer (3 submissions)" }
+        { event: "IEEE International Conference on Acoustics, Speech, and Signal Processing (ICASSP 2027)", role: "Reviewer (Invited)" },
+        { event: "Knowledge-Based Systems (Q1, CCF-C)", role: "Reviewer (Invited)" },
+        { event: "International Conference on Artificial Neural Networks (ICANN 2026)", role: "Reviewer (Invited)" },
+        { event: "International Conference on Artificial Neural Networks (ICANN 2025)", role: "Reviewer (3 submissions)" },
+        { event: "Ain Shams Engineering Journal (Q1)", role: "Reviewer (Invited)" },
+        { event: "Frontiers in Physics (Interdisciplinary Physics)", role: "Reviewer (Invited)" }
       ]
     },
     {
