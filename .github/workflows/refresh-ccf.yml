@@ -16,11 +16,10 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  refresh-and-deploy:
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+  refresh:
     runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.refresh.outputs.changed }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -121,7 +120,17 @@ jobs:
         with:
           path: .
 
+  deploy:
+    needs: refresh
+    if: needs.refresh.outputs.changed == 'true'
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Wait briefly for artifact indexing
+        run: sleep 5
+
       - name: Deploy to GitHub Pages
-        if: steps.refresh.outputs.changed == 'true'
         id: deployment
         uses: actions/deploy-pages@v5
