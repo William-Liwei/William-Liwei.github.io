@@ -318,7 +318,8 @@ $('wellbeing-lot').onchange=renderWellbeingDetail;
 $('wellbeing-map-score').onchange=()=>{wellMarkerCache=null;lastSignature='';setLayer('wellbeing');};
 $('wellbeing-locate').onclick=()=>selectWellbeingLot($('wellbeing-lot').value);
 const layers={soil:['历史土壤污染','越深的棕色代表较多的矿油残留；标记是真实存量位置，不代表当前排烟。可在产业供应链看治理。'],gridLife:['水电设施与稳供','设施标记显示发电、供水、调蓄、备用和处理功能。切换水网和电网图层可看实际供给。'],works:['道路养护与环卫','路面：绿为状态良好、黄为磨损、红为严重磨损。深色的建筑标记表示有待清运垃圾。'],campuses:['大学校园','学校、院系、宿舍、图书馆和实验楼。校内通路断开会影响招生和科研。'],parks:['公园规划','入口和设施须接进真实步道；亮色标记连接，游客必须能从城市走到入口。'],wellbeing:['满意度与幸福度','绿：70 分及以上，黄：50–69 分，珊瑚红：低于 50 分。可切换当月满意度和长期幸福度；点击住区查看原因。'],progress:["土地与科技","经营模式的新城须先购买相邻地块，再动土。科技树按可验证的经营里程碑和科研院所发放点数。老存档原施工范围保持不变。"],social:["市民照护与科研","显示墓园、火葬场、婴幼儿与产后照护中心、养老院和研究所。右侧可查经费、名额、等候与科研点。"],industry:["产业供应链","查看各区的开采、加工、仓储、外运和剩余资源。把采集、加工、仓库和市场用可以往返的道路串起来。"],earth:["海拔与坡度","5 米一条等高线。越密越陡，坡地可先整平；深色山脊受保护。土方可先列入蓝图，取消不扣款。"],serviceOps:["交通运营","读取各线路的容量、班距、待乘人次、车队成本和票款。出租车场按可达道路派车。"],labor:["就业与收入","住宅按就业比例显示颜色，企业点显示岗位是否空缺。右侧可区分交通不通、技能不符和岗位不足。"],care:["消防与医疗","地图显示消防、诊所、医院、社区中心和转诊等候点；绿色表示上月接受过社区走访的住宅。"],justice:["司法与市政","蓝色：调查。紫色：法院候审。橙色：待转送。地块上的点可在司法面板定位；路网单行和封路影响转送。"],schoolAccess:['学位与通学','圆点标出住区：绿色已入学，黄色有人候补，红色有需求但无人入学。校旁显示上月实际用位；切断道路会在下月重新分配。'],incidents:['应急事件','图标是待处理事件；点列表定位，事件优先级会改变有限服务如何派出。风险热区不是已发生事件。'],active:['步行与骑行','淡蓝为步行道，金色为天桥，绿色为自行车道。用「慢行」的试走功能检查连通。'],parking:['停车','P 表示公共场库，数字是已用／总位；红色已满，灰色未接通。小圆点是路侧位，蓝色队尾表示等待停车。'],connections:['对外连接','公路、铁路、港口和航空的城市外接点；铁路必须铺轨连到边界。'],resources:['自然资源','选特别分区类型后查看相应资源。'],districts:['特别分区','显示特别区边界及其用途。'],routes:['铁路、水运和航线','可查看有效线路和已建轨道、车辆段。'],none:['实景','鸟瞰地形、建筑、人车与道路。'],traffic:['道路交通','橙线：该方向正在排队。紫线：队尾堵住上游入口。用查阅工具点击道路查看停在哪、为什么。'],transit:['公共交通','青色标出有效公交线路；断线不发车。'],elevation:['高程／隧道','高架、桥梁与地下通道按高程显色。'],zones:['土地用途','住区、商业、办公与工业分色。'],land:['建设潜力','有道路、基础设施和服务的地块更容易升高密度。'],fire:['消防覆盖','由消防站经路网抵达；互不连通的道路不会跨河覆盖。'],police:['警务覆盖','由警务设施经道路提供。'],water:['供水覆盖','供水设施经道路计算覆盖；本版没有独立管线。'],power:['电力覆盖','电力设施经道路计算覆盖；本版没有独立电网。']};
-function civicTypes(){return C.SERVICE_TYPES||C.SERVICES||{}}
+const dedicatedCivicTypes=new Set(['fire','police','school','clinic']);
+function civicTypes(){return C.SERVICE_TYPES||Object.fromEntries(Object.entries(C.SERVICES||{}).filter(([id])=>!dedicatedCivicTypes.has(id)));}
 function serviceKeys(){let v=civicTypes();return Array.isArray(v)?v.map(x=>typeof x==='string'?x:x.id||x.type):Object.keys(v).length?Object.keys(v):['fire','police','water','power'];}
 for(let k of serviceKeys())if(!layers[k])layers[k]=[(serviceNames[k]||k)+'覆盖','沿可达道路计算服务覆盖，地块得分可用查阅工具查看。'];
 layers.water[1]='蓝线是水管。连接到供水源且有余量才供水；独立网络未启用时保留旧存档供水方式。';
@@ -5410,6 +5411,10 @@ function beginPlan(trial,r,geometry,title,kind,info=''){
  const activeIds=new Set(trial.civic.lots.map(l=>l.id)),released=city.civic.lots.filter(l=>!activeIds.has(l.id));
  if(released.length){
   const built=released.filter(l=>l.level>0).length;
+  if(kind==='road'){
+   geometry={...geometry,demolitionFootprints:released.map(l=>({points:lotFootprint(l),built:l.level>0})),
+    impactMarks:[...(geometry.impactMarks||[]),...released.filter(l=>l.level>0).map(({x,y})=>({x,y}))]};
+  }
   info+=(info?' · ':'')+'腾出 '+released.length+' 块已划地块'+(built?'（将拆除 '+built+' 栋已开发建筑）':'（尚未开发）');
  }
  const transportChange=['road','roadSection','upgrade','erase','junction','track','station','line','bus'].includes(kind);
@@ -5664,16 +5669,18 @@ function quoteRoadPoints(points,first,end,guide){
  const hit=points.some(p=>Math.abs(p.z||0)<2.5&&(parkedLand(p,half)||campusLand(p,half)||justiceLand(p,half)||careLand(p,half)||taxiAt(p)||industryAt(p)||socialAt(p)));
  const permit=checkBuildAccess('road',{kind:'road',points,width:half*2},city);
  const geo=permit.ok?terrainRoad(points,N.profiles[opts.profile],half*2):permit;
+ const lockedSet=new Set(permit.locked||[]);
+ const lockedTiles=lockedSet.size?progressMapTiles().filter(t=>lockedSet.has(t.id)).map(({id,x0,y0,x1,y1})=>({id,bounds:{x0,y0,x1,y1}})):[];
  const r=hit?{ok:false,reason:'道路与已建设施冲突，请改线；分区本身不会阻挡'}:!geo.ok?geo:N.check(city.network,points,opts,[first,end]);
  const hits=new Map((r.hits||[]).filter(h=>N.dist(h.p,first)>2&&N.dist(h.p,end)>2).map(h=>[Math.round(h.p.x)+':'+Math.round(h.p.y),h.p]));
  const split=new Map((r.overpasses||[]).map(h=>[Math.round(h.p.x)+':'+Math.round(h.p.y),h]));
- return {r,geometry:{points,slope:geo.grade,overpasses:[...split.values()],impactMarks:r.obstruction?[r.obstruction.p]:[],kind:'road',control:guide,snapped:!!(end.node||end.edge||end.gate),arrow:!!(opts.oneway||N.profiles[opts.profile]?.oneway),junctions:[...hits.values()],width:N.crossSection(N.profiles[opts.profile]).width,valid:r.ok}};
+ return {r,geometry:{points,lockedTiles,slope:geo.grade,overpasses:[...split.values()],impactMarks:r.obstruction?[r.obstruction.p]:[],kind:'road',control:guide,snapped:!!(end.node||end.edge||end.gate),arrow:!!(opts.oneway||N.profiles[opts.profile]?.oneway),junctions:[...hits.values()],width:N.crossSection(N.profiles[opts.profile]).width,valid:r.ok}};
 }
 function completeRoad(end){
  const {r,geometry,proof}=roadDraft(end);
  if(!r.ok){
   if(usingSwitchback()){updatePreview();return notify(r.reason+'；草稿仍保留',true);}
-  roadFault=r.obstruction?{start:draft[0],control:draft[1],network:city.network,options:roadFaultOptions(),geometry,reason:r.reason}:null;
+  roadFault=r.obstruction||geometry.lockedTiles?.length?{start:draft[0],control:draft[1],network:city.network,options:roadFaultOptions(),geometry,reason:r.reason}:null;
   updatePreview();return notify(r.reason,true);
  }
  roadFault=null;
@@ -6459,7 +6466,9 @@ function updatePreviewWork(){
  if(tool==='road'&&hover){
   const end=draft.length?roadEndPoint(hover):roadPoint(hover,opts.startZ);
   const anchor=roadAnchor(end);
-  if(!draft.length){preview={points:[end],kind:'road',snapped:!!(end.node||end.edge||end.gate)};label('选起点 · '+anchor+' · '+Math.round(end.z)+' m');return;}
+  if(!draft.length){preview={points:[end],kind:'road',snapped:!!(end.node||end.edge||end.gate)};const land=city.progression;
+   const tile=G.tileAt(land,end),status=land.sandbox||land.legacy?'':tile?' · '+tile+(land.owned.includes(tile)?' 已拥有':' 未购买'):'';
+   label('选起点 · '+anchor+' · '+Math.round(end.z)+' m'+status);return;}
   if(opts.shape==='curve'&&draft.length===1){
    preview={points:[draft[0],hover],kind:'line'};label('点击放置控制点，再选终点');return;
   }
@@ -7799,7 +7808,7 @@ const TOOL_ALIASES={roadSection:'路段 划开 切分 分段 局部维修 局部
  inspect:'查看 选择',erase:'移除 删除'
 };
 const catalogBuckets={
- service:['公共服务','service',C.SERVICE_TYPES,'市政服务 临街 绿地 垃圾 供水 供电'],
+ service:['公共服务','service',civicTypes(),'市政服务 临街 绿地 垃圾 供水 供电'],
  school:['学校与校园','schoolType',Q.TYPES,'学位 教育 入学 通学 培训'],
  campus:['学校与校园','campusAsset',CL.ASSETS,'大学 研究 学位 校园'],
  care:['消防与医疗','careType',K.TYPES,'救护 消防 诊疗 医疗 应急'],
@@ -7994,7 +8003,7 @@ const pinSpecs={
  utility:{utilityType:['water','power'],utilityShape:['straight','waypoints'],utilitySnap:'bool'},
  parking:{parkingMode:['build'],parkingType:pinKeys(P.LOTS),parkingFee:pinN(0,12)},
  active:{activeAction:['build'],activeType:pinKeys(A.TYPES),activeApproach:['stairs','ramp'],activeHeight:pinN(6,24)},
- station:{stationType:pinKeys(T.FACILITIES)},service:{service:pinKeys(C.SERVICE_TYPES)},gridLife:{gridAsset:pinKeys(GR.TYPES)},
+ station:{stationType:pinKeys(T.FACILITIES)},service:{service:pinKeys(civicTypes())},gridLife:{gridAsset:pinKeys(GR.TYPES)},
  district:{districtType:pinKeys(D.TYPES)},industry:{industryKind:pinKeys(X.MODULES)},schoolBuild:{schoolType:pinKeys(Q.TYPES),schoolFunding:pinN(0,100)},
  careBuild:{careType:pinKeys(K.TYPES)},justiceBuild:{justiceType:pinKeys(J.TYPES)},social:{socialType:pinKeys(R.TYPES)},
  earth:{earthMode:pinKeys(F.TOOLS),earthRadius:pinN(16,96),earthTarget:pinN(-30,160),earthAmount:pinN(1,26),earthSmooth:pinN(1,100)}

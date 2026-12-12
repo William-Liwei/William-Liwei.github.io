@@ -1163,6 +1163,7 @@
         for(const marker of array(g.impactMarks)){const p=p3(marker);circle(c,p.x,p.y,4.7,'#883445','#ffdcd6',1);}
         for(const marker of array(g.gainMarks)){const p=p3(marker);circle(c,p.x,p.y,4.7,'#176751','#b7fae5',1);label(c,'+',p.x,p.y,6.7,'#f2fff8',850);}
         for(const parcel of array(g.parcels))shape(c,parcel.map(p3),'#78c8f64d','#aadbff',.8);
+        for(const q of array(g.demolitionFootprints))shape(c,array(q.points).map(p3),q.built?'#ee706e8a':'#ffcc7054',q.built?'#fff0ce':'#ffda8a',1.25);
         for(const path of array(g.paths))if(path.purpose==='service-access')line(c,array(path.points).map(p3),'#b6ded4',1.65,[3,2]);
         for(const path of array(g.paths)){if(path.purpose==='service-move')line(c,array(path.points).map(p3),'#f9c673',1.8,[6,4]);else if(path.purpose==='section-before'||path.purpose==='section-after')line(c,array(path.points).map(p3),path.purpose==='section-before'?'#92e4ff':'#ffd387',2.3,[5,3]);}
         const q=p[Math.floor((p.length-1)/2)];
@@ -1257,6 +1258,12 @@
         }
       }
       const preview=opts.preview;
+      for(const {id,bounds:b} of array(preview?.lockedTiles)){
+        if(!b||b.x1<left||b.x0>right||b.y1<top||b.y0>bottom)continue;
+        const ring=[{x:b.x0,y:b.y0},{x:b.x1,y:b.y0},{x:b.x1,y:b.y1},{x:b.x0,y:b.y1}];
+        shape(c,ring,'#da675633','#ffc4a7',1.8);
+        label(c,id+' 未购买',(b.x0+b.x1)/2,(b.y0+b.y1)/2,10,'#fff4dd',850);
+      }
       const proposed=array(preview?.points??preview?.pts??preview?.poly??(Array.isArray(preview)?preview:null)).map(point).map(p3);
       if(preview?.detour?.length>1){
         const ps=preview.detour.map(p3);
@@ -1295,6 +1302,7 @@
         for(const p of [proposed[0],proposed.at(-1)])circle(c,p.x,p.y,3.9,col,accent,1.3);
         for(const strip of array(preview.strips))line(c,strip.map(p3),ok?'#3d9d70':'#ad6254',3.2);
         for(const parcel of array(preview.parcels))shape(c,parcel.map(p3),ok?'#72d5ac75':'#e6928050',accent,.9);
+        for(const q of array(preview.demolitionFootprints))shape(c,array(q.points).map(p3),q.built?'#ee706e8a':'#ffcc7054',q.built?'#fff0ce':'#ffda8a',1.25);
         for(const path of array(preview.paths))if(path.purpose==='service-access')line(c,array(path.points).map(p3),accent,1.7,[3,2]);
         for(const path of array(preview.paths)){if(path.purpose==='service-move')line(c,array(path.points).map(p3),'#ac6430',2.2,[6,4]);else if(path.purpose==='switchback-next')line(c,array(path.points).map(p3),'#7be7dc',1.8,[5,4]);else if(path.purpose==='section-before'||path.purpose==='section-after'){const ps=array(path.points).map(p3);line(c,ps,'#183347',5);line(c,ps,path.purpose==='section-before'?'#92e4ff':'#ffd387',2.6);}}
         for(const [i,point] of array(preview.marks).entries()){

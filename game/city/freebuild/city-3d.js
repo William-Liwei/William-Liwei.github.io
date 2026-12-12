@@ -643,6 +643,10 @@ class City3D{
    for(const p of paths){const next=p.purpose==='switchback-next',section=p.purpose==='section-before'?'#92e4ff':p.purpose==='section-after'?'#ffd387':null;outline(list(p.points||p).filter(xy),next?'#b3d6ec':section||c,next?1.4:sane(g.width,2.0),false);}
    for(const strip of list(g.strips))outline(list(strip).filter(xy),c,2.35,false);
    for(const parcel of list(g.parcels))outline(list(parcel).filter(xy),c,1.18,true);
+   for(const q of list(g.demolitionFootprints))outline(list(q.points).filter(xy),q.built?'#ff806e':'#ffcc70',2.1,true);
+   for(const {bounds:b} of list(g.lockedTiles))if(b)outline([
+    {x:b.x0,y:b.y0},{x:b.x1,y:b.y0},{x:b.x1,y:b.y1},{x:b.x0,y:b.y1}
+   ],'#ff9c82',2.4,true);
    for(const p of list(g.marks).filter(xy)){const z=lift(p,.6);cylinder(m,p.x,p.y,2.4,z,z+5.5,color(c),undefined,9,.12);}
    for(const p of list(g.impactMarks).filter(xy)){const z=lift(p,.6);cylinder(m,p.x,p.y,4,z,z+9,color('#ff806e'),undefined,10,.12);}
    for(const p of list(g.gainMarks).filter(xy)){const z=lift(p,.6);cylinder(m,p.x,p.y,4,z,z+9,color('#3fc391'),undefined,10,.12);}
