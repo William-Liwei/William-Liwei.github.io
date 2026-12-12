@@ -49,7 +49,7 @@
   }
 
   // ① 等比缩放（v3.1 玩家反馈：陆地和水系不能被拉扯变形）：地形只做整体缩放，比例与地理线网相同——站距中位数约为一个标准站距。
-  //    车站在这个位置附近排八方向，江河湖海保持真实形状，只在车站旁随排版的小幅挪动贴合（见 netmap.js residualWarp）。
+  //    车站在这个位置附近排八方向，江河湖海保持真实形状，不随车站的挪动变形（v3.7）。
   //    返回 map(x, y) → 版面坐标，以及版面边框大小
   function scaleMap(edges, unit, W, H) {
     const lens = edges.map(function (e) { return e.geo; }).filter(function (v) { return v > 1e-6; }).sort(function (a, b) { return a - b; });
@@ -118,14 +118,19 @@
     out.warp = warp;
     const qx = [], qy = [];
     for (let i = 0; i < NX; i++) { const q = warp(geoX[i], geoY[i]); qx.push(q[0]); qy.push(q[1]); }
-    // 离车站或同一段上另一个交叉点不到约三分之一站距的交叉点不作控制点（几条线几乎在同一处相交时，交叉点挤成一团，
-    // 之间的小段放不下最短长度、方向互相矛盾，排版会把它们压扁翻转）：这些线照常各走各的，图上仍在附近相交
+    // 同一段上离另一个交叉点不到约三分之一站距的交叉点不作控制点（几条线几乎在同一处相交时，交叉点挤成一团，
+    // 之间的小段放不下最短长度、方向互相矛盾，排版会把它们压扁翻转）：这些线照常各走各的，图上仍在附近相交。
+    // 只是离车站近的交叉点照样作控制点（v3.9 玩家反馈：不同制式、交而不换的两条线，交点紧挨其中一条线的车站，
+    // 以前也被去掉，两条线没有了必须相交的约束，一条线整段被推到另一条线的同一侧），切口往段中间挪一点，给车站与交点之间留出长度
     const dropX = new Uint8Array(X.pts.length);
     lay.edges.forEach(function (e, ei) {
       const L = Math.hypot(qx[e.a] - qx[e.b], qy[e.a] - qy[e.b]), cs = X.cuts[ei].slice().sort(function (p, q) { return p.t - q.t; });
-      for (let k = 0; k < cs.length; k++) { const t0 = k ? cs[k - 1].t : 0, t1 = k + 1 < cs.length ? cs[k + 1].t : 1; if ((cs[k].t - t0) * L < unit * 0.35 || (t1 - cs[k].t) * L < unit * 0.35) dropX[cs[k].v] = 1; }
+      for (let k = 0; k < cs.length; k++) if ((k && (cs[k].t - cs[k - 1].t) * L < unit * 0.35) || (k + 1 < cs.length && (cs[k + 1].t - cs[k].t) * L < unit * 0.35)) dropX[cs[k].v] = 1;
     });
-    X.cuts = X.cuts.map(function (cs) { return cs.filter(function (c) { return !dropX[c.v]; }); });
+    X.cuts = X.cuts.map(function (cs, ei) {
+      const e = lay.edges[ei], L = Math.hypot(qx[e.a] - qx[e.b], qy[e.a] - qy[e.b]), g = L > 1e-9 ? Math.min(0.4, unit * 0.3 / L) : 0.4;
+      return cs.filter(function (c) { return !dropX[c.v]; }).map(function (c) { return { t: Math.min(1 - g, Math.max(g, c.t)), v: c.v, n: c.n }; });
+    });
 
     // 站间连线被交叉点切成小段（link）：n0 → n1 与原连线同向，t0、t1 为在原连线上的比例
     const keyOf = function (e) { return e.lines.map(function (l) { return l.lid; }).sort().join(','); };
@@ -139,9 +144,18 @@
       for (const c of cs) push(N0 + c.v, c.t);
       push(e.b, 1);
     });
-    // 每段站间连线的目标长度：实际长度（车站留在真实位置附近，地形不用跟着变形），太近的站不小于下限
+    // 每段站间连线的目标长度：实际长度（车站留在真实位置附近，地形不用跟着变形），太近的站不小于下限。
+    // 下限按这段所属线路自己的典型站距（v3.7 玩家反馈：轻轨、有轨电车站距只有地铁的三分之一左右，按地铁的下限排会被拉长一两倍，
+    // 跑出真实位置、和地铁线的相对位置不对，江海底图也跟着被拉扯）：线路站距中位数不到全网的 75% 时，下限按比例缩小（不小于原下限的三成）；
+    // 站距与全网相当的普通线路下限不变
     const LMIN = unit * 0.75;
-    const lt = eLen.map(function (L) { return Math.max(L, LMIN); });
+    const lineMed = new Map();
+    { const byLine = new Map();
+      for (const e of lay.edges) for (const l of e.lines) { let a = byLine.get(l.lid); if (!a) byLine.set(l.lid, a = []); a.push(e.geo); }
+      const gmed = Math.max(1e-6, geoLens[geoLens.length >> 1] || 1);
+      byLine.forEach(function (a, lid) { a.sort(function (p, q) { return p - q; }); lineMed.set(lid, Math.min(1, Math.max(0.3, a[a.length >> 1] / gmed / 0.75))); }); }
+    const eMin = lay.edges.map(function (e) { let k = 0.3; for (const l of e.lines) k = Math.max(k, lineMed.get(l.lid) || 1); return LMIN * k; });
+    const lt = eLen.map(function (L, ei) { return Math.max(L, eMin[ei]); });
 
     // 控制点：度数不是 2、两侧线路不同、交叉点；没有控制点的纯环线取上下左右四个端点
     const isKey = new Uint8Array(NX);
@@ -179,7 +193,7 @@
     { const groups = new Map();
       chains.forEach(function (c, ci) { const a = c.seq[0], b = c.seq[c.seq.length - 1]; if (a === b) mustBend[ci] = 1; const k = a < b ? a + '|' + b : b + '|' + a; let l = groups.get(k); if (!l) groups.set(k, l = []); l.push(ci); });
       groups.forEach(function (l) { if (l.length < 2) return; l.sort(function (a, b) { return chains[a].seq.length - chains[b].seq.length || a - b; }); for (let k = 1; k < l.length; k++) mustBend[l[k]] = 1; }); }
-    const linkLen = function (li) { const L = links[li], f = Math.abs(L.t1 - L.t0); return { lt: lt[L.e] * f, lmin: Math.max(unit * 0.18, LMIN * f) }; };
+    const linkLen = function (li) { const L = links[li], f = Math.abs(L.t1 - L.t0); return { lt: lt[L.e] * f, lmin: Math.max(unit * 0.18 * eMin[L.e] / LMIN, eMin[L.e] * f) }; };
     const TOL = unit * 0.3;
 
     // ② 按参考位置 (rx, ry) 定方向：出口方向 → 走廊方向（动态规划）→ 带方向的小段（subs）、直线段（runs）与段内折点（bends）
@@ -269,6 +283,14 @@
             const acc = [0]; for (let k = i0 + 1; k <= i1; k++) acc.push(acc[acc.length - 1] + Math.hypot(rx[seq[k]] - rx[seq[k - 1]], ry[seq[k]] - ry[seq[k - 1]]));
             const S = acc[acc.length - 1] || 1; let kb = i0 + 1, bd = Infinity;
             for (let k = i0 + 1; k < i1; k++) { const d = Math.abs(acc[k - i0] / S - op.f); if (d < bd) { bd = d; kb = k; } }
+            // 最近的车站离折点比例太远（v3.9：长站距的线只在开头一站处转弯，斜段太短，整段线偏离真实位置，和别的线的上下关系排反）：
+            // 改在折点比例所在的那段站间连线中途转弯
+            if (bd > 0.15) {
+              let kc = i0; while (kc < i1 - 1 && acc[kc + 1 - i0] / S < op.f) kc++;
+              const a0 = acc[kc - i0] / S, a1 = acc[kc + 1 - i0] / S, fr = a1 > a0 ? Math.min(0.85, Math.max(0.15, (op.f - a0) / (a1 - a0))) : 0.5;
+              for (let k = i0; k < i1; k++) pl[k] = k < kc ? [{ d: op.e, f: 1 }] : k > kc ? [{ d: op.x, f: 1 }] : [{ d: op.e, f: fr }, { d: op.x, f: 1 - fr }];
+              continue;
+            }
             for (let k = i0; k < i1; k++) pl[k] = [{ d: k < kb ? op.e : op.x, f: 1 }];
             continue;
           }
@@ -298,7 +320,7 @@
 
     // ③ 定位置：方向固定后反复投影（站距不小于下限，向目标站距靠拢），车站与交叉点轻拉回第①步的位置，挨得太近的互相推开
     const relax = function (L, rounds) {
-      const subs = L.subs, px = L.px, py = L.py, NN = px.length;
+      const subs = L.subs, px = L.px, py = L.py, NN = px.length, rx = Float64Array.from(px), ry = Float64Array.from(py);   // rx、ry：定方向时的参考位置
       const project = function (w, kLen) {
         for (let pass = 0; pass < 2; pass++) {
           for (let s0 = 0; s0 < subs.length; s0++) {
@@ -334,8 +356,11 @@
                 const qx2 = px[eb.a] + (px[eb.b] - px[eb.a]) * other.t, qy2 = py[eb.a] + (py[eb.b] - py[eb.a]) * other.t;
                 let dx = sx - qx2, dy = sy - qy2, dd = Math.hypot(dx, dy);
                 if (dd >= CLEAR) continue;
-                if (dd < 1e-3) { dx = 1; dy = 0.3; dd = 1.04; }
-                const f = (CLEAR - dd) / dd * 0.5 * w; dx *= f; dy *= f;
+                // 按定方向时的参考位置（接近真实位置）判断两处谁在哪一侧（v3.9 玩家反馈：交而不换的两条线排反）：
+                // 已经跑到对方另一侧的，朝真实的一侧推回去，而不是沿当前的相对位置越推越远
+                const gx = (rx[ea.a] + (rx[ea.b] - rx[ea.a]) * sp.t) - (rx[eb.a] + (rx[eb.b] - rx[eb.a]) * other.t), gy = (ry[ea.a] + (ry[ea.b] - ry[ea.a]) * sp.t) - (ry[eb.a] + (ry[eb.b] - ry[eb.a]) * other.t), gl = Math.hypot(gx, gy);
+                if (gl > 1e-6 && dx * gx + dy * gy < 0) { const f = (CLEAR + dd) / gl * 0.5 * w; dx = gx * f; dy = gy * f; }
+                else { if (dd < 1e-3) { dx = 1; dy = 0.3; dd = 1.04; } const f = (CLEAR - dd) / dd * 0.5 * w; dx *= f; dy *= f; }
                 add(ea.a, dx * (1 - sp.t), dy * (1 - sp.t)); add(ea.b, dx * sp.t, dy * sp.t);
                 add(eb.a, -dx * (1 - other.t), -dy * (1 - other.t)); add(eb.b, -dx * other.t, -dy * other.t);
               }
@@ -397,6 +422,19 @@
         let acc = 0;
         for (let k = 0; k < r0.subs.length - 1; k++) { acc += r0.subs[k].lt; const v = r0.nodes[k + 1], t = acc / tot; px[v] = px[a] + (px[c] - px[a]) * t; py[v] = py[a] + (py[c] - py[a]) * t; }
       }
+    }
+    // 整体放大回真实比例（v3.7 玩家反馈：线路图里车站和水面对不上）：斜线拆成横竖与 45° 的几段后，整张线网比真实地理小一圈（实测约一成多），
+    // 江海底图按真实比例画（不变形），越往外的车站离真实岸线越远。按最小二乘求一个等比缩放加平移，把全部排版点（车站、交叉点、折点）
+    // 整体放大、对齐到真实位置；只是等比缩放，横竖与 45° 的走向、站距比例都不变
+    if (N0 >= 3) {
+      let ax = 0, ay = 0, bx = 0, by = 0;
+      for (let i = 0; i < N0; i++) { ax += qx[i]; ay += qy[i]; bx += px[i]; by += py[i]; }
+      ax /= N0; ay /= N0; bx /= N0; by /= N0;
+      let num = 0, den = 0;
+      for (let i = 0; i < N0; i++) { const ux = px[i] - bx, uy = py[i] - by; num += ux * (qx[i] - ax) + uy * (qy[i] - ay); den += ux * ux + uy * uy; }
+      const k = den > 1e-9 && num > 0 ? Math.min(2, Math.max(0.5, num / den)) : 1;
+      for (let v = 0; v < NN; v++) { px[v] = ax + (px[v] - bx) * k; py[v] = ay + (py[v] - by) * k; }
+      out.fit = k;
     }
     for (let i = 0; i < N0; i++) out.set(st[i], [px[i], py[i]]);
     // 站间连线依次经过的交叉点和折点：画线时站间路线要经过它们（netmap.js diagramRoute），江海底图也把它们当控制点

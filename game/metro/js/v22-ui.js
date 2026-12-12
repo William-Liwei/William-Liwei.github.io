@@ -3,7 +3,6 @@
 (function (CM) {
   const UI = CM.UI, U = CM.U, CFG = CM.CFG, D = CM.DATA, h = U.h, ic = CM.icon;
   UI.ERA_COLORS = ['#2f9e8f', '#3a7bd5', '#c2410c', '#7c4dff', '#d6336c', '#0f8a5f', '#b7791f', '#5b6b8c'];
-  const snd = name => { if (CM.Sound) CM.Sound.play(name); };
   UI.prototype.updateEraChip = function (g) {
     const E = CM.Eras, chip = this.eraChip;
     if (!E || !E.enabled()) { chip.classList.add('gone'); return; }
@@ -55,7 +54,8 @@
     requestAnimationFrame(tick);
   };
   UI.prototype.loadProgress = function (p, label) {
-    const L = this._ld; if (!L || !L.fill.isConnected) return;
+    const L = this._ld;
+    if (!L || !L.fill.isConnected) return;
     L.goal = Math.max(L.goal, U.clamp(p, 0, 1)); L.cap = Math.min(0.99, L.goal + 0.08);
     if (label && L.stage.textContent !== label) { L.stage.textContent = label; if (CM.I18n) CM.I18n.localize(L.stage); }
     if (p >= 1) L.done = true;
@@ -106,7 +106,7 @@
         pop.textContent = U.fmtPeople(g.city.totals().pop); share.textContent = U.fmtPct((g.model.daily && g.model.daily.metroShare) || 0);
         if (g.events.length > J.evN) {
           const e = g.events[g.events.length - 1]; J.evN = g.events.length;
-          ev.textContent = e.y + '.' + e.m + ' · ' + e.title; if (CM.I18n) CM.I18n.localize(ev);
+          ev.textContent = e.y + '.' + e.m + ' · ' + (CM.I18n ? CM.I18n.text(e.title) : e.title);
           ev.classList.remove('flash'); void ev.offsetWidth; ev.classList.add('flash');
         }
       }

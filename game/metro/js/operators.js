@@ -635,7 +635,7 @@
       for (const dm of plan.ev.demolitions) g.city.demolish(dm.c, dm.frac);
       for (const id of plan.ids) { plan.draft.stations[id].built = [g.clock.y, g.clock.m]; plan.draft.stations[id].site = [plan.draft.stations[id].x, plan.draft.stations[id].y]; }
       for (const [id, seg] of Object.entries(plan.draft.segments)) if (!g.net.segments[id]) { seg.built = [g.clock.y, g.clock.m]; seg.paidLen = Math.round(plan.ev.paidLen[id] || 0); seg.base = null; }
-      g.net = plan.draft; g.netVersion++; g.compiled = plan.C; g._compKey = null;
+      g.net = plan.draft; g.netVersion++; g.opsVersion = (g.opsVersion || 0) + 1; g.compiled = plan.C; g._compKey = null;
       CM.Fleet.applyOwned(g, plan.quote);
       g.model.cancelPredict(); if (plan.ev.demolitions.length) { g.model.buildZones(); g.model.buildDemand(); }
       g.model.fleetSource = net => CM.Fleet.plan(g, net);

@@ -61,6 +61,7 @@
         const L = n.lines[lid]; if (!L) return { error: '线路不存在' };
         const speed = R.pickSpeed(mapId, g.clock.y, target.id, L.speed || current.speed);
         if (speed == null) return { error: '当前年份没有可运行于' + target.name + '的兼容车型，请等待开放' };
+        delete L.sys;
         if (target.id === 'metro') delete L.railSystem; else L.railSystem = target.id;
         if (speed === target.speed) delete L.speed; else L.speed = speed;
       });

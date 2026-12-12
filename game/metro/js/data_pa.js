@@ -41,7 +41,6 @@
   const YEARS = []; for (let y = 1900; y <= 2020; y += 2) YEARS.push(y); YEARS.push(2030, 2050);
 
   // ---------------- 区域 ----------------
-  const R4 = function (n, s, w, e) { return poly([[n, w], [n, e], [s, e], [s, w]]); };
   const defense = poly([[48.8962, 2.2285], [48.8962, 2.2470], [48.8908, 2.2535], [48.8866, 2.2505], [48.8866, 2.2290]]);
 
   const data = {
@@ -49,7 +48,8 @@
     traits: [
       { use: 'conserve', level: 'mid', star: true, icon: 'building', label: '历史城区', text: '中心区只能走地下，圣母院、卢浮宫等古建周围另有保护范围，造价和拆迁都更贵', regions: ['centre'],
         guards: ['pa_notredame', 'pa_louvre', 'pa_invalides', 'pa_arc', 'pa_sacrecoeur', 'pa_pantheon'], why: '巴黎地铁从一开始就以地下为主，高架只出现在外围的 2 号线和 6 号线部分路段；中心区古建密集。' },
-      { use: 'war', star: true, icon: 'flag', label: '两次世界大战', text: '大战期间拨款锐减、造价上涨；1940 年大逃亡让城区几乎一空',
+      { use: 'war', star: true, icon: 'flag', label: '两次世界大战', viz: { kind: 'blackout', from: [1939, 9], to: [1944, 9] },   // 画面（v3.7）：二战灯火管制，到 1944 年 8 月解放
+      text: '大战期间拨款锐减、造价上涨；1940 年大逃亡让城区几乎一空',
         events: [{ y: 1914, m: 8, level: 'mid', years: 4.25, tableGrant: true }, { y: 1940, m: 6, level: 'mid', years: 4.25, tableGrant: true, regions: ['centre', 'grandsbd', 'rivegauche', 'faubourgs', 'sud', 'ouest', 'nord'] }],
         why: '1940 年 6 月德军入城前，约四分之三的巴黎人已经离开；两次大战期间地铁建设都明显放缓。' },
       { use: 'rival', star: true, icon: 'road', label: '步行、电车与郊区铁路', text: '地铁一直要和电车、郊区铁路和步行抢乘客，比重随年代变化', why: '1900 年的巴黎步行和电车比重很高，电车运营到 1937 年，郊区铁路至今承担大量通勤。' },
@@ -395,6 +395,8 @@
       { y: 2016, m: 9, tag: '史实', title: '塞纳河右岸滨河快速路改为步行道', desc: '城市道路空间逐步让给步行、自行车与公交。' },
       { y: 2019, m: 4, tag: '史实', title: '巴黎圣母院火灾', desc: '大火烧毁尖塔与屋顶，修复工程随即展开。' },
       { y: 2021, m: 1, tag: '模拟', title: '进入模拟发展阶段', desc: '此后人口、道路和区域变化按模拟规则推演，不代表真实历史。' },
+      { y: 1992, m: 7, tag: '史实', title: '史实背景：有轨电车回到巴黎', desc: '博比尼至拉库尔讷沃的 T1 有轨电车通车，这是巴黎的老电车在 1930 年代停驶之后的第一条新电车。本局可以从 1990 年起修有轨电车，线路由你规划。' },
+      { y: 2006, m: 12, tag: '史实', title: '史实背景：元帅大道电车通车', desc: 'T3 有轨电车沿城南的元帅大道通车，从加里利亚诺桥到伊夫里门，是巴黎市区里第一条新电车。' },
     ],
     // 本地历史主题任务：参考巴黎的发展需求，不要求复刻真实线路走向（奖励单位：万法郎，1900 年价格，按年份折算）
     histTasks: [
@@ -478,6 +480,8 @@
     highlights: [[1900, '世界博览会'], [1924, '巴黎奥运会'], [1960, '新法郎'], [1989, '卢浮宫金字塔与新凯旋门'], [2002, '欧元现钞流通']],
     geo: G, data: data,
     cfg: {
+      systems: { list: ['metro', 'tram'], def: 'metro', metro: { name: '地铁', short: '地铁', tip: '全立交、长编组的大运量地铁：造价高，运力大' },
+        tram: { name: '有轨电车', short: '电车', tip: '在街道上行驶的有轨电车：沿街铺设几乎不用拆迁，可以穿过历史城区的街道，车站最便宜、同制式路口平交；需要时也能建地下或高架段；列车最长 2 节、每节约 300 人，最高 60 km/h', from: 1990, carsBySize: { S: 1, M: 1, L: 2, XL: 2 }, carCap: 300, vmaxK: 0.55, dwell: 20, maxKmh: 60, track: { underground: 0.85, surface: 0.35, elevated: 0.7 }, station: { underground: 0.45, surface: 0.2, elevated: 0.4 }, stationOps: 0.3, street: 0.03, stopFoot: 0.1, level: true, minRK: 0.25 } },
       W: 228, H: 152, START: { y: 1900, m: 1, d: 1, minute: 360 },   // v2.2：向北 16 格、向南 20 格、向东 24 格扩大到戴高乐与奥利机场
       // 工作周：1919 年八小时工作制、1936 年每周 40 小时后周六逐渐休息（史实），周六上班的比例为估算；
       // 小学周六上午上课到 2008 年（史实），之后只有部分中学周六有课（估算）

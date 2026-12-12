@@ -99,7 +99,7 @@
       h('p', { class: 'start-tagline' }, '以轨道连接城市，让城市生长。'),
       h('div', { class: 'start-menu' },
         btn('play', '开始游戏', function () { self.showMapSelect(null, 'fwd'); }, { primary: true, sub: '选择地图' }),
-        btn('clock', '继续游戏', function () { if (latest) self.loadSlot(latest.slotId); }, { disabled: !latest, sub: latest ? ((CM.MAPS[latest.map || 'gz'] || {}).name || '') + ' · ' + latest.date[0] + '年' + latest.date[1] + '月' : '暂无存档' }),
+        btn('clock', '继续游戏', function () { if (latest) self.loadSlot(latest.slotId); }, { disabled: !latest, sub: latest ? CM.mapDisplayName(latest.map || 'gz') + ' · ' + latest.date[0] + '年' + latest.date[1] + '月' : '暂无存档' }),
         h('div', { class: 'start-utilities' }, btn('gear', '设置', function () { self.showSettings(); }, { utility: true }),
           btn('power', '退出', function () { self.quitGame(); }, { utility: true }))),
       CM.MAPS.tutorial ? h('button', { class: 'start-learn', onclick: function () { self.showMapSelect('tutorial'); } }, ic('help', 16), h('span', null, '第一次玩？先试试'), h('b', null, '新手教程 · 青湾'), ic('chev', 14)) : null,
@@ -133,13 +133,14 @@
   UI.prototype.showMapSelect = function (selId, tr) {
     const self = this, all = [], added = new Set();
     const linked = id => CM.MAPS[id].data.cityLink?.map;
-    for (const id of CM.MAP_ORDER) {
+    for (const id of CM.MAP_LIST) {
       if (added.has(id)) continue;
       all.push(id); added.add(id);
       const other = linked(id);
       if (other && CM.MAPS[other] && !added.has(other)) { all.push(other); added.add(other); }
     }
-    let sel = selId && CM.MAPS[selId] ? selId : (this._mapSel && CM.MAPS[this._mapSel] ? this._mapSel : all[0]);
+    let sel = CM.mapIdOf(selId || this._mapSel);
+    if (!all.includes(sel)) sel = all[0];
     const F = this._mapFilter || (this._mapFilter = { q: '', era: 'all', region: 'all', type: 'all' }), freeOpts = this._freeOpts || (this._freeOpts = {});
     if (!F.type) F.type = 'all';
     if (selId) { F.q = ''; F.era = 'all'; F.region = 'all'; F.type = 'all'; }
@@ -187,8 +188,11 @@
     all.forEach(function (id, k) {
       const other = CM.MAPS[linked(id)];
       const mp = CM.MAPS[id], n = CM.Save.list(id).length;
+      const badge = mp.tutorial ? h('span', { class: 'ms2-flag' }, '教程')
+        : mp.data.juris?.open ? h('span', { class: 'ms2-flag twin' }, '双城')
+        : other ? h('span', { class: 'ms2-flag link', 'data-tip': '与' + other.name + '口岸相连' }, '口岸') : null;
       const it = h('button', { class: 'ms2-item', role: 'option', 'data-id': id, style: { animationDelay: (0.03 * Math.min(k, 8)) + 's' }, onclick: function () { pick(id); }, ondblclick: function () { pick(id); goPrimary(); } },
-        h('span', { class: 'ms2-thumb' }, CM.thumbInto(h('img', { alt: '' }), id, theme), mp.tutorial ? h('span', { class: 'ms2-flag' }, '教程') : other ? h('span', { class: 'ms2-flag link', 'data-tip': '与' + other.name + '口岸相连' }, '口岸') : null),
+        h('span', { class: 'ms2-thumb' }, CM.thumbInto(h('img', { alt: '' }), id, theme), badge),
         h('span', { class: 'ms2-it' },
           h('span', { class: 'ms2-name' }, h('b', null, mp.tutorial ? (mp.data.city || mp.name) : mp.name), h('em', null, String(mp.cfg.START.y))),
           h('small', null, mp.tagline || mp.sub),
@@ -451,7 +455,7 @@
       { sketch: 'fleetCost', title: '列车也是一笔账', lines: ['列车按车型整列购买，买车计入建设支出；不用的列车可以调到别的线，或按残值出售。', '运营费按车厢公里算：投入的列车越多、编组越长越贵，新车型更省，超过设计寿命 ×1.25。', '运行速度越高运营费越贵，所以不是每条线都要跑得快。'] },
       { sketch: 'fare', title: '票价的取舍', lines: ['票价高，每位乘客付得多，但坐地铁的人会变少，满意度也会下降。', '默认按里程计费：长途多付，短途便宜。', '缺钱时小步上调，调完看看客流变化。'] },
       { sketch: 'tod', title: '车站商业（TOD）', lines: ['接入运营的车站可以逐级开发：广告与便利店、站内商业街、站城一体。', '收入随客流和经济周期涨落；开发后每年有运营与维护成本，客流太少会亏损。', '大客流的换乘站回本最快，也会吸引周边的人口与岗位。'], note: '车站详情和地铁芯都能开发，每一级都标出收入、成本与回本年数；财政页列出亏损的车站。' },
-      { sketch: 'contract', title: '政府合同（PPP）', lines: ['开局满 3 年、线网超过 12 km，并到了本城开放合同的年份后，政府开始招标：新线、铁路＋物业和扩容改造。', '可以投标、放弃或自己建：中标先交保证金，自己出资建设，按期完工收补助并退保证金。', '运营期按服务水平收可用性付费，客流差额双方分担；违约会扣钱、打折拨款、降低信誉。'], note: '三档报价越便宜越容易中标，风险也越大；履约信誉影响中标率和每月拨款。在任务页的「合同」分页投标。' },
+      { sketch: 'contract', title: '政府合同（PPP）', lines: ['开局满 3 年、线网超过 12 km，并到了本城开放合同的年份后，政府开始招标：新线 PPP 和铁路＋物业。', '可以投标、放弃或自己建：中标先交保证金，自己出资建设，按期完工收补助并退保证金。', '运营期按服务水平收可用性付费，客流差额双方分担；违约会扣钱、打折拨款、降低信誉。'], note: '三档报价越便宜越容易中标，风险也越大；履约信誉影响中标率和每月拨款。在任务页的「合同」分页投标。' },
       { sketch: 'econ', title: '城市经济', lines: ['真实城市模拟 GDP、经济周期和历史上的经济危机，每年 1 月结算。', '上一年财政好，今年拨款的财力系数就高（×0.70–1.30）；衰退时车站商业收入也会下降。', '好的地铁能小幅提高生产率，但抵消不了外部危机。'] },
       { sketch: 'bonds', title: '债券融资', lines: ['地方债利率低、额度大；城投债利率高、额度小。', '借来的钱进入「建设专项资金」，只能修地铁和买车，不能付运营费或利息。', '期限 3 年或 6 年，利率发行时锁定，每年付息、到期还本。'] },
       { sketch: 'overdue', title: '还不上会怎样', lines: ['利息和本金从一般资金付，不够的部分记为逾期。', '逾期每月加收费用并暂停城投债；满 6 个月暂停全部发债。', '一般资金有余额时会自动还清；失败只看长期负余额、负债下限与满意度。'] },

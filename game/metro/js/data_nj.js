@@ -4,7 +4,6 @@
 // 真实性：过江桥隧与高铁通车年份、河西新城与江北新区开发、南京南站启用、青奥会、地标落成年份为史实参考；2000 年人口与就业分布、增长曲线、造价、票价与拨款为估算；2020 年之后为模拟。
 (function (CM) {
   const G = CM.GEOS && CM.GEOS.nj; if (!G) return;
-  const P = G.proj, llW = function (lat, lon) { return [+((lon - P.lon0) * P.kx).toFixed(2), +((P.lat0 - lat) * P.ky).toFixed(2)]; };
   const xy = function (x, y, o) { return Object.assign({ x: x, y: y }, o); };
   const anchor = function (name, x, y, r) { return { name: name, x: x, y: y, r: r }; };
 
@@ -235,7 +234,7 @@
       { id: 'nj_njnu_xl', n: '南京师范大学仙林校区', t: 'uni', at: [133.1, 66.6], y0: 2002, w: 0.018 },
       { id: 'nj_seu_jl', n: '东南大学九龙湖校区', t: 'uni', at: [100.3, 164.7], y0: 2006, w: 0.018 },
       { id: 'nj_cpu', n: '中国药科大学江宁校区', t: 'uni', at: [137.3, 157.9], y0: 2009, w: 0.01 },
-      { id: 'nj_njtech', n: '南京工业大学江浦校区', t: 'uni', at: [32, 78.2], y0: 2004, w: 0.012 },
+      { id: 'nj_njtech', n: '南京工业大学江浦校区', t: 'uni', at: [34.0, 83.5], y0: 2004, w: 0.012 },
       { id: 'nj_nuist', n: '南京信息工程大学', t: 'uni', at: [59.3, 25.4], w: 0.012 },
       { id: 'nj_gulouh', n: '鼓楼医院', t: 'hosp', at: [86.1, 89.6], w: 0.06 },
       { id: 'nj_jsph', n: '江苏省人民医院', t: 'hosp', at: [79.9, 92.6], w: 0.06 },
