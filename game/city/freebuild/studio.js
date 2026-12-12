@@ -17,7 +17,7 @@ $('map-name').textContent=map.name;document.querySelector('.brand p').textConten
 const serviceNames={fire:'消防',police:'警务',water:'供水',power:'电力',health:'医疗',clinic:'医疗',education:'教育',school:'教育',waste:'环卫站',park:'绿地',library:'图书馆',plaza:'市民广场',logistics:'物流中心'};
 const labels={residential:'住宅',commercial:'商业',office:'办公',industrial:'工业'};
 const techLabels={earthworks:'整地',arterial:'六/八车道路',signals:'交通信号',highway:'高速公路',bridge:'高架与桥梁',tunnel:'隧道',tram:'有轨电车',busLane:'公交专用车道',metro:'地铁',rail:'客运铁路',cargoRail:'货运铁路',cargoPort:'货运港口',cargoYard:'货物转运场',airport:'客运机场',cargoAirport:'货运机场',vocational:'职业学校',research:'科研院所',university:'大学',universityArea:'大学特别区',hospital:'综合医院',elder:'养老院',crematorium:'火葬场',industryProcessor:'产业加工厂',industryStorage:'产业仓库',mine:'采矿区',oil:'石油区',industryIntensive:'集约采集政策'};
-const defaults={gridAsset:'solar',campusDistrict:'',campusAsset:'engineering',parkDistrict:'',parkMode:'asset',parkAsset:'gate',parkPath:'trail',socialType:"cemetery",industryKind:"extractor",earthMode:"level",earthRadius:42,earthAmount:5,earthTarget:10,earthSmooth:60,frontageMode:"route",careType:"fire",justiceType:"police",schoolType:'primary',schoolFunding:100,activeType:'sidewalk',activeAction:'build',activeHeight:6,activeApproach:'stairs',profile:'r2',oneway:false,bus:false,startZ:0,endZ:0,shape:'line',roadBearing:'free',signalAction:'switch',signalPriority:'on',signalEW:50,signalCycle:26,signalOffset:0,parkingType:'small',parkingFee:0,parkingMode:'build',parkingShare:'shared',snap:true,flip:false,zone:'residential',density:2,depth:38,side:'both',service:'waste',utilityType:'water',utilitySnap:true,utilityShape:'straight',stationType:'tramStop',trackMode:'tram',trackStart:0,trackEnd:0,transitMode:'tram',districtType:'farm'};
+const defaults={gridAsset:'solar',campusDistrict:'',campusAsset:'engineering',parkDistrict:'',parkMode:'asset',parkAsset:'gate',parkPath:'trail',socialType:"cemetery",industryKind:"extractor",earthMode:"level",earthRadius:42,earthAmount:5,earthTarget:10,earthSmooth:60,frontageMode:"route",careType:"fire",justiceType:"police",schoolType:'primary',schoolFunding:100,activeType:'sidewalk',activeAction:'build',activeHeight:6,activeApproach:'stairs',profile:'r2',oneway:false,bus:false,startZ:0,endZ:0,shape:'line',roadPackage:'off',roadPackageZone:'residential',roadBearing:'free',signalAction:'switch',signalPriority:'on',signalEW:50,signalCycle:26,signalOffset:0,parkingType:'small',parkingFee:0,parkingMode:'build',parkingShare:'shared',snap:true,flip:false,zone:'residential',density:2,depth:38,side:'both',service:'waste',utilityType:'water',utilitySnap:true,utilityShape:'straight',stationType:'tramStop',trackMode:'tram',trackStart:0,trackEnd:0,transitMode:'tram',districtType:'farm'};
 function normalizeSignals(input,nodes){
  const valid=new Set(nodes.map(n=>n.id));
  if(!input||typeof input!=='object')return {};
@@ -418,6 +418,8 @@ function showToolsWork(){
  if(tool==='road'){
   const advanced=$('road-advanced')?.open?' open':'';
   s+=htmlSel('shape','铺设方式',{line:'任意角度直线',curve:'自由曲线（控制点）',switchback:'多点山路（分段标高）'})+
+   htmlSel('roadPackage','随道路一起施工',{off:'只修路',frontage:'修路＋沿街分区',full:'修路＋水电＋沿街分区'})+
+   (opts.roadPackage!=='off'?htmlSel('roadPackageZone','新路两侧用途',labels)+'<p class="help">配套与道路同一张报价；地权、余额或接入不足时整包不施工。</p>':'')+
    '<div class="row road-height-presets" aria-label="道路高程预设"><button id="ground">地面</button><button id="bridge">桥 +18 m</button><button id="tunnel">隧道 −16 m</button><button id="grade">上坡 0→18</button></div>'+
    '<details id="road-advanced"'+advanced+'><summary>精调方向、高程与吸附</summary>'+
    (opts.shape==='line'?htmlSel('roadBearing','直线方向',{free:'任意角度',diag:'每 45° 对齐',ortho:'每 90° 对齐'}):'')+
@@ -512,6 +514,7 @@ function showToolsWork(){
  if(el.id==='frontageMode'){draft=[];strokeHistory=[];showTools();hintDraft();$('frontageMode')?.focus({preventScroll:true});}
  if(['schoolType','justiceType','careType'].includes(el.id)){showTools();$(el.id)?.focus({preventScroll:true});}
  if(['activeAction','activeType'].includes(el.id)){draft=[];activeResult=null;bikeProof=null;accessProof=null;activeProbe=null;showTools();}
+ if(el.id==='roadPackage'){showTools();$('roadPackage')?.focus({preventScroll:true});}
  if(el.id==='shape'){draft=[];strokeHistory=[];showTools();hintDraft();$('shape')?.focus({preventScroll:true});}
  if(el.id==='utilityShape'){draft=[];showTools();$('utilityShape')?.focus({preventScroll:true});}
  if(el.id==='startZ'&&!usingSwitchback()){draft=[];hintDraft();}
@@ -1475,7 +1478,13 @@ function publicWorksOptions(){
  return {assetNetwork:city.network,network:effective||city.network,baseRoad,baseWaste:metrics.services?.waste?.monthly||0,loads:load,water:N.water,isLand:onLand};
 }
 function civicOptions(){
- return {...roadOpts,canDevelop:l=>!terrainActive()||foundation(lotFootprint(l)).ok,tax:city.finance.tax,utilityFor(lot,type){if(type==='waste'){const w=PW.sample(city.publicWorks,lot.id);if(w)return w.coverage;}return ['water','power'].includes(type)&&U.isManaged(city.utilities,type)?utilityMetrics?.lots?.[lot.id]?.[type]||0:null;},
+ const serviceOps={network:effective||city.network,water:N.water};
+ const growthProviders=[
+  ...(K.growthProviders?.(city.care,city,serviceOps)||[]),
+  ...(J.growthProviders?.(city.justice,city,serviceOps)||[])
+ ];
+ const schoolGrowth=Q.growthCoverage?.(city.education,city,campusOptions())||null;
+ return {...roadOpts,growthProviders,schoolGrowth,canDevelop:l=>!terrainActive()||foundation(lotFootprint(l)).ok,tax:city.finance.tax,utilityFor(lot,type){if(type==='waste'){const w=PW.sample(city.publicWorks,lot.id);if(w)return w.coverage;}return ['water','power'].includes(type)&&U.isManaged(city.utilities,type)?utilityMetrics?.lots?.[lot.id]?.[type]||0:null;},
  districtFor:lot=>({park:Math.max(D.sample(districtMetrics,'park',lot),PL.sample(parksView,lot)),education:Math.max(D.sample(districtMetrics,'education',lot),CL.sample(CL.report(city.campus),lot)),pollution:D.sample(districtMetrics,'pollution',lot)+(PW.sample(city.publicWorks,lot.id)?.pollution||0)+wastewaterAround(lot),soil:SoilRecovery.exposure(city.soil,lot)}),
  sectorFor:lot=>E.modifiers(lot,{...city.finance,economy:city.economy},econ)};
 }
@@ -4650,8 +4659,8 @@ function constructionCorridors(tr){
   ...tr.parks.parks.flatMap(v=>v.paths.map(e=>({points:e.points,width:PL.PATHS[e.type]?.width})))
  ];
 }
-function zoningOptions(evidence){
- const tr=city,occupied=[
+function zoningOptions(evidence,tr=city){
+ const occupied=[
   ...tr.civic.lots.map(l=>({...l,width:l.width||14,depth:l.depth||12,existingLot:true})),...permanentSiteFootprints(tr)
  ], lanes=constructionCorridors(tr);
  const free=tr.progression.sandbox||tr.progression.legacy,owned=new Set(tr.progression.owned);
@@ -5676,8 +5685,45 @@ function quoteRoadPoints(points,first,end,guide){
  const split=new Map((r.overpasses||[]).map(h=>[Math.round(h.p.x)+':'+Math.round(h.p.y),h]));
  return {r,geometry:{points,lockedTiles,slope:geo.grade,overpasses:[...split.values()],impactMarks:r.obstruction?[r.obstruction.p]:[],kind:'road',control:guide,snapped:!!(end.node||end.edge||end.gate),arrow:!!(opts.oneway||N.profiles[opts.profile]?.oneway),junctions:[...hits.values()],width:N.crossSection(N.profiles[opts.profile]).width,valid:r.ok}};
 }
+function roadPackageFor(trial,geometry,option,zone,roadCost){
+ const reject=reason=>({ok:false,reason:'施工包未生成：'+reason+'。可改线，或切回「只修路」；未扣款。'});
+ if(!Object.hasOwn(C.ZONES,zone))return reject('用地类型无效');
+ if((N.profiles[opts.profile]?.kind||'road')!=='road'||geometry.points.some(p=>Math.abs(p.z||0)>.65||N.water(p)))return reject('只支持陆地上的普通地面道路');
+ const evidence=FrontageReview.evidence(),roadset=N.mapRoads(trial.network);
+ const layout=C.zoneFrontage(trial.civic,{type:zone,points:geometry.points,depth:40,side:'both',density:2},roadset,zoningOptions(evidence,trial));
+ if(!layout.ok||!layout.lots.length)return reject('没有合规的临街空地');
+ if(trial.network.cash<layout.cost)return reject('沿街分区资金不足');
+ trial.network.cash-=layout.cost;
+ const lines=[];
+ if(option==='full'){
+  const permit=checkBuildAccess('utility',{kind:'line',points:geometry.points,width:2},trial);
+  if(!permit.ok)return reject(permit.reason);
+  const before=utilityScenario(city).results;
+  for(const type of ['water','power']){
+   const q=U.add(trial.utilities,{type,points:geometry.points,budget:trial.network.cash});
+   if(!q.ok)return reject(U.TYPES[type].caption+'：'+q.reason.replace(/[。.]$/,''));
+   trial.network.cash-=q.cost;
+   lines.push({points:q.points,cost:q.cost,purpose:'package-'+type,id:q.id,type});
+  }
+  const after=utilityScenario(trial).results;
+  if(layout.lots.some(l=>['water','power'].some(type=>(after.lots[l.id]?.[type]||0)<.25)))return reject('新增地块未全部接通有效水电，请把新路接到有供给的既有干线');
+  const legacy=C.evaluate(city.civic,N.mapRoads(city.network));
+  for(const lot of trial.civic.lots){
+   if(!legacy.lots[lot.id])continue;
+   for(const type of ['water','power']){
+    const baseline=U.isManaged(city.utilities,type)?before.lots[lot.id]?.[type]:legacy.lots[lot.id][type];
+    if((baseline||0)>=.25&&(after.lots[lot.id]?.[type]||0)<.25)return reject('施工后会使既有地块失去稳定水电，请分开规划');
+   }
+  }
+ }
+ geometry.parcels=layout.lots.map(lotFootprint);
+ geometry.paths=[...(geometry.paths||[]),...lines];
+ const utilityCost=lines.reduce((n,l)=>n+l.cost,0);
+ const money=n=>'¥'+format.format(n);
+ return {ok:true,detail:'道路 '+money(roadCost)+' · '+layout.lots.length+' 块'+labels[zone]+' '+money(layout.cost)+(lines.length?' · 水电 '+money(utilityCost)+'，新增地块均达供水供电门槛':'')};
+}
 function completeRoad(end){
- const {r,geometry,proof}=roadDraft(end);
+ const {r,geometry:quotedGeometry,proof}=roadDraft(end),geometry={...quotedGeometry};
  if(!r.ok){
   if(usingSwitchback()){updatePreview();return notify(r.reason+'；草稿仍保留',true);}
   roadFault=r.obstruction||geometry.lockedTiles?.length?{start:draft[0],control:draft[1],network:city.network,options:roadFaultOptions(),geometry,reason:r.reason}:null;
@@ -5690,13 +5736,19 @@ function completeRoad(end){
   PW.applyRoadEdit(trial.publicWorks,trial.network,{fresh:result.ids,splits:result.splits});
   constructionLots(trial,{points:geometry.points,clearance:geometry.width/2+.25});
  }
+ let packageLine='';
+ if(result.ok&&opts.roadPackage!=='off'){
+  const group=roadPackageFor(trial,geometry,opts.roadPackage,opts.roadPackageZone,city.network.cash-trial.network.cash);
+  if(!group.ok)return notify(group.reason,true);
+  packageLine=group.detail;
+ }
  const grade=geometry.points.at(-1).z-geometry.points[0].z;
  const info=Math.round(N.length(geometry.points))+' m'+(geometry.slope?' · 地形纵坡 '+Math.round(geometry.slope*100)+'%':'')+(Math.abs(grade)>.5?' · 高差 '+(grade>0?'+':'')+Math.round(grade)+' m':'')+(geometry.junctions.length?' · 接入 '+geometry.junctions.length+' 处路口':'')+(geometry.overpasses.length?' · '+geometry.overpasses.length+' 处立体交叉（不接通）':'');
  const connections=roadAnchor(draft[0])+' → '+roadAnchor(end);
  const angle=proof?draft.length+' 个控制点 · '+switchInfo(proof):roadAngles(draft[0],end,end.alignment);
 
  const surface=result.ids?.length?' · '+result.ids.length+' 段新铺路面 100 分，常规养护'+(result.splits.length?' · '+result.splits.length+' 处既有路段分段保留路况与养护优先级':''):'';
- beginPlan(trial,result,geometry,(proof?'铺设多点山路 · ':'铺设 ')+N.profiles[opts.profile].name,'road',info+' · '+connections+' · '+angle+surface);
+ beginPlan(trial,result,geometry,(packageLine?'道路配套施工包 · ':proof?'铺设多点山路 · ':'铺设 ')+N.profiles[opts.profile].name,'road',info+' · '+connections+' · '+angle+surface+(packageLine?' · '+packageLine:''));
 }
 function nearestAt(list,p,r=18){return list.filter(s=>Number.isFinite(s.x)&&N.dist(s,p)<r/camera.zoom).sort((a,b)=>N.dist(a,p)-N.dist(b,p))[0];}
 function nearestPolyline(list,p,r=16){
@@ -6896,9 +6948,7 @@ document.addEventListener('keyup',e=>{if(e.code==='Space'){panHeld=false;syncNav
 window.addEventListener('blur',()=>{panHeld=false;snapHeld=false;hover=null;syncNavigation();updatePreview();});
 function balanceInputs(){
  const t=metrics.totals||{},f=forecast,existing=metrics.services||{};
- const projected=K.responders(city.care,city);
- const services=projected.length&&['standard','challenge'].includes(city.balance.mode)?
-  C.evaluate({...city.civic,services:[...city.civic.services,...projected]},activeRoads,civicOptions()).services:existing;
+ const services=existing;
  const coverage=type=>{
   const counts=utilityMetrics?.types?.[type];
   if(counts?.managed)return (counts.reliableLots||0)/Math.max(1,t.developedLots||0);
@@ -6909,7 +6959,7 @@ function balanceInputs(){
   roadMetres:Math.round(city.network.edges.reduce((x,e)=>x+e.len,0)),ownedTiles:city.progression.owned.length,starterTiles:G.START[mapId]?.length??5,debt:city.finance.debt,
   serviceCoverage:Object.fromEntries(['water','power','fire','clinic'].map(k=>[k,coverage(k)])),
   expenses:{road:f.road,bus:f.bus,infra:f.infra,parking:f.parking,walking:f.walking,social:f.social,care:f.care,justice:f.justice,school:f.school,
-   basicServices:['water','power','fire','clinic'].reduce((n,k)=>n+(services?.[k]?.monthly||0),f.infra),civic:t.expense||0,interest:f.interest,principal:f.principal,
+   basicServices:['water','power','fire','clinic'].reduce((n,k)=>n+(services?.[k]?.monthly||0),f.infra+(K.basicMaintenance?.(city.care)||0)),civic:t.expense||0,interest:f.interest,principal:f.principal,
    advanced:Math.max(0,-f.transit)+Math.max(0,-f.district),transit:Math.max(0,-f.transit)}};
 }
 function moneyBadge(n){return (n<0?'−':'')+'¥'+format.format(Math.abs(n||0));}

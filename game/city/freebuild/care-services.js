@@ -246,6 +246,15 @@ function responders(state,city){
  }
  return r;
 }
+function growthProviders(state,city,opts={}){
+ const candidates=responders(state,city);
+ if(!candidates.length)return candidates;
+ const access=roadAccess(networkOf(city,opts),waterOf(opts)).access;
+ return candidates.filter(v=>access(v));
+}
+function basicMaintenance(state){
+ return (state?.sites||[]).filter(s=>stockKind(s.type)).reduce((n,s)=>n+monthly(s),0);
+}
 function plan(state,city,data={},opts={}){
  const fail=reason=>({ok:false,reason});
  if(!valid(data)||!own(TYPES,data.type))return fail('请选择服务类别和位置');
@@ -483,5 +492,5 @@ function advance(state,city,opts={}){
  for(const k of Object.keys(state.totals))state.totals[k]+=last[k];
  return report(state);
 }
-return {TYPES,REASONS,LIMIT,OUTREACH,compareOutreach,setOutreachMode,create,normalize,plan,add,remove,setFunding,responders,riskMetrics,maintenance,report,advance,tick:advance};
+return {TYPES,REASONS,LIMIT,OUTREACH,compareOutreach,setOutreachMode,create,normalize,plan,add,remove,setFunding,responders,growthProviders,basicMaintenance,riskMetrics,maintenance,report,advance,tick:advance};
 });

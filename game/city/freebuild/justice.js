@@ -212,6 +212,12 @@ function setPolicy(state,k){
 function responders(state){
  return (state?.sites||[]).filter(x=>x.type==='police'&&funding(x.funding)>0).map(({id,type,x,y})=>({id,type,x,y}));
 }
+function growthProviders(state,city,opts={}){
+ const stations=(state?.sites||[]).filter(s=>s.type==='police'&&s.funding>0);
+ if(!stations.length)return [];
+ const access=roadAccess(networkOf(city,opts),typeof opts.water==='function'?opts.water:N.water).access;
+ return stations.filter(s=>access(s)).map(({id,type,x,y,funding})=>({id,type,x,y,funding}));
+}
 function facilities(state,city,opts){
  const reach=roadAccess(networkOf(city,opts),typeof opts.water==='function'?opts.water:N.water);
  const list=[],seen=new Set();
@@ -349,5 +355,5 @@ function advance(state,city,opts={}){
  for(const k of Object.keys(state.totals))state.totals[k]+=last[k];
  return report(state);
 }
-return {TYPES,POLICIES,REASONS,LIMIT,create,normalize,plan,add,remove,setFunding,setPolicy,responders,maintenance,advance,tick:advance,report};
+return {TYPES,POLICIES,REASONS,LIMIT,create,normalize,plan,add,remove,setFunding,setPolicy,responders,growthProviders,maintenance,advance,tick:advance,report};
 });

@@ -1165,7 +1165,7 @@
         for(const parcel of array(g.parcels))shape(c,parcel.map(p3),'#78c8f64d','#aadbff',.8);
         for(const q of array(g.demolitionFootprints))shape(c,array(q.points).map(p3),q.built?'#ee706e8a':'#ffcc7054',q.built?'#fff0ce':'#ffda8a',1.25);
         for(const path of array(g.paths))if(path.purpose==='service-access')line(c,array(path.points).map(p3),'#b6ded4',1.65,[3,2]);
-        for(const path of array(g.paths)){if(path.purpose==='service-move')line(c,array(path.points).map(p3),'#f9c673',1.8,[6,4]);else if(path.purpose==='section-before'||path.purpose==='section-after')line(c,array(path.points).map(p3),path.purpose==='section-before'?'#92e4ff':'#ffd387',2.3,[5,3]);}
+        for(const path of array(g.paths)){if(path.purpose==='package-water'||path.purpose==='package-power')line(c,array(path.points).map(p3),path.purpose==='package-water'?'#65c9ff':'#ffd786',1.9,path.purpose==='package-water'?[5,8]:[1,12]);else if(path.purpose==='service-move')line(c,array(path.points).map(p3),'#f9c673',1.8,[6,4]);else if(path.purpose==='section-before'||path.purpose==='section-after')line(c,array(path.points).map(p3),path.purpose==='section-before'?'#92e4ff':'#ffd387',2.3,[5,3]);}
         const q=p[Math.floor((p.length-1)/2)];
         circle(c,q.x,q.y,focused?6:3.6,focused?'#75531b':'#265179',focused?'#ffe2a2':'#d3eeff',.8);label(c,String(i+1),q.x,q.y,focused?7:4.9,'#fff',850);
       }
@@ -1304,7 +1304,7 @@
         for(const parcel of array(preview.parcels))shape(c,parcel.map(p3),ok?'#72d5ac75':'#e6928050',accent,.9);
         for(const q of array(preview.demolitionFootprints))shape(c,array(q.points).map(p3),q.built?'#ee706e8a':'#ffcc7054',q.built?'#fff0ce':'#ffda8a',1.25);
         for(const path of array(preview.paths))if(path.purpose==='service-access')line(c,array(path.points).map(p3),accent,1.7,[3,2]);
-        for(const path of array(preview.paths)){if(path.purpose==='service-move')line(c,array(path.points).map(p3),'#ac6430',2.2,[6,4]);else if(path.purpose==='switchback-next')line(c,array(path.points).map(p3),'#7be7dc',1.8,[5,4]);else if(path.purpose==='section-before'||path.purpose==='section-after'){const ps=array(path.points).map(p3);line(c,ps,'#183347',5);line(c,ps,path.purpose==='section-before'?'#92e4ff':'#ffd387',2.6);}}
+        for(const path of array(preview.paths)){if(path.purpose==='package-water'||path.purpose==='package-power')line(c,array(path.points).map(p3),path.purpose==='package-water'?'#65c9ff':'#ffd786',2.5,path.purpose==='package-water'?[5,8]:[1,12]);else if(path.purpose==='service-move')line(c,array(path.points).map(p3),'#ac6430',2.2,[6,4]);else if(path.purpose==='switchback-next')line(c,array(path.points).map(p3),'#7be7dc',1.8,[5,4]);else if(path.purpose==='section-before'||path.purpose==='section-after'){const ps=array(path.points).map(p3);line(c,ps,'#183347',5);line(c,ps,path.purpose==='section-before'?'#92e4ff':'#ffd387',2.6);}}
         for(const [i,point] of array(preview.marks).entries()){
           const p=p3(point);circle(c,p.x,p.y,6.4,col,accent,1.2);label(c,String(i+1),p.x,p.y,5.4,accent,850);
         }

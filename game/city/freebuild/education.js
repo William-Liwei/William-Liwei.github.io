@@ -423,9 +423,31 @@ function workshopAccess(state,city,opts={}){
  const available=new Map(frame.all.map(v=>[v.id,Math.min(4,Math.max(0,v.capacity-(occupied.get(v.id)||0)))]).filter(([,n])=>n));
  return {available,route:lot=>frame.choices(lot,'vocational').options.filter(v=>available.has(v.s.id)).map(v=>({id:v.s.id,distance:v.d}))};
 }
+// A live, non-settling view of potential school access. Reuses the same
+// walking routes, range and funded capacity as admission, without touching students.
+function growthCoverage(state,city,opts={}){
+ if(!state?.sites?.some(s=>s.funding>0))return null;
+ const network=opts.network||city.network,active=opts.activeTravel||city.activeTravel||A.create();
+ const frame=campuses(state,{...city,civic:{...city.civic,services:[]}},network,active,opts);
+ const availableTypes=keys.filter(k=>frame.all.some(s=>s.type===k&&s.capacity>0));
+ const loads=new Map(),byLot=new Map();
+ for(const lot of city.civic.lots){
+  const choices=availableTypes.flatMap(k=>frame.choices(lot,k).options);
+  const best=choices.sort((a,b)=>a.d-b.d||a.s.id.localeCompare(b.s.id))[0];
+  if(!best)continue;
+  byLot.set(lot.id,best);
+  // Translate households into potential school-seat demand, not generic resident capacity.
+  if(lot.type==='residential')loads.set(best.s.id,(loads.get(best.s.id)||0)+Math.max(1,lot.occupants*.20));
+ }
+ const value=id=>{
+  const b=byLot.get(id);if(!b)return 0;
+  return clamp(1-b.d/(TYPES[b.s.type].range*1.35),.25,1)*Math.min(1,b.s.capacity/Math.max(1,loads.get(b.s.id)||0));
+ };
+ return {value,count:state.sites.length,active:frame.all.filter(s=>s.capacity>0).length,capacity:frame.all.reduce((n,s)=>n+s.capacity,0)};
+}
 function preview(state,city,opts={}){
  const s=normalize(state,state.seed),month=Math.max(int(city?.month,1,1),s.lastMonth+1);
  return advance(s,{...city,month},opts);
 }
-return {TYPES,WAIT_REASONS,ADMISSION,admissionFor,setAdmission,create,normalize,plan,add,remove,setFunding,maintenance,advance,tick:advance,report,workshopAccess,preview};
+return {TYPES,WAIT_REASONS,ADMISSION,admissionFor,setAdmission,create,normalize,plan,add,remove,setFunding,maintenance,advance,tick:advance,report,workshopAccess,growthCoverage,preview};
 });

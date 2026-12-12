@@ -640,7 +640,7 @@ class City3D{
   for(const s of [...list(world.services),...list(world.transit?.stations),...list(world.parking)])if(s.id===sel.station||s.id===sel.parking||s.id===sel.service||s.id===sel.care||s.id===sel.school||s.id===sel.social)if(xy(s))cylinder(m,s.x,s.y,3.3,this.surface(s),this.surface(s)+22,col,undefined,6,.12);
   for(const g of [...list(opt.batchGhosts),opt.preview].filter(Boolean)){
    const c=g.valid===false?'#e66960':g.highlighted?'#ffe2a2':'#5de2d0',points=list(g.points).filter(xy),paths=list(g.paths);
-   for(const p of paths){const next=p.purpose==='switchback-next',section=p.purpose==='section-before'?'#92e4ff':p.purpose==='section-after'?'#ffd387':null;outline(list(p.points||p).filter(xy),next?'#b3d6ec':section||c,next?1.4:sane(g.width,2.0),false);}
+   for(const p of paths){const next=p.purpose==='switchback-next',section=p.purpose==='section-before'||p.purpose==='package-water'?'#92e4ff':p.purpose==='section-after'||p.purpose==='package-power'?'#ffd387':null;outline(list(p.points||p).filter(xy),next?'#b3d6ec':section||c,next?1.4:sane(g.width,2.0),false);}
    for(const strip of list(g.strips))outline(list(strip).filter(xy),c,2.35,false);
    for(const parcel of list(g.parcels))outline(list(parcel).filter(xy),c,1.18,true);
    for(const q of list(g.demolitionFootprints))outline(list(q.points).filter(xy),q.built?'#ff806e':'#ffcc70',2.1,true);

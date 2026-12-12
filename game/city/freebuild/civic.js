@@ -405,6 +405,21 @@
       stats.capacity+=capacity;stats.active++;
       models.push({...service,budget:pct,range,capacity,entry,graph,paths:paths(graph,entry,range)});
     }
+    // Borrow reach from the owning modules, never persist phantom sites or
+    // add their operating fees to the generic expense ledger.
+    for(const v of opt.growthProviders||[]){
+      if(!['fire','police','clinic'].includes(v.type)||!finite(v.funding)||v.funding<=0)continue;
+      const def=SERVICES[v.type],pct=clamp(v.funding/100),entry=projectRoad(graph,v);
+      const stats=capacities[v.type];stats.count++;
+      if(!entry||entry.distance>opt.serviceAccess)continue;
+      const range=def.range*(.72+pct*.28),capacity=def.capacity*pct;
+      stats.active++;stats.capacity+=capacity;
+      models.push({...v,id:'native:'+v.type+':'+v.id,budget:pct,range,capacity,entry,graph,paths:paths(graph,entry,range)});
+    }
+    if(opt.schoolGrowth){
+      const {count,active,capacity}=opt.schoolGrowth,q=capacities.school;
+      q.count+=count;q.active+=active;q.capacity+=capacity;
+    }
     const prepared=state.lots.map(lot=>{
       let road=allow(lot,opt)?projectRoad(graph,lot):null;
       if(road&&road.distance>opt.maxAccess)road=null;
@@ -422,6 +437,7 @@
       for(const name of Object.keys(SERVICES)){
         const managed=typeof opt.utilityFor==='function'?opt.utilityFor(lot,name):null;
         m[name]=finite(managed)?clamp(managed):(fields[name].get(lot.id)?.final??0);
+        if(name==='school'&&opt.schoolGrowth)m[name]=Math.max(m[name],opt.schoolGrowth.value(lot.id));
         capacities[name].coverage+=m[name]>=.35?1:0;
       }
       let pollution=0;
