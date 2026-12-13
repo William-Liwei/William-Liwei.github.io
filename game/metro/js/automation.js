@@ -206,7 +206,7 @@
       // capital cost per seat avoids buying an expensive brand merely because it is new.
       const ordered = plan.services.slice().sort(function (a, b) { return (need(b, b.units) - b.units.length) - (need(a, a.units) - a.units.length); });
       for (const x of ordered) {
-        const models = F.available(F.cityId ? F.cityId(g) : g.mapId, g.clock.y, x.rt.railSystem).filter(function (m) { const t = { model: m.id, cars: Math.min(m.max, x.rt.cars) }; return F.compatible ? F.compatible(t, x.rt) : x.rt.kmh <= 80 || m.kmh >= x.rt.kmh; }).map(function (m) { const cars = Math.min(m.max, x.rt.cars); return { m: m, cars: cars, price: F.price(g, m, cars) }; }).sort(function (a, b) { return a.price / (a.m.cap * a.cars) - b.price / (b.m.cap * b.cars) || a.price - b.price; });
+        const models = F.available(F.cityId ? F.cityId(g) : g.mapId, g.clock.y, F.stockSystem ? F.stockSystem(x.rt) : (x.rt.sys || x.rt.railSystem)).filter(function (m) { const t = { model: m.id, cars: Math.min(m.max, x.rt.cars) }; return F.compatible ? F.compatible(t, x.rt) : x.rt.kmh <= 80 || m.kmh >= x.rt.kmh; }).map(function (m) { const cars = Math.min(m.max, x.rt.cars); return { m: m, cars: cars, price: F.price(g, m, cars) }; }).sort(function (a, b) { return a.price / (a.m.cap * a.cars) - b.price / (b.m.cap * b.cars) || a.price - b.price; });
         const choice = models[0]; if (!choice) continue;
         while (x.units.length < need(x, x.units) && s.bought < p.buyLimit && choice.price <= A.allowance(g) + 1e-7) {
           const result = F.buy(g, x.lid, x.svc, choice.m.id, choice.cars, 1); if (!result.ok) break;
@@ -282,7 +282,7 @@
       if (M.sizeAtLeast(st.size, 'L') && s.policy.hubs && hall < M.HUBS.length && !M.hubEligibility(next, sid, hall)) {
         M.setHub(next, sid, hall); label = M.hubSpec(st).name;
       }
-      else if (upgrade) { st.size = upgrade; label = original.size + ' → ' + st.size; }
+      else if (upgrade) { M.setHall(st, upgrade); label = original.size + ' → ' + st.size; }
       else continue;
       const beforeLoad = candidate.load;
       // A private, one-change draft, with an ordinary undo point. It is never merged

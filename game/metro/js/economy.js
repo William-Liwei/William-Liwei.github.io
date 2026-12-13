@@ -936,8 +936,8 @@
     const L = t.line && g.net && g.net.lines[t.line], S = t.station && g.net && g.net.stations[t.station];
     if (L && !taskPlayer(L) || S && !taskPlayer(S)) return '目标由其他公司经营，不计入本公司的考核';
     if (L && t.type === 'lineCars' && t.target) {
-      if (CM.RailSystems && t.target > CM.RailSystems.get(L).cars) return '现有轨道制式无法达到目标编组，暂不考核';
-      if (g.compiled.routes.some(function (r) { return r.lineId === t.line && r.cars < t.target && r.stIdx.some(function (i) { const s = g.compiled.stations[i]; return !taskPlayer(s) && CFG.metro.carsBySize[s.size] < t.target; }); })) return '目标依赖其他公司车站扩建，暂不考核';
+      if (t.target > CM.Metro.maxLineCars(L)) return '现有轨道制式无法达到目标编组，暂不考核';
+      if (g.compiled.routes.some(function (r) { return r.lineId === t.line && r.cars < t.target && r.stIdx.some(function (i) { const s = g.compiled.stations[i]; return !taskPlayer(s) && CM.Metro.platCars(g.net, s.id, t.line) < t.target; }); })) return '目标依赖其他公司车站扩建，暂不考核';
     }
     if (L && g.compiled.routes.some(function (r) { return r.lineId === t.line && r.stIdx.some(function (i) { const s = g.compiled.stations[i]; return !Tasks.scopeCellOpen(g, g.city.cellAt(s.x, s.y)); }); })) return '线路途经尚未解锁片区，暂不考核';
     if (S && !Tasks.scopeAt(g, S) || t.zone != null && !(Tasks.scopeZone(g, t.zone)?.openFraction > 0)) return '目标片区尚未解锁，暂不考核';
@@ -2676,12 +2676,12 @@
         title: '疏解「' + L.name + '」最拥挤区段', desc: L.name + ' 的「' + (a ? a.name : '') + '—' + (b ? b.name : '') + '」早高峰满载率已达 ' + U.fmtPct(top.lf, 0) + '，列车已挤不下。不修新线也可以：把它降到 100% 以下并保持 3 个月。',
         tips: ['升级沿线最小的车站，列车就能加长编组', '在拥挤区段两端做换乘，引导乘客换到平行线路', '把支线拆成独立线路或减少共线，空出班次'] });
     }
-    const tight = crowd.find(function (x) { return x.lf > 1 && x.cars < 8 && (!CM.RailSystems || CM.RailSystems.get(g.net.lines[x.lid]).cars >= 8) && free('cars:' + x.lid); });
+    const tight = crowd.find(function (x) { return x.lf > 1 && x.cars < 8 && CM.Metro.maxLineCars(g.net.lines[x.lid]) >= 8 && free('cars:' + x.lid); });
     if (tight) {
       const L = g.net.lines[tight.lid];
       out.push({ type: 'lineCars', line: tight.lid, start: tight.cars, target: 8, coolKey: 'opt:cars:' + tight.lid, months: 24, reward: 1.5 * gm, theme: Tasks.THEME.lineCars,
-        title: '把「' + L.name + '」扩容到 8 节编组', desc: L.name + ' 早高峰满载率 ' + U.fmtPct(tight.lf, 0) + '，但列车只有 ' + tight.cars + ' 节——编组受沿线最小车站限制。把沿线车站都升级为大型站，让列车加长到 8 节。',
-        tips: ['在线路详情的车站列表里找出小型、中型车站', '升级车站进入草案，按差价计费', '客流不大的车站也要升级，否则整条线的编组被它卡住'] });
+        title: '把「' + L.name + '」扩容到 8 节编组', desc: L.name + ' 早高峰满载率 ' + U.fmtPct(tight.lf, 0) + '，但列车只有 ' + tight.cars + ' 节——编组受沿线最小车站限制。把沿线不足的站台延长到可停 8 节。',
+        tips: ['在线路详情的车站列表里找出小型、中型车站', '延长站台进入草案，按差价计费', '客流不大的车站也要升级，否则整条线的编组被它卡住'] });
     }
     if (g.econ.mode === 'challenge' && free('fiscal')) {
       const last = g.econ.ledger[g.econ.ledger.length - 1], rec = last && last.ops > 0 ? last.fare / last.ops : 1, km = Tasks.playerKm(g);

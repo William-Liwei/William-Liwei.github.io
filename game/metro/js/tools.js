@@ -373,7 +373,7 @@
       const u = [Math.cos(a), Math.sin(a)], t0 = this.buildType;
       for (const e of dirs) {
         const L0 = net.lines[e[0]]; if (!L0) continue;
-        const k = M.xferKindOf(t0, u, M.platType(S, e[0]), [Math.cos(e[1]), Math.sin(e[1])], M.sysId(Ls) === M.sysId(L0));
+        const k = M.xferKindOf(t0, u, M.platType(S, e[0]), [Math.cos(e[1]), Math.sin(e[1])], M.systemKey(Ls) === M.systemKey(L0));
         lines.push('与 ' + L0.name + '：' + k.label + '，约 ' + U.fmtNum(k.min, 1) + ' 分钟');
       }
       lines.push(free ? '松开 Alt 自动对齐' : '按住 Alt 不对齐');
@@ -752,7 +752,7 @@
     return L ? M.minRadius(L) : M.minRadius({ speed: this.newLineSpeed, sys: this.newLineSys, railSystem: this.newLineRailSystem === 'metro' ? null : this.newLineRailSystem });
   };
   // 正在画的线路（v3.6 制式）：延长时为该线，新线为选定的制式；制式限定了建设方式时（如新加坡的胶轮轻轨只能高架）把当前方式改成允许的
-  Tools.prototype.drawSysLine = function () { const L = this.net()?.lines[this.lineChoice]; return L || { sys: this.newLineSys && M.sysOpen(this.newLineSys, this.game()?.clock.y) ? this.newLineSys : null, railSystem: this.newLineRailSystem === 'metro' ? null : this.newLineRailSystem }; };
+  Tools.prototype.drawSysLine = function () { const L = this.net()?.lines[this.lineChoice]; return L || { sys: this.newLineSys && M.sysOpen(this.newLineSys, this.game()?.clock.y) ? this.newLineSys : null, railSystem: this.newLineRailSystem === 'metro' ? null : this.newLineRailSystem, speed: this.newLineSpeed }; };
   // 建设音效按所画线路车辆的型式（v3.6）：有轨电车、轻轨、胶轮车各一套（sound.js 的 place_* / lay_*），lid 为已建好的线路
   Tools.prototype.sysSfx = function (base, lid) {
     const F = CM.Fleet, g = this.game(); if (!F || !F.formForLine || !g) return base;

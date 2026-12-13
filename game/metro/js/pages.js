@@ -753,20 +753,20 @@
     for (const t of trains) {
       const rt = t.rt, w = t.w, A = C.stations[w.a], B = C.stations[w.b];
       if (!A || !B) continue;
-      const SYr = M.sysOf(rt.line), CBr = SYr?.carsBySize || mc.carsBySize;
-      const minCars = rt.cars, maxCars = SYr ? CBr.L || 8 : CM.RailSystems ? CM.RailSystems.get(rt.line).cars : 8;
+      const minCars = rt.cars, maxCars = M.maxLineCars(rt.line);
       const routeStations = rt.stIds.map(function (sid) { return C.stations[C.sIndex.get(sid)]; });
-      const limiting = routeStations.filter(function (s) { return s && CBr[M.platLen(s)] === minCars; });
+      const limiting = routeStations.filter(function (s) { return s && M.platformCarsFor(rt.line, s) === minCars; });
       const owned = function (s) { return s && (!s.ownerId || s.ownerId === 'player'); };
       const ownLine = owned(rt.line), ownPlatforms = limiting.every(owned);
-      const canLengthen = minCars < maxCars && routeStations.every(Boolean) && limiting.length > 0 && ownLine && ownPlatforms;
-      const nextSize = canLengthen ? nextPl(M.platLen(limiting[0])) : null, nextCars = nextSize ? Math.min(maxCars, CBr[nextSize]) : minCars;
+      const targetPl = s => M.nextPlatformFor(rt.line, s);
+      const canLengthen = minCars < maxCars && routeStations.every(Boolean) && limiting.length > 0 && limiting.every(targetPl) && ownLine && ownPlatforms;
+      const nextCars = canLengthen ? Math.min(...routeStations.map(s => M.platformCarsFor(rt.line, limiting.includes(s) ? {...s, pl:targetPl(s)} : s))) : minCars;
       const atMax = w.freq >= mc.fMax - 0.5;
       const helpsHere = limiting.some(function (s) { return s.id === id; });
       const segRef = rt.segRefs[w.leg];
       const locate = h('button', { class: 'btn sm', onclick: function () { self.flyTo((A.x + B.x) / 2, (A.y + B.y) / 2, Math.max(self.R.cam.zoom, 20)); if (segRef) self.select({ kind: 'seg', id: segRef.id }); } }, '定位瓶颈区间');
       const lengthen = canLengthen ? h('button', { class: 'btn sm primary', onclick: function () {
-        const result = g.edit(function (n) { for (const st of limiting) { const s = n.stations[st.id]; if (owned(s) && M.platLen(s) === M.platLen(st)) M.setPlatLen(s, nextPl(M.platLen(s))); } });
+        const result = g.edit(function (n) { for (const st of limiting) { const s = n.stations[st.id]; if (owned(s) && M.platLen(s) === M.platLen(st)) M.setPlatLen(s, targetPl(s)); } });
         if (result && result.error) { self.toast(result.error, 'warn'); return; }
         self.toast('已在草案中加长 ' + limiting.length + ' 座车站，' + rt.line.name + ' 可加长到 ' + nextCars + ' 节编组', 'info');
       } }, '加长编组：加长 ' + limiting.length + ' 座' + '车站站台') : null;

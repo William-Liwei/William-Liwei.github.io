@@ -209,8 +209,8 @@
   F.formForLine = function (g, lid, line, LF) {
     if (lid && LF && LF.get(lid)) return LF.get(lid);
     if (!g) return F.sysForm(line);
-    const sys = CM.Metro.sysId(line);
-    const m = F.recommend(g.mapId, g.clock.y, 0, sys);
+    const sys = F.lineSystem(line), owner = F.ownerId(line);
+    const m = F.recommend(owner === 'player' ? F.cityId(g) : owner, g.clock.y, 0, sys);
     return (m && m.fm) || F.sysForm(line);
   };
   // 建设音效的后缀（v3.6，sound.js）：有轨电车、轻轨、胶轮车各有一套落站、铺轨与通车的声音，地铁类沿用原来的
@@ -955,7 +955,7 @@
   // 线路运行速度（v2.5 玩家反馈）：进入草案，确认后生效；改了速度的线路全线复核转弯半径，提速按全线长度计改造费
   UI.prototype.lineSpeedBlock = function (lid) {
     const g = this.g(), self = this, MM = CM.Metro, net = g.draft ? g.draft.net : g.net, L = net.lines[lid], cur = MM.lineKmh(L), y = g.clock.y;
-    const rail = CM.RailSystems, system = F.lineSystem(L), grades = MM.sysId(L) ? CFG.metro.speedGrades.filter(x => !F.speedOpen(F.cityId(g), y, x.kmh, system).hidden) : rail ? rail.grades(L) : CFG.metro.speedGrades;
+    const rail = CM.RailSystems, system = F.lineSystem(L), grades = MM.lineSpeedGrades(L).filter(x => !F.speedOpen(F.cityId(g), y, x.kmh, system).hidden);
     const tight = MM.lineGeometry(g, lid).minRadiusM;
     const ctl = h('div', { class: 'seg-ctl sm' }, grades.map(function (x) {
       const open = F.speedOpen(F.cityId(g), y, x.kmh, system), over = isFinite(tight) && tight < MM.minRadius({ ...L, speed: x.kmh }), on = cur === x.kmh;
@@ -1142,7 +1142,7 @@
       const kids = [h('span', { class: 'fo-pic', html: F.sideSVG(m, col, 168) }), h('b', null, F.nameOf(m)),
         lock ? h('span', { class: 'fo-lock' }, ic('lock', 12), h('span', null, m.from + ' 年开放'), h('span', null, '还有 ' + (m.from - y) + ' 年'))
           : h('span', { class: 'tiny muted' }, (m.maps ? '本市车型' : '通用车型') + ' · ' + m.from + (m.to < 9999 ? '–' + m.to : ' 年起')),
-        h('span', { class: 'tiny' }, (CM.RailSystems ? CM.RailSystems.get((m.systems || ['metro'])[0]).name + ' · ' : '') + '每节 ' + m.cap + ' 人 · ' + m.kmh + ' km/h · 运营成本 ×' + m.ops.toFixed(2)),
+        h('span', { class: 'tiny' }, (CM.RailSystems ? CM.RailSystems.profile(m.sys ? {sys:m.sys} : {railSystem:(m.systems || ['metro'])[0]}).name + ' · ' : '') + '每节 ' + m.cap + ' 人 · ' + m.kmh + ' km/h · 运营成本 ×' + m.ops.toFixed(2)),
         h('span', { class: 'tiny muted' }, F.descOf(m))];
       if (lock) return h('div', { class: 'fo-model locked' }, kids);
       return h('button', { class: 'fo-model' + (m === sel ? ' on' : ''), onclick: function () { sel = m; cars = Math.min(maxCars, m.max, Math.max(cars, 4)); draw(); } }, kids);

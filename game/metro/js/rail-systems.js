@@ -35,41 +35,70 @@
     return lower.length ? lower[lower.length - 1] : available.length ? available[0] : null;
   };
   R.modelFits = function (model, system) { return (model.systems || ['metro']).indexOf(typeof system === 'string' ? system : R.id(system)) >= 0; };
-  R.stationFactor = function (net, sid) { let value = 0; for (const lid of CM.Metro.stationLines(net, sid)) value = Math.max(value, R.get(net.lines[lid]).station); return value || 1; };
+  R.profile = function (line) {
+    const official = CM.Metro.sysOf(line);
+    if (!official) return R.get(line);
+    const perType = v => typeof v === 'object' && v !== null ? null : (v ?? 1);
+    return { id: official.id, name: official.name || (official.id === 'metro' ? '地铁' : official.id),
+      desc: official.tip || '采用本地图的轨道制式与车型。', cars: CM.Metro.maxLineCars(line),
+      cap: official.carCap || CM.CFG.metro.carCap, track: perType(official.track), station: perType(official.station), ops: official.stationOps ?? 1 };
+  };
   R.summary = function (line, compact) {
-    const s = R.get(line), grade = R.grade(line);
+    const s = R.profile(line), grade = CM.Metro.speedGrade(line);
     const value = (label, text) => h('div', null, h('small', null, label), h('b', null, text));
     return h('section', { class: 'rail-profile' + (compact ? ' compact' : ''), 'data-system': s.id },
       h('div', { class: 'rail-heading' }, h('b', null, s.name), h('span', null, s.desc)),
-      h('div', { class: 'rail-values' }, value('设计限速', grade.kmh + ' km/h'), value('最小曲线', grade.minR + ' m'),
+      h('div', { class: 'rail-values' }, value('设计限速', grade.kmh + ' km/h'), value('最小曲线', CM.Metro.minRadius(line) + ' m'),
         value('制式编组上限', s.cars + ' 节'), value('参考每节定员', s.cap + ' 人')),
-      compact ? null : h('p', { class: 'note' }, '轨道造价 ×' + s.track.toFixed(2) + ' · 车站造价 ×' + s.station.toFixed(2) +
+      compact ? null : h('p', { class: 'note' }, (s.track == null ? '轨道造价按建设方式' : '轨道造价 ×' + s.track.toFixed(2)) + ' · ' + (s.station == null ? '车站造价按建设方式' : '车站造价 ×' + s.station.toFixed(2)) +
         ' · 基础运营系数 ×' + s.ops.toFixed(2) + '。实际编组还受沿线站台与车型限制。'));
   };
-  function comparison(current) {
+  function comparison(current, choices) {
+    const M = CM.Metro;
     const table = h('table', { class: 'tbl rail-compare' }, h('tr', null,
-      ...['制式', '默认速度', '每节定员', '编组上限', '默认转弯半径', '轨道造价'].map(k => h('th', null, k))));
-    for (const s of R.SYSTEMS) table.appendChild(h('tr', { class: s.id === current ? 'current' : '' },
-      h('th', { scope: 'row' }, s.name), h('td', null, s.speed + ' km/h'), h('td', null, s.cap + ' 人'),
-      h('td', null, s.cars + ' 节'), h('td', null, R.grade({ railSystem: s.id }).minR + ' m'), h('td', null, '×' + s.track.toFixed(2))));
+      ...['制式', '当前选用速度', '每节定员', '编组上限', '默认转弯半径', '轨道造价'].map(k => h('th', null, k))));
+    for (const choice of choices) {
+      const line = choice.sys ? {sys:choice.sys, speed:choice.speed} : {railSystem:choice.id, speed:choice.speed};
+      const s = R.profile(line);
+      table.appendChild(h('tr', { class: choice.value === current ? 'current' : '' },
+        h('th', {scope:'row'}, s.name), h('td', null, choice.available ? choice.speed + ' km/h' : '未开放'), h('td', null, s.cap + ' 人'),
+        h('td', null, s.cars + ' 节'), h('td', null, choice.available ? M.minRadius(line) + ' m' : '—'), h('td', null, s.track == null ? '按建设方式' : '×' + s.track.toFixed(2))));
+    }
     return h('details', { class: 'rail-compare-wrap' }, h('summary', null, '比较各轨道制式'), h('div', { class: 'tbl-wrap' }, table));
   }
+  R.choices = function (mapId, y, preferred) {
+    const M = CM.Metro, official = M.sysList();
+    const equivalent = { lrt:'light', rapid:'regional' };
+    const choices = official.map(s => {
+      const speeds = M.lineSpeedGrades({sys: s.id}).map(v => v.kmh).filter(v => !CM.Fleet || CM.Fleet.speedOpen(mapId, y, v, s.id).ok);
+      const target = preferred, speed = speeds.includes(target) ? target : speeds.includes(80) ? 80 : speeds[0];
+      return {value:'map:' + s.id, name:s.name || (s.id === 'metro' ? '地铁' : s.id), available:M.sysOpen(s.id,y) && speed != null, speed, sys:s.id};
+    }).concat(R.SYSTEMS.filter(s => !official.some(x => x.id === s.id || equivalent[x.id] === s.id)).map(s => ({value:s.id,name:s.name,speed:R.pickSpeed(mapId,y,s.id,preferred),id:s.id})));
+    choices.forEach(x => { if (x.available == null) x.available = x.speed != null; });
+    return choices;
+  };
+  R.choiceOf = line => CM.Metro.sysId(line) ? 'map:' + CM.Metro.sysId(line) : R.id(line);
   R.control = function (ui, lid) {
-    const g = ui.g(), net = g.draft ? g.draft.net : g.net, line = net.lines[lid], current = R.get(line), mapId = CM.Fleet ? CM.Fleet.cityId(g) : g.mapId;
+    const g = ui.g(), net = g.draft ? g.draft.net : g.net, line = net.lines[lid], mapId = CM.Fleet ? CM.Fleet.cityId(g) : g.mapId;
+    const M = CM.Metro, base = CM.CFG.systems?.def, choices = R.choices(mapId, g.clock.y, M.lineKmh(line));
+    const selected = R.choiceOf(line);
     const select = h('select', { class: 'mc-q', 'aria-label': '轨道制式', onchange: function () {
-      const target = R.get(select.value), result = g.edit(function (n) {
+      const target = choices.find(x => x.value === select.value);
+      if (!target?.available) return;
+      const result = g.edit(function (n) {
         const L = n.lines[lid]; if (!L) return { error: '线路不存在' };
-        const speed = R.pickSpeed(mapId, g.clock.y, target.id, L.speed || current.speed);
-        if (speed == null) return { error: '当前年份没有可运行于' + target.name + '的兼容车型，请等待开放' };
         delete L.sys;
-        if (target.id === 'metro') delete L.railSystem; else L.railSystem = target.id;
-        if (speed === target.speed) delete L.speed; else L.speed = speed;
+        delete L.railSystem;
+        if (target.sys && target.sys !== base) L.sys = target.sys;
+        if (!target.sys && target.id !== 'metro') L.railSystem = target.id;
+        const defaultSpeed = target.sys ? 80 : R.get(target.id).speed;
+        if (target.speed === defaultSpeed) delete L.speed; else L.speed = target.speed;
       });
       if (result.error) ui.toast(result.error, 'bad');
       else { ui.markUnsaved(); ui.scheduleAutosave(); ui.toast('制式调整已加入草案；确认时收取改造费，不兼容列车将退回车辆段', 'info'); ui.rerenderPage(); }
-    } }, R.SYSTEMS.map(function (s) { const available = R.pickSpeed(mapId, g.clock.y, s.id) != null; return h('option', { value: s.id, selected: s.id === current.id ? true : null, disabled: available ? null : true }, s.name + (g.clock.y < s.from ? ' · ' + s.from + ' 年开放' : available ? '' : ' · 等待兼容车型')); }));
+    } }, choices.map(s => h('option', { value: s.value, selected: s.value === selected ? true : null, disabled: s.available ? null : true }, s.name + (s.available ? '' : ' · 尚未开放或缺少车型'))));
     return h('div', { class: 'fo-speed' }, h('div', { class: 'fo-speed-h' }, h('b', { class: 'grow' }, '轨道制式'), select),
-      comparison(current.id),
+      comparison(selected, choices),
       h('div', { class: 'tiny muted' }, '参数为游戏估算。制式与提速改造均须确认草案；不兼容列车退回车辆段，不会被出售。'));
   };
 })(window.CM);

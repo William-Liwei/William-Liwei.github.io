@@ -104,7 +104,7 @@
       const r = C.routes[ri], L = g.net.lines[r.lineId]; if (!owned(L) || r.stIds.length < 2) continue;
       const active = ['wd', 'we'].some(function (dt) { const data = m.resultsFor ? m.resultsFor(dt) : m.results && m.results[dt] || m.ctxs && m.ctxs[dt]; return data && data.per && data.per.some(P => P.freq && P.freq[ri] > 1e-7); });
       if (!active) continue;
-      lines.add(r.lineId); const cities = new Set(), system = CM.RailSystems ? CM.RailSystems.id(L) : 'metro';
+      lines.add(r.lineId); const cities = new Set(), raw = M.sysId(L) || CM.RailSystems?.id(L) || 'metro', system = ({lrt:'light',rapid:'regional'})[raw] || raw;
       for (const sid of r.stIds) {
         const st = g.net.stations[sid]; if (!st) continue;
         if (regional) { const cell = g.city.cellAt(st.x, st.y), id = cell >= 0 ? CM.RegionalMetrics.cityOf(g, cell) : null; if (id && id !== 'other') cities.add(id); }
@@ -128,7 +128,7 @@
     for (const row of info.stations.values()) {
       const s = g.net.stations[row.id];
       if (!hall && M.hubLevel(s) >= 2 && row.lines.size >= 3) hall = s;
-      if (!modes && row.systems.size >= 2 && ['tram', 'light'].some(id => row.systems.has(id)) && ['metro', 'commuter', 'regional', 'highspeed', 'maglev'].some(id => row.systems.has(id))) modes = { station: s, count: row.systems.size };
+      if (!modes && row.systems.size >= 2 && ['tram', 'light'].some(id => row.systems.has(id)) && ['metro', 'commuter', 'regional', 'highspeed', 'maglev', 'mono'].some(id => row.systems.has(id))) modes = { station: s, count: row.systems.size };
       if (!commerce && (s.tod || 0) >= 4 && M.sizeAtLeast(s.size, 'L') && M.hubLevel(s) >= 1 && row.lines.size >= 2) {
         const k = g.compiled.sIndex.get(s.id), a = g.model.stDailyWk, b = g.model.stDailyWe;
         const flow = d => d && k !== undefined ? (d.inn[k] || 0) + (d.out[k] || 0) + (d.xfer[k] || 0) : 0;

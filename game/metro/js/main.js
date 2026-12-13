@@ -142,7 +142,7 @@
     showMenuBg(false);
     CM.agents.reset();
     tools.tool = 'select'; tools.chain = null; tools.bends = []; tools.pointMode = ''; tools.lineChoice = 'new';
-    tools.newLineColor = null; tools.newLineSpeed = null; tools.newLineSys = null; tools.stationMode = 'station'; tools.linkFrom = null; tools.linkWidth = 'std'; tools.platForm = null; tools.clearMeasure();
+    tools.newLineColor = null; tools.newLineSpeed = null; tools.newLineSys = null; tools.newLineRailSystem = 'metro'; tools.stationMode = 'station'; tools.linkFrom = null; tools.linkWidth = 'std'; tools.platForm = null; tools.clearMeasure();
     tools.drag = tools.ptr = tools.cursor = tools.hover = tools.hint = tools.snapPt = tools.mouse = tools.portalHover = null;
     tools.lineLock = false; tools.keys.clear(); tools.keyMods = {};
     tools.resetTouches();

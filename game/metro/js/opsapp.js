@@ -82,6 +82,23 @@
     n.lastPop = ym;
     ui.showOpsPop(list[0]);
   };
+  const platformNext = { S: 'M', M: 'L' };
+  const stationChanges = function (net, step) {
+    for (const id of step.ids) {
+      const s = net.stations[id]; if (!s || !OD.owned(s)) continue;
+      if (step.type === 'plat') {
+        const next = step.line ? M.nextPlatformFor(net.lines[step.line], s) : platformNext[M.platLen(s)]; if (next) M.setPlatLen(s, next);
+      } else if (step.type === 'form') s.pf = 'spanish';
+      else if (sizeNext[s.size]) M.setHall(s, sizeNext[s.size]);
+    }
+  };
+  // 待办预览和执行走同一个建设报价，包含本城制式和多层站台。
+  A.stationQuote = function (g, step) {
+    const net = M.clone(g.net); stationChanges(net, step);
+    const detached = Object.create(g);
+    detached.draft = { net, automation:'station', ver:1, evalVer:-1, compVer:-1 };
+    return detached.draftEval();
+  };
   // 自动处理方案（只读）：线路先用车辆段闲置列车、再买车补足高峰所需；手动调度改回智能调度；频率到顶时升级限制编组的车站。
   // 车站升级一级。返回 { ok, steps, cost, text }，不能自动解决时 ok 为 false 并说明原因
   A.plan = function (g, x) {
@@ -91,20 +108,21 @@
     if (asset && asset.ownerId && asset.ownerId !== 'player') return { ok: false, text: '该资产由所属公司独立管理' };
     let cost = 0;
     // v3.7：站厅（进出站、换乘）与站台（长度、形式）分开处理，按最紧的一项
-    const hall = function (s) { const nx = sizeNext[s.size]; return nx ? (M.stationCost(s.type, nx, y, M.platLen(s)) - M.stationCost(s.type, s.size, y, M.platLen(s))) * 1.2 : 0; };
-    const PLN = { S: 'M', M: 'L' };
-    const plat = function (s) { const nx = PLN[M.platLen(s)]; return nx ? (M.stationCost(s.type, s.size, y, nx) - M.stationCost(s.type, s.size, y, M.platLen(s))) * 1.2 : 0; };
+    const stationPlan = function (type, id, text) {
+      const step = {type, ids:[id]}, q = A.stationQuote(g, step);
+      if (q.conflicts.length) return { ok: false, text: q.conflicts[0].msg || '车站改造暂不可执行' };
+      return { ok:true, steps:[step], cost:q.total, text };
+    };
     if (x.kind === 'station') {
       const s = g.net.stations[x.id]; if (!s) return { ok: false, text: '车站已不存在' };
       const m = g.model, C = m.net && m.net.C, k = C ? C.sIndex.get(s.id) : undefined, bn = k !== undefined ? CM.Model.stBottleneck(m.stDailyWk || m.stDaily, k, C) : null, kind = bn ? bn.worst.kind : 'gate';
       if (kind === 'plat') {
-        if (PLN[M.platLen(s)]) return { ok: true, steps: [{ type: 'plat', ids: [s.id] }], cost: plat(s), text: '加长站台' };
-        if (M.platForm(s) !== 'spanish') return { ok: true, steps: [{ type: 'form', ids: [s.id] }], cost: M.stationCost(s.type, s.size, y, M.platLen(s)) * (0.1 + Math.max(0, M.pfCostK('spanish', s.type) - M.pfCostK(M.platForm(s), s.type))) * 1.2, text: '站台改为一岛两侧' };
+        if (platformNext[M.platLen(s)]) return stationPlan('plat', s.id, '加长站台');
+        if (M.platForm(s) !== 'spanish') return stationPlan('form', s.id, '站台改为一岛两侧');
         return { ok: false, text: '站台已最长、已是一岛两侧：需要分流，例如修平行线路' };
       }
       if (!sizeNext[s.size]) return { ok: false, text: (s.size === 'XL' ? '站厅已是超大型' : '站厅已是大型') + '：需要分流，例如修平行线路' + (kind === 'xfer' ? '或在附近另修换乘通道' : '') };
-      cost = hall(s);
-      return { ok: true, steps: [{ type: 'hall', ids: [s.id] }], cost: cost, text: '站厅扩为' + CFG.metro.sizeName[sizeNext[s.size]] };
+      return stationPlan('hall', s.id, '站厅扩为' + CFG.metro.sizeName[sizeNext[s.size]]);
     }
     const lid = x.id, L = g.net.lines[lid]; if (!L || !g.fleet) return { ok: false, text: '线路已不存在' };
     const o = g.fleet.ops[lid], info = OD.lineInfo(g, lid), parts = [];
@@ -128,19 +146,18 @@
     if (bought) parts.push('购买列车 ' + bought + ' 列');
     // 列车够用仍过载：频率已到上限，只能靠加长编组（加长限制编组的车站的站台，v3.7 起不用扩站厅）
     if (!moved && !bought) {
-      const SY = M.sysOf(L), CB = SY?.carsBySize || CFG.metro.carsBySize, top = SY ? CB.L || 8 : CM.RailSystems ? CM.RailSystems.get(L).cars : 8;
+      const top = M.maxLineCars(L);
       const C = g.compiled, rts = C.routes.filter(function (r) { return r.lineId === lid && !r.svc; }), min = rts.reduce(function (a, r) { return Math.min(a, r.cars); }, 8);
       if (min < top) {
         const ids = []; let blocked = false;
         for (const r of rts) if (r.cars === min) for (const sid of r.stIds) {
           const s = g.net.stations[sid];
-          if (!s || CB[M.platLen(s)] === min && !OD.owned(s)) blocked = true;
-          else if (CB[M.platLen(s)] === min && ids.indexOf(sid) < 0) ids.push(sid);
+          if (!s || M.platformCarsFor(L, s) === min && !OD.owned(s)) blocked = true;
+          else if (M.platformCarsFor(L, s) === min && ids.indexOf(sid) < 0) ids.push(sid);
         }
         if (blocked && !steps.length) return { ok: false, text: '扩编受其他公司车站限制，需先协调站台扩建。' };
         if (!blocked) {
-          for (const sid of ids) cost += plat(g.net.stations[sid]);
-          if (ids.length) { steps.push({ type: 'plat', ids: ids }); parts.push('加长 ' + ids.length + ' 座车站的站台'); }
+          if (ids.length) { const step = {type:'plat',ids,line:lid}, q = A.stationQuote(g, step); if (q.conflicts.length) return { ok:false, text:q.conflicts[0].msg }; cost += q.total; steps.push(step); parts.push('加长 ' + ids.length + ' 座车站的站台'); }
         }
       }
     }
@@ -165,8 +182,9 @@
         else if (st.type === 'move') { if (!F.move(g, st.ids, st.line, st.svc)) return { error: '可调入的列车已变化，请等待最新运营数据' }; changed = true; }
         else if (st.type === 'buy') { const r = F.buy(g, st.line, st.svc, st.model, st.cars, st.n); if (r.error) return r; changed = true; }
         else if (['hall', 'plat', 'form', 'upgrade'].includes(st.type)) {
-          const r = g.edit(function (n) { for (const id of st.ids) { const s = n.stations[id]; if (!s || !OD.owned(s)) continue; if (st.type === 'plat') { const next = { S: 'M', M: 'L' }[M.platLen(s)]; if (next) M.setPlatLen(s, next); } else if (st.type === 'form') s.pf = 'spanish'; else if (sizeNext[s.size]) M.setHall(s, sizeNext[s.size]); } });
+          const r = g.edit(n => stationChanges(n, st));
           if (r.error) return r;
+          g.draft.automation = 'station';   // 与只读报价同规则，不附带买车
           const c = g.canConfirm();
           if (!c.ok) { drafted = true; reason = c.reason || ''; }
           else { const result = g.confirmDraft(); if (!result.ok) { drafted = true; reason = result.reason || result.error || ''; } else changed = true; }
@@ -816,7 +834,7 @@
         h('button', { class: 'mc-swatch', style: lineColor(L), 'aria-label': '修改线路颜色', 'data-tip': '修改线路颜色', onclick: function (e) { if (CM.Quick) CM.Quick.popColor(lid, e.currentTarget); } }, M.lineBadge(L)),
         h('div', { class: 'mc-dh-t' },
           nameInput(L.name, 14, '线路名称', function (el) { const v = el.value.trim(); if (v && v !== L.name) self.setLineLook(lid, { name: v }); else el.value = L.name; }),
-          h('div', { class: 'mc-meta' }, official ? tag(lineState(row)) : tag(['', '草案']), CM.RailSystems ? h('span', null, CM.RailSystems.get(L).name) : null, h('span', null, M.TOPO_NAME[tp.topo]), h('span', null, ends(row, net)))),
+          h('div', { class: 'mc-meta' }, official ? tag(lineState(row)) : tag(['', '草案']), CM.RailSystems ? h('span', null, CM.RailSystems.profile(L).name) : null, h('span', null, M.TOPO_NAME[tp.topo]), h('span', null, ends(row, net)))),
         official ? h('button', { class: 'btn sm', 'data-tip': '在地图上定位这条线路', onclick: then(function () { A.locate(g, self, { kind: 'line', id: lid }); }) }, ic('locate', 14), '定位') : null,
         h('button', { class: 'btn sm', 'data-tip': '贯通、拆开、支线与区段调整', onclick: then(function () { self.openObj('line', lid, 'build'); }) }, ic('pencil', 14), '线路编辑'));
       const lrows = A.rows(g, 'l', lid), prevRow = lrows.length > 1 ? lrows[lrows.length - 2] : null;

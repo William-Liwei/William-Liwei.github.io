@@ -1354,7 +1354,7 @@
     if (T.stationSize === 'XL' && !M.xlUnlocked(y)) T.stationSize = 'L';
     // 站厅规模与站台长度（v3.7 分开选）：站厅决定进出站能力，站台决定能停多长的列车
     const sizeCtl = function (label) { return grp(label, segc(T.stationSize, M.sizeList(y).map(function (sz) { return [sz, CM.I18n && CM.I18n.get() === 'en' ? mc.sizeName[sz] : mc.sizeName[sz].replace('型', ''), mc.sizeName[sz] + '站厅：进出站 ' + U.fmtInt(mc.stationCap[sz]) + ' 人次/时 · 约 ' + U.fmtMoney(M.stationCost(T.buildType, sz, y, T.platLen))]; }), function (v) { T.stationSize = v; })); };
-    const platCtl = function () { return grp('站台', segc(T.platLen, M.PL_LIST.map(function (pl) { const n = mc.carsBySize[pl]; return [pl, n + ' 节', '站台长度：最长停 ' + n + ' 节编组（轻轨、电车按本制式的节数）· 约 ' + U.fmtMoney(M.stationCost(T.buildType, T.stationSize, y, pl))]; }), function (v) { T.platLen = v; })); };
+    const platCtl = function () { return grp('站台', segc(T.platLen, M.PL_LIST.map(function (pl) { const n = M.platformCarsFor(T.tool === 'line' ? T.drawSysLine() : null, {size:T.stationSize,pl}); return [pl, n + ' 节', '站台长度：最长停 ' + n + ' 节编组（轻轨、电车按本制式的节数）· 约 ' + U.fmtMoney(M.stationCost(T.buildType, T.stationSize, y, pl))]; }), function (v) { T.platLen = v; })); };
     const formCtl = () => grp('站台形式', h('select', { 'aria-label': '站台形式', onchange: e => { T.platForm = e.target.value; } }, M.PF_LIST.map(f => h('option', { value: f, selected: f === (T.platForm || M.defPf(T.buildType)) ? true : null }, M.pfName[f]))));
     const todSelect = h('select', { 'aria-label': '新建车站默认 TOD 等级', onchange: function () { T.stationTod = Number(todSelect.value); CM.Settings.set('buildTod', T.stationTod); self.renderToolOpts(); } });
     CM.TOD.LEVELS.slice(0, 4).forEach(function (v, i) { todSelect.appendChild(h('option', { value: String(i), selected: T.stationTod === i ? true : null }, i + ' · ' + v.name)); });
@@ -1406,29 +1406,30 @@
         if (focused) (el.querySelector('[data-bend-undo]') || el.querySelector('[data-point="bend"]'))?.focus({ preventScroll: true });
       } }, ic('undo', 14)) : null;
       // 运行速度（v2.5）：新线路在这里选；延长既有线路时沿用该线的速度（在线路详情「列车运营」中调整）
-      const SYS = CFG.systems, configLine = T.drawSysLine(), drawSystem = M.sysId(configLine);
-      const stockSystem = drawSystem || T.newLineRailSystem || 'metro';
-      const grades = drawSystem ? mc.speedGrades : CM.RailSystems.grades(configLine);
+      const configLine = T.drawSysLine(), rail = CM.RailSystems, cityId = CM.Fleet.cityId(g);
+      const stockSystem = CM.Fleet.lineSystem(configLine), grades = M.lineSpeedGrades(configLine);
       const speedCtl = grp('速度', colorLine
         ? h('span', { class: 'tag', 'data-tip': '本线最小转弯半径 ' + M.minRadius(colorLine) + ' m；可在线路详情「列车运营」中调整' }, M.lineKmh(colorLine) + ' km/h')
-        : segc(T.newLineSpeed || M.lineKmh(configLine), grades.filter(x => !CM.Fleet || CM.Fleet.speedOpen(CM.Fleet.cityId(g), y, x.kmh, stockSystem).ok).map(x => [x.kmh, String(x.kmh), x.kmh + ' km/h：最小转弯半径 ' + M.minRadius({ ...configLine, speed: x.kmh }) + ' m']), v => { T.newLineSpeed = v; }));
-      const availableSystems = M.sysList().filter(x => M.sysOpen(x.id, y));
-      const sysCtl = SYS && !colorLine && availableSystems.length >= 2 ? grp('本城制式',
-        segc(drawSystem || SYS.def, availableSystems.map(x => [x.id, x.short || x.name, x.name + '：' + (x.tip || '')]), v => {
-          T.newLineSys = v; T.newLineRailSystem = 'metro';
-          if (CM.Fleet && !CM.Fleet.speedOpen(g.mapId, y, T.newLineSpeed || 80, v).ok) T.newLineSpeed = M.lineKmh({ sys: v });
-          T.fitSysType();
-        })) : null;
-      const railSelect = h('select', { 'aria-label': '新线路轨道制式', onchange: function () { T.newLineSys = null; T.newLineRailSystem = railSelect.value; T.newLineSpeed = CM.RailSystems.pickSpeed(CM.Fleet.cityId(g), y, railSelect.value); self.renderToolOpts(); } });
-      CM.RailSystems.SYSTEMS.filter(function (r) { return y >= r.from && CM.RailSystems.pickSpeed(CM.Fleet.cityId(g), y, r.id) !== null; }).forEach(function (r) { railSelect.appendChild(h('option', { value: r.id, selected: T.newLineRailSystem === r.id ? true : null }, r.name)); });
+        : segc(M.lineKmh(configLine), grades.filter(x => CM.Fleet.speedOpen(cityId, y, x.kmh, stockSystem).ok).map(x => [x.kmh, String(x.kmh), x.kmh + ' km/h：最小转弯半径 ' + M.minRadius({ ...configLine, speed: x.kmh }) + ' m']), v => { T.newLineSpeed = v; }));
+      const choices = rail.choices(cityId, y, M.lineKmh(configLine)), current = rail.choiceOf(configLine);
+      const railSelect = h('select', { 'aria-label': '新线路轨道制式', onchange: function () {
+        const choice = choices.find(x => x.value === railSelect.value);
+        if (!choice?.available) return;
+        T.newLineSys = choice.sys || null;
+        T.newLineRailSystem = choice.id || 'metro';
+        T.newLineSpeed = choice.speed;
+        T.fitSysType();
+        self.renderToolOpts();
+      } });
+      choices.forEach(function (x) { railSelect.appendChild(h('option', { value: x.value, disabled: x.available ? null : true, selected: x.value === current ? true : null }, x.name + (x.available ? '' : ' · 尚未开放'))); });
       const finish = T.chain ? h('button', { class: 'btn sm ghost', 'data-tip': '结束本次绘线', 'data-key-pre': self.compact() ? null : '右键', 'data-act': 'build.finish', onclick: function () { T.endChain(); } }, ic('check'), '完成绘线') : null;
       const controls = h('div', { class: 'draw-grid' }, lineChoice,
-        colorLine ? null : grp('轨道制式', railSelect), sysCtl, typeCtl, sizeCtl('站厅'), platCtl(), formCtl());
+        colorLine ? null : grp('轨道制式', railSelect), typeCtl, sizeCtl('站厅'), platCtl(), formCtl());
       const more = h('details', { class: 'draw-more', open: !!this._drawMore, ontoggle: function () {
         if (el.contains(more)) self._drawMore = more.open;
       } }, h('summary', null, '线形、速度和颜色'),
         h('div', { class: 'draw-grid' }, curveCtl, speedCtl, todCtl, colorGroup));
-      const system = colorLine || { sys: drawSystem, railSystem: T.newLineRailSystem, speed: T.newLineSpeed };
+      const system = configLine;
       const toggle = h('button', { class: 'iconbtn draw-toggle', type: 'button',
         'aria-label': this._drawCompact ? '展开绘线设置' : '收起绘线设置', 'aria-expanded': String(!this._drawCompact),
         'aria-controls': 'draw-card-settings', onclick: function () {
@@ -1440,7 +1441,7 @@
         T.chain && net.stations[T.chain] ? '从「' + net.stations[T.chain].name + '」继续' : '点击空地新建，或点击站点续接')),
         h('div', { class: 'draw-head-actions' }, finish, toggle)),
         h('div', { id: 'draw-card-settings', hidden: this._drawCompact }, controls,
-          h('div', { class: 'draw-points' }, nodeButton, bendButton, undoBend, ...snapCtl().slice(1)), M.sysId(system) && M.sysId(system) !== CFG.systems?.def ? null : CM.RailSystems.summary(system, true), more));
+          h('div', { class: 'draw-points' }, nodeButton, bendButton, undoBend, ...snapCtl().slice(1)), rail.summary(system, true), more));
     } else if (T.tool === 'station') {
       // 建站工具的两种建设（v3.7）：车站，或两座车站之间的换乘通道
       const modeCtl = grp('建设', segc(T.stationMode || 'station', [['station', '车站', '新建车站，或点击轨道插入车站'], ['link', '换乘通道', '换乘通道最长 ' + CFG.link.maxM + ' m、不能隔河']], function (v) { T.stationMode = v; T.linkFrom = null; }));

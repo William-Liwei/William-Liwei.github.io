@@ -52,18 +52,21 @@
     note(g, result.text + '；等待新客流复评后继续处理');
     return 1;
   };
-  const station = function (g, sid) {
+  const station = function (g, sid, platform) {
     const A = CM.Automation, s = g.automation, p = A.policy(g), original = g.net.stations[sid];
     if (!p.stations) return { reason: '自动扩站已关闭' };
     if (s.lastStation === g.ym()) return { reason: '已完成本月 1 座车站扩容，等待下月' };
     if (!owner(original)) return { reason: '该车站由所属公司独立管理' };
     let size = { S: 'M', M: 'L' }[original.size], hub = null, label;
-    if (size) label = original.size + ' → ' + size;
+    if (platform) label = '延长站台';
+    else if (size) label = original.size + ' → ' + size;
     else if (p.hubs && M.hubLevel(original) < M.HUBS.length - 1 && !M.hubEligibility(g.net, sid, M.hubLevel(original) + 1)) {
       hub = M.hubLevel(original) + 1; label = M.HUBS[hub].name;
     } else return { reason: !p.hubs ? '车站已达大型规模；可允许枢纽扩建或手动分流' : '车站暂不满足进一步扩建条件；需要手动分流' };
     const next = M.clone(g.net), st = next.stations[sid];
-    if (size) st.size = size; else M.setHub(next, sid, hub);
+    if (platform) M.setPlatLen(st, platform);
+    else if (size) M.setHall(st, size);
+    else M.setHub(next, sid, hub);
     // Never merge into, publish or leave behind a player draft. Its actual
     // evaluation includes mixed platform levels and existing station facilities.
     const draft = { net: next, automation: 'station', undo: [JSON.stringify(g.net)], redo: [], ver: 1, evalVer: -1, eval: null, compiled: null, compVer: -1, pred: { state: 'idle' } };
@@ -97,7 +100,7 @@
       if (!p.buy) return { reason: '仍缺列车；自动购车已关闭' };
       if (g.automation.bought >= p.buyLimit) return { reason: '已达到本月自动购车数量上限' };
       for (const s of needs) {
-        const model = F.recommend(F.cityId(g), g.clock.y, s.rt.kmh, s.rt.railSystem);
+        const model = F.recommend(F.cityId(g), g.clock.y, s.rt.kmh, F.stockSystem ? F.stockSystem(s.rt) : (s.rt.sys || s.rt.railSystem));
         if (!model) return { reason: '当前年代没有兼容车型；可等待新车型或手动降低运行速度' };
         const cars = Math.min(s.rt.cars, model.max), cost = F.price(g, model, cars, g.clock.y);
         if (!Number.isFinite(cost) || cost < 0 || cost > A.allowance(g) + EPS || !g.econ.canAffordBuild(cost)) continue;
@@ -110,15 +113,19 @@
     // Full-frequency lines may need longer platforms. Upgrade only one player
     // station, never the old plan's entire batch or another company's station.
     const routes = g.compiled.routes.filter(function (r) { return r.lineId === lid && !r.svc; });
-    const max = CM.RailSystems ? CM.RailSystems.get(g.net.lines[lid]).cars : 8;
+    const L = g.net.lines[lid], max = M.maxLineCars(L);
     const min = routes.reduce(function (v, r) { return Math.min(v, r.cars); }, max), ids = new Set();
     for (const r of routes) if (r.cars === min && min < max) for (const sid of r.stIds) {
       const st = g.net.stations[sid];
-      if (!st || CM.CFG.metro.carsBySize[st.size] === min && !owner(st)) return { reason: '扩编受其他公司车站限制，需先协调站台扩建。' };
-      if (CM.CFG.metro.carsBySize[st.size] === min) ids.add(sid);
+      if (!st || M.platformCarsFor(L, st) === min && !owner(st)) return { reason: '扩编受其他公司车站限制，需先协调站台扩建。' };
+      if (M.platformCarsFor(L, st) === min) ids.add(sid);
     }
     let reason = '发车频率和编组已到上限，需要手动分流';
-    for (const sid of ids) { const result = station(g, sid); if (!result.reason) return result; reason = result.reason; }
+    for (const sid of ids) {
+      const target = M.nextPlatformFor(L, g.net.stations[sid]);
+      if (!target) continue;
+      const result = station(g, sid, target); if (!result.reason) return result; reason = result.reason;
+    }
     return { reason: reason };
   };
   D.poll = function (g) {

@@ -113,16 +113,20 @@
     return { z: best.z, area: area, anchors: [hub, area], km: km, est: E, pj: best.pj, buildM: U.clamp(Math.round((24 + 5 * km) / 6) * 6, 30, 72) };
   };
   const upgradeCand = function (g, P) {
-    const ym = g.ym(), ci = g.econ.costIndex(g.clock.y), C = g.compiled;
+    const ym = g.ym(), C = g.compiled;
     for (const x of CM.Tasks.crowdOf(g)) {
       if (x.lf < 0.95 || x.cars >= 8 || P.cool['l:' + x.lid] > ym) continue;
       if (g.tasks.active.concat(g.tasks.offers || []).some(function (t) { return t.line === x.lid; }) || P.tenders.concat(P.contracts).some(function (t) { return t.line === x.lid; })) continue;
-      const L = g.net.lines[x.lid]; if (!L || L.ownerId && L.ownerId !== 'player' || CM.RailSystems && CM.RailSystems.get(L).cars < 8 || CM.Tasks.scopeStatus({ type: 'lineCars', line: x.lid, target: 8 }, g)) continue;
+      const L = g.net.lines[x.lid]; if (!L || L.ownerId && L.ownerId !== 'player' || CM.Metro.maxLineCars(L) < 8 || CM.Tasks.scopeStatus({ type: 'lineCars', line: x.lid, target: 8 }, g)) continue;
       let E = 0, n = 0; const seen = new Set();
       for (const r of C.routes) if (r.lineId === x.lid) for (const k of r.stIdx) {
-        const s = C.stations[k], tbl = CFG.cost.station[s.type] || CFG.cost.station.underground;
+        const s = g.net.stations[C.stations[k].id] || C.stations[k];
         if (s.ownerId && s.ownerId !== 'player') continue;
-        if (!CM.Metro.sizeAtLeast(s.size, 'L') && !seen.has(k)) { seen.add(k); E += (tbl.L - tbl[s.size]) * ci; n++; }
+        if (CM.Metro.platformCarsFor(L, s) < 8 && !seen.has(k)) {
+          seen.add(k);
+          const longer = {...s}; CM.Metro.setPlatLen(longer, 'L');
+          E += (CM.Metro.stationCostOf(longer, s.type, g.clock.y) - CM.Metro.stationCostOf(s, s.type, g.clock.y)); n++;
+        }
       }
       if (E <= 0) continue;
       return { line: x.lid, lf: x.lf, cars: x.cars, n: n, est: Math.round(E * 1.1 / 1000) * 1000 };
@@ -147,7 +151,7 @@
         const L = g.net.lines[c.line];
         t = { type: 'upgrade', line: c.line, cars0: c.cars, est: c.est, buildM: 30, forecast: 0,
           title: '「' + L.name + '」扩容改造 PPP',
-          desc: L.name + ' 早高峰满载率 ' + U.fmtPct(c.lf, 0) + '，列车只有 ' + c.cars + ' 节。公司投资把沿线 ' + c.n + ' 座车站升级为大型站、列车加长到 8 节；政府不给建设补助，改造完成后按可用性付费分 8 年支付。' };
+          desc: L.name + ' 早高峰满载率 ' + U.fmtPct(c.lf, 0) + '，列车只有 ' + c.cars + ' 节。公司投资把沿线 ' + c.n + ' 座车站的站台延长至可停 8 节；政府不给建设补助，改造完成后按可用性付费分 8 年支付。' };
       }
       if (Corp.scopeStatus(g, t)) continue;
       t.id = 'P' + (P.seq++); t.offered = ym; t.expires = ym + RULE.life; t.bid = null;
