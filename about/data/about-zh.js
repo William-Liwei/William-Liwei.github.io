@@ -6,7 +6,7 @@ window.ABOUT_ZH = {
   "Profile & selected work": "个人介绍与代表作",
   "Blog": "博客",
   "Research notes, engineering & essays": "研究笔记、技术实践与随笔",
-  "Conference deadlines & journal rankings": "会议截稿与期刊分区查询",
+  "Deadlines, CCF tiers & venue filters": "会议截稿、CCF 分区与会场筛选",
   "About": "关于我",
   "Home": "首页",
   "Email": "邮箱",
