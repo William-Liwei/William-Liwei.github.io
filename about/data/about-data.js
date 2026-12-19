@@ -52,7 +52,10 @@ window.ABOUT_DATA = {
       venue: "AAAI Conference on Artificial Intelligence (AAAI 2027)",
       year: 2027,
       badges: [{ type: "ccf", text: "CCF-A" }, { type: "paper", text: "Main Track" }, { type: "author", text: "First Author" }],
-      links: [{ type: "blog", url: "/2026/12/02/Three-CCF-A-Time-Series-Papers/" }],
+      links: [
+        { type: "arxiv", url: "https://arxiv.org/abs/2612.07725" },
+        { type: "blog", url: "/2026/12/02/Three-CCF-A-Time-Series-Papers/" }
+      ],
       id: "protoflowts",
       selected: true,
       thumbnail: "protoflowts.png",
@@ -62,7 +65,10 @@ window.ABOUT_DATA = {
   title={ProtoFlowTS: Retrieval-Grounded Residual Flow for Text-Conditioned Time-Series Generation},
   author={Li, Wei and Xiao, Jingge and Li, Xiaofan and Sheng, Li and Li, Meng and Dai, Haipeng and Chen, Guihai},
   booktitle={Proceedings of the AAAI Conference on Artificial Intelligence},
-  year={2027}
+  year={2027},
+  eprint={2612.07725},
+  archivePrefix={arXiv},
+  url={https://arxiv.org/abs/2612.07725}
 }`
     },
     {
