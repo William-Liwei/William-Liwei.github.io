@@ -43,7 +43,7 @@ window.ABOUT_ZH = {
   "Full Paper": "正式论文",
   "Main Track": "主会论文",
   "Accepted": "已录用",
-  "<strong>ProtoFlowTS</strong> accepted to the <strong>AAAI 2027 Main Technical Track (CCF-A)</strong>. <a href=\"/2026/12/02/Three-CCF-A-Time-Series-Papers/\">Read the overview →</a>": "<strong>ProtoFlowTS</strong> 获 <strong>AAAI 2027 主会（CCF-A）</strong>录用。<a href=\"/2026/12/02/Three-CCF-A-Time-Series-Papers/\">阅读工作小结 →</a>",
+  "<strong>ProtoFlowTS</strong> accepted to the <strong>AAAI 2027 Main Technical Track (CCF-A)</strong> for poster presentation. <a href=\"/2026/12/02/Three-CCF-A-Time-Series-Papers/\">Read the overview →</a>": "<strong>ProtoFlowTS</strong> 获 <strong>AAAI 2027 主会（CCF-A）</strong>录用，安排海报展示。<a href=\"/2026/12/02/Three-CCF-A-Time-Series-Papers/\">阅读工作小结 →</a>",
   "Grounds text-conditioned time-series generation in a frozen semantic prototype bank and refines query-specific temporal details through residual latent flow matching.": "以冻结语义原型库为文本条件时间序列生成定位潜空间起点，并通过残差潜空间流匹配精修条件相关细节。",
   "ProtoFlowTS introduces a three-stage route-retrieve-refine framework for text-conditioned time-series generation. It learns a VQ-VAE latent space from time series, builds a frozen training-only prototype repository, routes each text query to semantic prototype families to retrieve a latent start state, and refines query-specific details with residual latent flow matching.": "ProtoFlowTS 提出面向文本条件时间序列生成的三阶段“路由—检索—精修”框架：先从时间序列学习 VQ-VAE 潜空间，再构建冻结的训练集原型库；推理时将文本描述路由至语义原型族以检索潜空间起点，并通过残差潜空间流匹配精修具体时序细节。",
   "Poster": "海报展示",
