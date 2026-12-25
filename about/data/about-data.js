@@ -388,7 +388,7 @@ window.ABOUT_DATA = {
   honors: [
     { year: 2026, month: 10, name: "NeurIPS 2026 Financial Assistance Award", level: "Neural Information Processing Foundation" },
     { year: 2026, month: 10, name: "National Scholarship", level: "Ministry of Education of China" },
-    { year: 2026, month: 10, name: "Baosteel Scholarship", level: "Baosteel Education Foundation" },
+    { year: 2026, month: 11, name: "Baosteel Scholarship", level: "Baosteel Education Foundation" },
     { year: 2026, month: 5, name: "ASC Student Supercomputer Challenge", level: "International First Prize" },
     { year: 2026, month: 1, name: "Xiaomi Scholarship", level: "Xiaomi Foundation" },
     { year: 2025, month: 12, name: "Baidu Star Programming Contest", level: "Finalist" },
