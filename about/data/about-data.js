@@ -26,7 +26,8 @@ window.ABOUT_DATA = {
   news: [
     { year: 2026, month: 12, content: "<strong>ProtoFlowTS</strong> accepted to the <strong>AAAI 2027 Main Technical Track (CCF-A)</strong> for poster presentation. <a href=\"/2026/12/02/Three-CCF-A-Time-Series-Papers/\">Read the overview →</a>" },
     { year: 2026, month: 11, content: "Our preprint <strong>UniFlow</strong> is now available on <a href=\"https://arxiv.org/abs/2611.04825\" target=\"_blank\" rel=\"noopener\">arXiv</a>." },
-    { year: 2026, month: 10, content: "Awarded the <strong>National Scholarship</strong> and the <strong>Baosteel Scholarship</strong>." },
+    { year: 2026, month: 11, content: "Awarded the <strong>Baosteel Scholarship</strong>." },
+    { year: 2026, month: 10, content: "Awarded the <strong>National Scholarship</strong>." },
     { year: 2026, month: 9, content: "SDFlow accepted for <strong>Poster Presentation</strong> at <strong>NeurIPS 2026 (CCF-A)</strong>. <a href=\"/2026/11/07/SDFlow-UniFlow/\">Read the paper story →</a>" },
     { year: 2026, month: 8, content: "APCL accepted to <strong>KDD 2026 (CCF-A)</strong> and presented as a poster. <a href=\"/2026/05/31/KDD2026-APCL/\">Read the paper story →</a>" },
     { year: 2026, month: 5, content: "Won <strong>International First Prize</strong> at <strong>ASC26</strong>." },
@@ -51,6 +52,7 @@ window.ABOUT_DATA = {
       authors: "<strong>Li, W.*</strong>, Xiao, J.*, Li, X., Sheng, L., Li, M., Dai, H., & Chen, G.",
       venue: "AAAI Conference on Artificial Intelligence (AAAI 2027)",
       year: 2027,
+      month: 12,
       badges: [{ type: "ccf", text: "CCF-A" }, { type: "paper", text: "Main Track" }, { type: "poster", text: "Poster" }, { type: "author", text: "First Author" }],
       links: [
         { type: "arxiv", url: "https://arxiv.org/abs/2612.07725" },
@@ -294,7 +296,7 @@ window.ABOUT_DATA = {
 }`
     },
     {
-      title: "LWSpace: Multi-Scale State Space Framework for Time Series Forecasting",
+      title: "LWSpace: A Multi-scale State Space Framework for Enhanced Time Series Forecasting",
       display_order: 10,
       authors: "<strong>Li, W.</strong>",
       venue: "International Conference on Intelligent Computing (ICIC 2025)",
