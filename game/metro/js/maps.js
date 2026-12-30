@@ -934,12 +934,4 @@
   // 离线模拟测试可预先引入全部城市，在浏览器里没有已载入的真实城市。
   if (CM.geoReady('gz')) CM.useMap('gz');
   else CM.useMenuMap();
-  CM.prewarmThumbs = function (theme) {
-    const ids = CM.MAP_ORDER.slice(); let i = 0;
-    const next = function () {
-      if (CM.game || CM.isLoading && CM.isLoading() || typeof document !== 'undefined' && document.hidden) return;
-      if (i < ids.length) CM.mapThumbAsync(ids[i++], theme).then(next);
-    };
-    next();
-  };
 })(window.CM);

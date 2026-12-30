@@ -471,7 +471,6 @@
   const startMenu = function () {
     ui.showStart();
     window.dispatchEvent(new Event('metro-ready'));
-    setTimeout(function () { if (!loading && !CM.game && !document.hidden && CM.prewarmThumbs) CM.prewarmThumbs(document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light'); }, 1500);
   };
   CM.Save.init().then(startMenu, startMenu).catch(e => {
     console.error(e); window.dispatchEvent(new Event('metro-failed'));
