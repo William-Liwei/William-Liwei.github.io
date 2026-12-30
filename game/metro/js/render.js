@@ -395,6 +395,45 @@
   };
   // 主题切换等需要「一次画清」时：在 ms 毫秒内放宽每帧的绘制预算，画面内的块补齐即结束
   Renderer.prototype.warm = function (ms) { this.warmUntil = performance.now() + (ms || 1500); };
+  Renderer.prototype.detailState = function () {
+    const g = this.game;
+    if (!D.progressiveRegions || !g || g.preview || !g.city || !g.city.lockState) return null;
+    const city = g.city, mask = city.lockState().mask, old = this._detailIndex;
+    if (old && old.city === city && old.mask === mask && old.terrain === city.terrainVer && old.geo === city.geoVer) return old.allOpen ? null : old;
+    const step = 4, width = Math.ceil(city.W / step), height = Math.ceil(city.H / step), stride = width + 1, len = stride * (height + 1);
+    let sums = this._detailBuffer;
+    if (!sums || sums.length !== len) sums = new Uint32Array(len); else sums.fill(0);
+    let open = 0, locked = 0;
+    for (let c = 0; c < city.N; c++) {
+      if (city.landFrac[c] < .5 || city.lu[c] === LU.WATER) continue;
+      if (mask[c]) { locked++; continue; }
+      open++; sums[(Math.floor(Math.floor(c / city.W) / step) + 1) * stride + Math.floor(c % city.W / step) + 1]++;
+    }
+    if (open && locked) for (let y = 1; y <= height; y++) {
+      let rowSum = 0;
+      for (let x = 1; x <= width; x++) { rowSum += sums[y * stride + x]; sums[y * stride + x] = sums[(y - 1) * stride + x] + rowSum; }
+    }
+    const allOpen = locked === 0 && open > 0;
+    this._detailBuffer = open && locked ? sums : null;
+    this._detailIndex = { city: city, mask: mask, terrain: city.terrainVer, geo: city.geoVer, width: width, height: height, stride: stride, step: step, open: open, allOpen: allOpen, sums: this._detailBuffer };
+    this.stats.detailIndexBytes = this._detailBuffer ? this._detailBuffer.byteLength : 0;
+    this.stats.detailIndexBuilds = (this.stats.detailIndexBuilds || 0) + 1;
+    return allOpen ? null : this._detailIndex;
+  };
+  Renderer.prototype.hasDetailRect = function (x0, y0, x1, y1) {
+    const s = this.detailState(); if (!s) return true;
+    if (!s.open) return false;
+    const pad = 1;
+    x0 = Math.max(0, Math.floor((x0 - pad) / s.step)); y0 = Math.max(0, Math.floor((y0 - pad) / s.step));
+    x1 = Math.min(s.width, Math.ceil((x1 + pad) / s.step)); y1 = Math.min(s.height, Math.ceil((y1 + pad) / s.step));
+    const a = s.sums, stride = s.stride;
+    return x0 < x1 && y0 < y1 && a[y1 * stride + x1] - a[y0 * stride + x1] - a[y1 * stride + x0] + a[y0 * stride + x0] > 0;
+  };
+  Renderer.prototype.detailLocked = function (c) { const s = this.detailState(); return !!(s && c >= 0 && s.mask[c]); };
+  Renderer.prototype.screenVisible = function (x, y, w, h, pad) {
+    pad = pad || 0;
+    return x + w >= -pad && y + h >= -pad && x <= this.w + pad && y <= this.h + pad;
+  };
   Renderer.prototype.sharpReady = function () {
     // 切换主题的快照也要等当前可见的三维地标，旧帧或平面视图不等待。
     const building = this.p3 && this.v3?.modelsPending && this.frame - this.v3.modelsAt <= 1;
