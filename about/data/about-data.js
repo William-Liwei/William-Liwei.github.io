@@ -24,7 +24,8 @@ window.ABOUT_DATA = {
     orcid: "https://orcid.org/0009-0008-8108-4854"
   },
   news: [
-    { year: 2026, month: 12, content: "<strong>ProtoFlowTS</strong> accepted to the <strong>AAAI 2027 Main Technical Track (CCF-A)</strong> for poster presentation. <a href=\"/2026/12/02/Three-CCF-A-Time-Series-Papers/\">Read the overview →</a>" },
+    { year: 2026, month: 12, content: "<strong>ProtoFlowTS</strong> accepted to the <strong>AAAI 2027 Main Technical Track (CCF-A)</strong> for poster presentation. <a href=\"https://arxiv.org/abs/2612.07725\" target=\"_blank\" rel=\"noopener\">arXiv →</a> · <a href=\"/2026/12/02/Three-CCF-A-Time-Series-Papers/\">Read the overview →</a>" },
+    { year: 2026, month: 12, content: "Presented <strong>SDFlow</strong> as a poster at <strong>NeurIPS 2026</strong> in Sydney. <a href=\"/2026/12/13/NeurIPS2026-Sydney/\">Read the trip notes →</a>" },
     { year: 2026, month: 11, content: "Our preprint <strong>UniFlow</strong> is now available on <a href=\"https://arxiv.org/abs/2611.04825\" target=\"_blank\" rel=\"noopener\">arXiv</a>." },
     { year: 2026, month: 11, content: "Awarded the <strong>Baosteel Scholarship</strong>." },
     { year: 2026, month: 10, content: "Awarded the <strong>National Scholarship</strong>." },
@@ -76,7 +77,7 @@ window.ABOUT_DATA = {
     {
       title: "UniFlow: Unified Multi-Scale Flow Matching for Time Series Generation",
       display_order: 3,
-      authors: "Feng, S.*, <strong>Li, W.*</strong>, Wu, M., Miao, C., & Zhao, P.",
+      authors: "Feng, S.*, <strong>Li, W.*</strong>, Liu, S., Wu, M., Miao, C., & Zhao, P.",
       venue: "arXiv preprint arXiv:2611.04825",
       year: 2026,
       month: 11,
@@ -92,7 +93,7 @@ window.ABOUT_DATA = {
       abstract: "UniFlow combines shared-semantic multiscale tokenization with non-autoregressive time-series generation. Shared-index voting consolidates complementary temporal views into one public-ID sequence, while scale-specific codebooks retain reconstruction details. Geometry-aware categorical flow matching starts from learned low-rank anchors and generates the shared identities in parallel. Experiments across four benchmarks evaluate generative fidelity, cross-scale consistency, and inference efficiency.",
       bibtex: `@misc{feng2026uniflow,
   title={UniFlow: Unified Multi-Scale Flow Matching for Time Series Generation},
-  author={Feng, Shibo and Li, Wei and Wu, Min and Miao, Chunyan and Zhao, Peilin},
+  author={Feng, Shibo and Li, Wei and Liu, Songhua and Wu, Min and Miao, Chunyan and Zhao, Peilin},
   year={2026},
   eprint={2611.04825},
   archivePrefix={arXiv},
@@ -175,7 +176,10 @@ window.ABOUT_DATA = {
   title={ClusterPatchTST: Uncertainty-Aware Causal Clustering for Heterogeneous Time Series Forecasting},
   author={Li, Wei},
   booktitle={International Conference on Database Systems for Advanced Applications},
-  year={2026}
+  pages={506--521},
+  year={2026},
+  doi={10.1007/978-981-92-0372-7_31},
+  url={https://doi.org/10.1007/978-981-92-0372-7_31}
 }`
     },
     {
@@ -197,7 +201,9 @@ window.ABOUT_DATA = {
   title={ScatterFusion: A Hierarchical Scattering Transform Framework for Enhanced Time Series Forecasting},
   author={Li, Wei},
   booktitle={IEEE International Conference on Acoustics, Speech, and Signal Processing},
-  year={2026}
+  year={2026},
+  doi={10.1109/ICASSP55912.2026.11462616},
+  url={https://doi.org/10.1109/ICASSP55912.2026.11462616}
 }`
     },
     {
@@ -220,11 +226,13 @@ window.ABOUT_DATA = {
   title={AWGformer: Adaptive Wavelet-Guided Transformer for Multi-Resolution Time Series Forecasting},
   author={Li, Wei},
   booktitle={IEEE International Conference on Acoustics, Speech, and Signal Processing},
-  year={2026}
+  year={2026},
+  doi={10.1109/ICASSP55912.2026.11461228},
+  url={https://doi.org/10.1109/ICASSP55912.2026.11461228}
 }`
     },
     {
-      title: "TimeFlowDiffuser: A Hierarchical Diffusion Framework with Adaptive Context Sampling for Multi-Horizon Time Series Forecasting",
+      title: "TimeFlowDiffuser: A Hierarchical Diffusion Framework with Adaptive Context Sampling for Multi-horizon Time Series Forecasting",
       display_order: 9,
       authors: "<strong>Li, W.</strong>",
       venue: "International Conference on Artificial Neural Networks (ICANN 2025)",
