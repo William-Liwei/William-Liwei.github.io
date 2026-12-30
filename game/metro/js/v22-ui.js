@@ -37,20 +37,6 @@
     const thumb = mp && !bgOn ? CM.mapThumb(mapId, dark ? 'dark' : 'light') : null;
     if (thumb) this.stageBg(thumb);
     const L = this._ld = { goal: 0.02, disp: 0, cap: 0.08, done: false, t: performance.now(), t0: performance.now(), fill: fill, head: head, pct: pct, stage: stage, stops: track.querySelectorAll('.ld-stop'), at: stops };
-    const still = CM.Settings.reducedMotion(), T = LD_T;
-    const ease = function (x) { x = U.clamp(x, 0, 1); return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2; };   // 三次缓入缓出
-    const draw = function (e, u) { e.setAttribute('stroke-dashoffset', (1 - u).toFixed(4)); };
-    const anim = function (now) {
-      const t = still ? 0.7 : ((now - L.t0) % LD_LOOP) / LD_LOOP, at = function (s, d) { return still ? 1 : ease((t - s) / d); };
-      draw(ring, at(T.ring[0], T.ring[1]));
-      bars.forEach(function (b, i) { draw(b, at(T.bars[0] + i * T.bars[1], T.bars[2])); });
-      lines.forEach(function (l, i) { draw(l, at(T.lines[i][0], T.lines[i][1])); });
-      stations.forEach(function (c, i) { c.setAttribute('r', (LD_STATIONS[i][2] * at(T.st[i], 0.08)).toFixed(2)); });
-      const s = still ? 0 : U.clamp((t - T.shine[0]) / T.shine[1], 0, 1);
-      shine.setAttribute('x', (-260 + s * 700).toFixed(1)); shine.style.opacity = s > 0 && s < 1 ? 1 : 0;
-      mark.style.opacity = still ? 1 : (1 - ease((t - T.fade[0]) / T.fade[1])).toFixed(4);
-    };
-    anim(performance.now());
     const tick = function (now) {
       if (self._ld !== L || !fill.isConnected) return;
       const dt = Math.min(0.1, (now - L.t) / 1000); L.t = now;
