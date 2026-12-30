@@ -4583,8 +4583,8 @@
       arr[i * 2] = this.ox + (M[0] * pts[i][0] + M[1] * pts[i][1]) * z;
       arr[i * 2 + 1] = this.oy + (M[2] * pts[i][0] + M[3] * pts[i][1]) * z - h * this.hs;
     }
-    if (cached) { cached.version = version; cached.under = under; }
-    else if (!out) this.segScreens.set(cs, { version: version, under: under, arr: arr });
+    if (cached) { cached.key = key; cached.under = under; }
+    else if (!out) this.segScreens.set(cs, { key: key, under: under, arr: arr });
     return arr;
   };
   // 地铁线网（v2.6 性能）：几千座车站时逐段描边、逐站画圆是最重的一步，这里分三层省下来——
@@ -4709,7 +4709,6 @@
       o.r = R0 * stationScale(s) * (rs.inter[i] ? 1.4 : 1); o.id = s.id;
       out[i] = o;
     }
-    this._stationProjection = { C: C, rs: rs, version: version, under: under, w: this.w, h: this.h };
   };
   // 轨道与车站（不含选中与草案标记）。v：参与绘制的世界范围（缓存图比屏幕大一圈）
   Renderer.prototype.paintMetro = function (ctx, C, ix, rs, v, under, t, lw, hlLine, lyrDim, draft) {
@@ -7436,7 +7435,7 @@
     this.mapLabA = U.clamp((this.mapLabA == null ? (this.mapLabelsOn !== false ? 1 : 0) : this.mapLabA) + (this.mapLabelsOn !== false ? step : -step), 0, 1);
     if (this.labA < 0.01 && this.mapLabA < 0.01 && !this.labelsOn && this.mapLabelsOn === false && this.layer === 'none') { this.labelImage = null; return; }
     const sig = [this.w, this.h, this.dpr, this.cam.under, this.tEase > 0.5, this.bFade > 0.5, g.city.version, g.clock.y, g.clock.m, g.netVersion, this.layer, AX.flag(), this.themeName, document.fonts ? document.fonts.status : '', this.layerSig(), !!this.labelsOn, this.mapLabelsOn !== false, !!CM.Settings.get('lineTags')].join('|');
-    const camKey = this.projectionVersion, now = performance.now(), moving = camKey !== this._lblCam;
+    const camKey = this.M.join(',') + ':' + this.z + ':' + this.ox + ':' + this.oy + ':' + this.projKey, now = performance.now(), moving = camKey !== this._lblCam;
     this._lblCam = camKey;
     let L = this.labelImage;
     let redo = !L || !L.items || L.sig !== sig || L.C !== this.drawnC;
