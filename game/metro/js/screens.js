@@ -5,7 +5,7 @@
   const h = U.h, ic = CM.icon;
   const snd = function (name) { if (CM.Sound) CM.Sound.play(name); };
   const LEVEL = ['入门', '普通', '进阶', '挑战'];
-  const REGION_ORDER = ['中国内地', '中国香港', '中国台湾', '日本', '新加坡', '法国', '英国', '美国', '澳大利亚', '虚构'];
+  const REGION_ORDER = ['中国内地', '中国香港', '中国澳门', '中国台湾', '日本', '韩国', '新加坡', '法国', '英国', '美国', '澳大利亚', '虚构'];
 
   // 公告是否已读（本机记录；无法访问本地存储时视为已读，不打扰）
   const NEWS_KEY = 'cm1.newsSeen';
@@ -82,6 +82,33 @@
 
 
   // ======================== 开始界面 ========================
+  // 标题装饰：线路、车站与城市剪影
+  const TITLE_DECO = '<svg class="title-deco" viewBox="0 0 400 34" preserveAspectRatio="xMinYMid meet" aria-hidden="true"><path d="M150 22 H222 M290 22 H392" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity=".55"/>' +
+    '<circle cx="168" cy="22" r="4.5" style="fill:var(--bg)" stroke="currentColor" stroke-width="2.4"/><circle cx="208" cy="22" r="4.5" style="fill:var(--bg)" stroke="currentColor" stroke-width="2.4"/>' +
+    '<g fill="currentColor"><rect x="228" y="12" width="7" height="12" rx="1"/><rect x="237" y="6" width="8" height="18" rx="1"/><rect x="247" y="0" width="8" height="24" rx="1"/><rect x="257" y="8" width="7" height="16" rx="1"/><rect x="266" y="3" width="8" height="21" rx="1"/><rect x="276" y="13" width="7" height="11" rx="1"/></g>' +
+    '<circle cx="308" cy="22" r="4.5" style="fill:var(--bg)" stroke="currentColor" stroke-width="2.4"/><circle cx="348" cy="22" r="4.5" style="fill:var(--bg)" stroke="currentColor" stroke-width="2.4"/></svg>';
+
+  // 本次打开只提醒一次，只有勾选「不再提醒」才写入本机设置。
+  let saveNoteDismissed = false;
+  function saveNote() {
+    if (saveNoteDismissed || CM.Settings.get('hideSaveNote')) return null;
+    const optOut = h('input', { type: 'checkbox', onchange: function () {
+      CM.Settings.set('hideSaveNote', this.checked);
+    } });
+    const note = h('aside', { class: 'start-save-note', 'aria-label': '存档提醒' },
+      h('div', { class: 'save-note-text' }, ic('save', 18),
+        h('span', null, '存档仅保存在本机浏览器，暂不支持云存档。请及时保存游戏并导出备份。')),
+      h('div', { class: 'save-note-actions' },
+        h('label', null, optOut, h('span', null, '不再提醒')),
+        h('button', { class: 'btn primary sm', onclick: function () {
+          saveNoteDismissed = true;
+          const start = note.parentElement.querySelector('.start-btn.primary');
+          note.remove();
+          start.focus({ preventScroll: true });
+        } }, '知道了')));
+    return note;
+  }
+
   // calm：从游戏回到主菜单时整体淡入（v2.3），标题与按钮不逐个重新弹出
   UI.prototype.showStart = function (tr, calm) {
     const self = this;
@@ -90,7 +117,7 @@
     const btn = function (icon, label, onclick, opts) {
       opts = opts || {};
       return h('button', { class: 'start-btn' + (opts.primary ? ' primary' : '') + (opts.utility ? ' utility' : ''), disabled: opts.disabled ? true : null, onclick: onclick },
-        ic(icon), h('span', { class: 'lb' }, label), opts.sub ? h('span', { class: 'sub' }, opts.sub) : null, ic('chev', 18, 'chev'));
+        icon === 'clock' && latest && CM.WorkspaceUI ? CM.WorkspaceUI.preview(latest) : ic(icon), h('span', { class: 'lb' }, label), opts.sub ? h('span', { class: 'sub' }, opts.sub) : null, ic('chev', 18, 'chev'));
     };
     const title = h('h1', { class: 'start-title' }, '轨道纪元');
     const wrap = h('div', { class: 'start-wrap rail-epoch-start' },
@@ -98,6 +125,7 @@
         h('div', { class: 'start-wordmark' }, h('div', { class: 'start-brand-en', lang: 'en', 'aria-hidden': 'true' }, 'RAIL EPOCH'), title)),
       h('p', { class: 'start-tagline' }, '以轨道连接城市，让城市生长。'),
       h('div', { class: 'start-menu' },
+        saveNote(),
         btn('play', '开始游戏', function () { self.showMapSelect(null, 'fwd'); }, { primary: true, sub: '选择地图' }),
         btn('clock', '继续游戏', function () { if (latest) self.loadSlot(latest.slotId); }, { disabled: !latest, sub: latest ? CM.mapDisplayName(latest.map || 'gz') + ' · ' + latest.date[0] + '年' + latest.date[1] + '月' : '暂无存档' }),
         h('div', { class: 'start-utilities' }, btn('gear', '设置', function () { self.showSettings(); }, { utility: true }),
@@ -141,12 +169,17 @@
     }
     let sel = CM.mapIdOf(selId || this._mapSel);
     if (!all.includes(sel)) sel = all[0];
-    const F = this._mapFilter || (this._mapFilter = { q: '', era: 'all', region: 'all', type: 'all' }), freeOpts = this._freeOpts || (this._freeOpts = {});
+    const F = this._mapFilter || (this._mapFilter = { q: '', era: 'all', region: 'all', type: 'all', level: 'all' }), freeOpts = this._freeOpts || (this._freeOpts = {});
     if (!F.type) F.type = 'all';
-    if (selId) { F.q = ''; F.era = 'all'; F.region = 'all'; F.type = 'all'; }
+    if (!F.level) F.level = 'all';
+    if (selId) { F.q = ''; F.era = 'all'; F.region = 'all'; F.type = 'all'; F.level = 'all'; }
     const theme = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
     const eras = Array.from(new Set(all.map(function (id) { return eraOf(CM.MAPS[id]); }))).sort();
-    const regions = REGION_ORDER.filter(function (r) { return all.some(function (id) { return CM.MAPS[id].region === r; }); });
+    const registered = new Set(all.map(function (id) { return CM.MAPS[id].region; }).filter(Boolean));
+    const fictional = registered.delete('虚构');
+    const regions = REGION_ORDER.filter(function (r) { return registered.delete(r); });
+    regions.push(...registered);
+    if (fictional) regions.push('虚构');
     const back = function () { self.showStart('back'); };
 
     // ---- 左栏：搜索、筛选、地图列表 ----
@@ -167,8 +200,10 @@
       UI.dragStrip(chips, '.fchip');
       return h('div', { class: 'ms2-frow' }, h('span', { class: 'ms2-fl' }, ic(icon, 14), label), chips);
     };
+    F.level = F.level || 'all';
     const filters = h('div', { class: 'ms2-filters' },
       chipRow('类型', 'map', 'type', [['all', '全部'], ['city', '城市'], ['region', '城市群区域']]),
+      chipRow('难度', 'trophy', 'level', [['all', '全部']].concat(LEVEL.map(function (t, i) { return [String(i + 1), t]; }))),
       chipRow('地区', 'globe', 'region', [['all', '全部']].concat(regions.map(function (r) { return [r, r]; }))),
       chipRow('年代', 'calYear', 'era', [['all', '全部']].concat(eras.map(function (e) { return [String(e), eraName(e)]; }))));
     const list = h('div', { class: 'ms2-list', role: 'listbox', 'aria-label': '地图' });
@@ -182,6 +217,7 @@
       if (F.type !== 'all' && mp.mapType !== F.type) return false;
       if (F.era !== 'all' && String(eraOf(mp)) !== F.era) return false;
       if (F.region !== 'all' && mp.region !== F.region) return false;
+      if (F.level !== 'all' && String(mp.difficulty || 2) !== F.level) return false;
       if (F.q) { const t = text(mp); for (const w of F.q.toLowerCase().split(/\s+/)) if (w && t.indexOf(w) < 0) return false; }
       return true;
     };
@@ -190,7 +226,7 @@
       const mp = CM.MAPS[id], n = CM.Save.list(id).length;
       const badge = mp.tutorial ? h('span', { class: 'ms2-flag' }, '教程')
         : mp.data.juris?.open ? h('span', { class: 'ms2-flag twin' }, '双城')
-        : other ? h('span', { class: 'ms2-flag link', 'data-tip': '与' + other.name + '口岸相连' }, '口岸') : null;
+        : other ? h('span', { class: 'ms2-flag link', 'data-tip': mp.data.cityLink?.frontier ? '沿市界自由接驳' + other.name : '与' + other.name + '口岸相连' }, mp.data.cityLink?.frontier ? '城际' : '口岸') : null;
       const it = h('button', { class: 'ms2-item', role: 'option', 'data-id': id, style: { animationDelay: (0.03 * Math.min(k, 8)) + 's' }, onclick: function () { pick(id); }, ondblclick: function () { pick(id); goPrimary(); } },
         h('span', { class: 'ms2-thumb' }, CM.thumbInto(h('img', { alt: '' }), id, theme), badge),
         h('span', { class: 'ms2-it' },
@@ -204,6 +240,7 @@
       let shown = 0;
       for (const id of all) { const ok = match(id); items[id].classList.toggle('hidden-el', !ok); if (ok) shown++; }
       empty.classList.toggle('hidden-el', shown > 0);
+      if (browse) browse.update(shown);
       count.textContent = shown === all.length ? '共 ' + all.length + ' 张' : shown + ' / ' + all.length + ' 张';
       // 当前选中的地图被筛掉时，选中第一张可见的地图
       if (shown && items[sel].classList.contains('hidden-el')) { const first = all.find(function (id) { return !items[id].classList.contains('hidden-el'); }); if (first) pick(first, true); }
@@ -217,14 +254,14 @@
       const mp = CM.MAPS[sel], games = CM.Save.list(sel), latest = CM.Save.latest(sel), y0 = mp.cfg.START.y;
       const role = sel === 'sh' && CM.CompanyRoles ? CM.CompanyRoles.get(self._companyRole || 'sh') : null;
       // 自由建造选项（v2.2）：起始年份（默认开局年份至史料截止年份，逐年可选）与解锁全图；按地图记住本次选择
-      const fo = freeOpts[sel] || (freeOpts[sel] = { year: y0, unlock: false });
+    const fo = freeOpts[sel] || (freeOpts[sel] = { year: y0, unlock: false, noTasks: false });
       let poster = null;
       const start = function (mode) {
         snd('build');
         const free = mode === 'free', yr = free ? fo.year : y0, r = poster && poster.getBoundingClientRect();
         self.stageBg(CM.mapThumb(sel, theme), r && r.width > 40 ? r : null);   // 地图画面放大成载入背景
         if (mp.tutorial) CM.newGame({ map: sel, mode: 'free', tutorial: true, name: '新手教程 · ' + mp.data.city });
-        else CM.newGame({ map: sel, mode: mode, playerCity: role ? role.id : undefined, name: (free ? '自由建造' : '经营挑战') + ' · ' + (role ? role.company : mp.data.city) + ' ' + yr, startYear: free && yr > y0 ? yr : null, unlockAll: free && fo.unlock });
+        else CM.newGame({ map: sel, mode: mode, playerCity: role ? role.id : undefined, name: (free ? '自由建造' : '经营挑战') + ' · ' + (role ? role.company : mp.data.city) + ' ' + yr, startYear: free && yr > y0 ? yr : null, unlockAll: free && fo.unlock, noTasks: free && fo.noTasks });
       };
       // 自由建造选项置于顶层，避免被选图面板和手机上的滚动容器裁切。
       const freeParts = function () {
@@ -233,14 +270,16 @@
         const desc = h('small'), yv = h('b', { class: 'fo-year' });
         const show = function () {
           yv.textContent = String(fo.year);
-          desc.textContent = '资金不限 · ' + fo.year + ' 年起' + (fo.unlock ? ' · 全图解锁' : '');
+          desc.textContent = '资金不限 · ' + fo.year + ' 年起' + (fo.unlock ? ' · 全图解锁' : '') + (fo.noTasks ? ' · 关闭发展目标' : '');
           if (CM.I18n) CM.I18n.localize(desc);
         };
         const slider = h('input', { type: 'range', min: y0, max: hEnd, step: 1, value: fo.year, 'aria-label': '起始年份', oninput: function () { fo.year = +slider.value; show(); } });
         const sw = h('button', { class: 'switch' + (fo.unlock ? ' on' : ''), role: 'switch', 'aria-checked': fo.unlock ? 'true' : 'false', 'aria-label': '解锁全图', 'data-silent': '1', onclick: function () { fo.unlock = !fo.unlock; sw.classList.toggle('on', fo.unlock); sw.setAttribute('aria-checked', fo.unlock ? 'true' : 'false'); snd('toggle'); show(); } }, h('i'));
+        const swT = h('button', { class: 'switch' + (fo.noTasks ? ' on' : ''), role: 'switch', 'aria-checked': fo.noTasks ? 'true' : 'false', 'aria-label': '关闭发展目标', 'data-silent': '1', onclick: function () { fo.noTasks = !fo.noTasks; swT.classList.toggle('on', fo.noTasks); swT.setAttribute('aria-checked', fo.noTasks ? 'true' : 'false'); snd('toggle'); show(); } }, h('i'));
         const pop = h('dialog', { class: 'map-free', 'aria-label': '自由建造选项' },
           h('label', { class: 'fo-item fo-yr', 'data-tip': '晚于默认年份开局时，之前的城市发展按历史推演' }, h('span', { class: 'fo-k' }, '起始年份'), slider, yv),
           h('label', { class: 'fo-item', 'data-tip': '尚未开放的区域也可以建设地铁' }, h('span', { class: 'fo-k' }, '解锁全图'), sw),
+          h('label', { class: 'fo-item', 'data-tip': '关闭规划、需求、故事和可选挑战；城市纪事照常' }, h('span', { class: 'fo-k' }, '关闭发展目标'), swT),
           h('button', { class: 'btn primary fo-go', onclick: function () { pop.close(); start('free'); } }, ic('play', 14), '开始'));
         const btn = h('button', { class: 'map-mode free-toggle', 'aria-expanded': 'false', 'aria-haspopup': 'dialog', 'data-silent': '1',
           onclick: function () {
@@ -310,7 +349,7 @@
       });
       // 开始方式：经营挑战（主按钮）、自由建造（弹出选项）、继续、读取存档
       const acts = h('div', { class: 'ms2-acts' });
-      if (mp.tutorial) acts.appendChild(modeBtn('free', 'play', 'b-teal', '开始教程', '主线 13 步、约 12 分钟：规划、管理与经营（不限资金）', true));
+      if (mp.tutorial) acts.appendChild(modeBtn('free', 'play', 'b-teal', '开始教程', '主线 15 步、约 15 分钟：规划、管理与经营（不限资金）', true));
       else {
         const ch = modeBtn('challenge', 'trophy', 'b-gold', '经营挑战', '初始资金 ' + U.fmtMoney(role ? role.funds : mp.cfg.economy.startFunds, undefined, mp.cfg.money), true);
         ch.dataset.tip = '新游戏 · 拨款随城市经济变化'; acts.appendChild(ch);
@@ -333,10 +372,10 @@
         h('p', { class: 'company-progress' }, '开局范围：' + role.startArea + ' · 首要任务：' + role.firstTask),
         h('p', { class: 'company-note' }, '7 家公司均从 1990 年起步，各有资金、任务与开放进程。其余城市独立运营。仅限当前地图已覆盖的城市，不扩大地图。')) : null;
       return h('div', { class: 'ms2-sheet' },
-        poster,
-        h('div', { class: 'ms2-body' },
-          h('div', { class: 'ms2-col' }, companies, h('div', { class: 'ms2-h' }, ic('info', 14), role ? '共同地图' : '城市概况'), h('p', { class: 'ms2-intro' }, role ? '在 235 × 160 km 的现有长三角地图中，从所选公司的本地核心起步。其他城市持续发展，按本局建设权限逐步参与跨城经营。人口与岗位为模型估算，地理底图来自 OpenStreetMap。' : mp.intro || mp.desc), h('div', { class: 'ms2-h' }, ic('sparkle', 14), '地图特色'), feats),
-          h('div', { class: 'ms2-col ms2-tlcol' }, h('div', { class: 'ms2-h' }, ic('calYear', 14), role ? '模拟经营进程' : '大事年表'), tl)),
+        h('div', { class: 'ms2-scroll' }, poster,
+          h('div', { class: 'ms2-body' },
+            h('div', { class: 'ms2-col' }, companies, h('div', { class: 'ms2-h' }, ic('info', 14), role ? '共同地图' : '城市概况'), h('p', { class: 'ms2-intro' }, role ? '在 235 × 160 km 的现有长三角地图中，从所选公司的本地核心起步。其他城市持续发展，按本局建设权限逐步参与跨城经营。人口与岗位为模型估算，地理底图来自 OpenStreetMap。' : mp.intro || mp.desc), h('div', { class: 'ms2-h' }, ic('sparkle', 14), '地图特色'), feats),
+            h('div', { class: 'ms2-col ms2-tlcol' }, h('div', { class: 'ms2-h' }, ic('calYear', 14), role ? '模拟经营进程' : '大事年表'), tl))),
         h('div', { class: 'ms2-actbar' }, h('div', { class: 'ms2-acth' }, h('b', null, mp.tutorial ? '开始教程' : role ? '经营 ' + role.company : '开始规划 ' + (mp.name || '')), h('span', { class: 'tiny muted' }, ic('save', 12), progress)), acts));
     };
     let first = true;
@@ -376,6 +415,7 @@
       const n = vis[k < 0 ? (dir > 0 ? 0 : vis.length - 1) : (k + dir + vis.length) % vis.length];
       pick(n);
     });
+    const browse = CM.WorkspaceUI?.maps(rail, stage, filters, F, search);
     drawStage(); drawList();
     this.openScreen(root, back, 'msel2', tr || 'fwd');
     requestAnimationFrame(function () { root.focus({ preventScroll: true }); const it = items[sel]; if (it) it.scrollIntoView({ block: 'nearest' }); });
@@ -431,16 +471,16 @@
       h('div', null, h('span', null, '已开放区域'), h('b', null, open + ' / ' + regs)),
       h('div', null, h('span', null, '票价'), h('b', null, UI.fareText(g.econ.fare).replace('/次', ''))),
       g.macro && CM.Macro ? (function () { const mv = CM.Macro.view(g); return h('div', { 'data-tip': '地图范围的经济规模（估算），每年 1 月结算上一年' }, h('span', null, '城市经济'), h('b', null, (mv.last ? mv.last.y + ' 年 ' + UI.fmtBig(mv.last.nom) : '约 ' + UI.fmtBig(mv.fc.nom)) + ' · ' + mv.env.label)); })() : null));
-    const tasks = (g.tasks.active || []).slice(0, 3);
+    const tasks = CM.DevelopmentUI.briefing(g);
     if (tasks.length) {
-      parts.push(h('div', { class: 'msel-sec' }, ic('tasks', 15), atStart ? '首批任务' : '进行中的任务'));
+      parts.push(h('div', { class: 'msel-sec' }, ic('tasks', 15), atStart ? '城市故事' : '城市发展'));
       parts.push(h('div', { class: 'brief-tasks' }, tasks.map(function (t) { return h('div', null, ic('flag', 14), h('b', null, t.title), t.deadline ? h('span', null, '截止 ' + t.deadline[0] + '年' + t.deadline[1] + '月') : null); })));
     }
     const card = h('div', { class: 'card brief' },
       h('div', { class: 'brief-scroll' }, parts),
       h('div', { class: 'brief-acts' },
         h('span', { class: 'tiny muted grow' }, '游戏已暂停。之后可在日期面板或菜单中再次查看简报。'),
-        h('button', { class: 'btn', onclick: function () { self.closeScreen(); self.openPage('tasks', null, { root: true }); } }, ic('tasks'), '查看任务'),
+        h('button', { class: 'btn', onclick: function () { done(); self.openPage('tasks', 'plan', { root: true }); } }, ic('tasks'), '城市发展'),
         h('button', { class: 'btn primary', onclick: done }, '开始规划', ic('arrowR'))));
     this.openScreen(card, done, 'brief-screen');
   };
@@ -449,17 +489,17 @@
   // 每页一张手绘简图（sketch.js）+ 两三句短话，← → 翻页
   UI.econSlides = function () {
     return [
-      { sketch: 'moneyIn', title: '钱从哪里来', lines: ['政府拨款：每月初发一次，开局时是最大的一笔。', '票款：每天按乘客数和票价结算。', '车站商业与政府合同：后面两页细说；任务奖励在完成时一次发放。'] },
-      { sketch: 'grant', title: '拨款怎么算', lines: ['拨款 = 基础额度 × 财力 × 满意度 × 任务 × 履约信誉。', '乘客越满意、任务完成得越好，拨款越多；任务没按期完成会打折一段时间（历史任务 12 个月，动态任务 6 个月）。'], note: '满意度系数 = 0.6 + 0.8 × 满意度 ÷ 100；几项任务同时打折时，任务系数最低 ×0.7；政府合同开放后才计履约信誉（×0.95–1.05）。' },
+      { sketch: 'moneyIn', title: '钱从哪里来', lines: ['政府拨款：每月初发一次，开局时是最大的一笔。', '票款：每天按乘客数和票价结算。', '车站商业与政府合同：后面两页细说；发展补助在完成时一次发放。'] },
+      { sketch: 'grant', title: '拨款怎么算', lines: ['拨款由基础额度、财力、满意度和履约信誉共同决定。', '改善交通可获得一次性奖励。搁置普通发展目标不会扣拨款或满意度。'], note: '满意度系数 = 0.6 + 0.8 × 满意度 ÷ 100。政府合同开放后才计履约信誉（×0.95–1.05）。' },
       { sketch: 'moneyOut', title: '钱花在哪里', lines: ['建设与拆迁：确认建设时一次付清；新线随线配车的费用也算在里面。', '运营：列车和车站每天都要花钱，线越长、站越多越贵。', '客流少的线也要付运营费，所以先修人多的地方。'] },
       { sketch: 'fleetCost', title: '列车也是一笔账', lines: ['列车按车型整列购买，买车计入建设支出；不用的列车可以调到别的线，或按残值出售。', '运营费按车厢公里算：投入的列车越多、编组越长越贵，新车型更省，超过设计寿命 ×1.25。', '运行速度越高运营费越贵，所以不是每条线都要跑得快。'] },
       { sketch: 'fare', title: '票价的取舍', lines: ['票价高，每位乘客付得多，但坐地铁的人会变少，满意度也会下降。', '默认按里程计费：长途多付，短途便宜。', '缺钱时小步上调，调完看看客流变化。'] },
       { sketch: 'tod', title: '车站商业（TOD）', lines: ['接入运营的车站可以逐级开发：广告与便利店、站内商业街、站城一体。', '收入随客流和经济周期涨落；开发后每年有运营与维护成本，客流太少会亏损。', '大客流的换乘站回本最快，也会吸引周边的人口与岗位。'], note: '车站详情和地铁芯都能开发，每一级都标出收入、成本与回本年数；财政页列出亏损的车站。' },
-      { sketch: 'contract', title: '政府合同（PPP）', lines: ['开局满 3 年、线网超过 12 km，并到了本城开放合同的年份后，政府开始招标：新线 PPP 和铁路＋物业。', '可以投标、放弃或自己建：中标先交保证金，自己出资建设，按期完工收补助并退保证金。', '运营期按服务水平收可用性付费，客流差额双方分担；违约会扣钱、打折拨款、降低信誉。'], note: '三档报价越便宜越容易中标，风险也越大；履约信誉影响中标率和每月拨款。在任务页的「合同」分页投标。' },
+      { sketch: 'contract', title: '政府合同（PPP）', lines: ['开局满 3 年、线网超过 12 km，并到了本城开放合同的年份后，政府开始招标：新线 PPP 和铁路＋物业。', '可以投标、放弃或自己建：中标先交保证金，自己出资建设，按期完工收补助并退保证金。', '运营期按服务水平收可用性付费，客流差额双方分担；违约会扣钱、打折拨款、降低信誉。'], note: '三档报价越便宜越容易中标，风险也越大；履约信誉影响中标率和每月拨款。在「城市发展」的「政府委托」页投标。' },
       { sketch: 'econ', title: '城市经济', lines: ['真实城市模拟 GDP、经济周期和历史上的经济危机，每年 1 月结算。', '上一年财政好，今年拨款的财力系数就高（×0.70–1.30）；衰退时车站商业收入也会下降。', '好的地铁能小幅提高生产率，但抵消不了外部危机。'] },
       { sketch: 'bonds', title: '债券融资', lines: ['地方债利率低、额度大；城投债利率高、额度小。', '借来的钱进入「建设专项资金」，只能修地铁和买车，不能付运营费或利息。', '期限 3 年或 6 年，利率发行时锁定，每年付息、到期还本。'] },
       { sketch: 'overdue', title: '还不上会怎样', lines: ['利息和本金从一般资金付，不够的部分记为逾期。', '逾期每月加收费用并暂停城投债；满 6 个月暂停全部发债。', '一般资金有余额时会自动还清；失败只看长期负余额、负债下限与满意度。'] },
-      { sketch: 'howto', title: '怎么操作', lines: ['点顶栏「资金」打开「财政与经济」：票价在「财政」页，发债在「融资」页。', '列车、车站规模和商业开发都在右下角的「地铁芯」；投标在任务页的「合同」分页。', '统计窗口（' + (CM.Keys.hint('ui.stats') || '未绑定') + '）的「经济」页有历年图表。'], note: '青湾教程是自由建造（资金不限），这里只做说明，不会实际发行债券。' },
+      { sketch: 'howto', title: '怎么操作', lines: ['点顶栏「资金」打开「财政与经济」：票价在「财政」页，发债在「融资」页。', '列车、车站规模和商业开发都在右下角的「地铁芯」；投标在「城市发展」的「政府委托」页。', '统计窗口（' + (CM.Keys.hint('ui.stats') || '未绑定') + '）的「经济」页有历年图表。'], note: '青湾教程是自由建造（资金不限），这里只做说明，不会实际发行债券。' },
     ];
   };
   // 操作说明里的入口：页标题一览 + 打开图文分页

@@ -1,7 +1,7 @@
 'use strict';
 // Browser presentation and lifecycle; browser chrome, shortcuts and small-screen layout stay in ui.js.
 (function (CM) {
-  const UI = CM.UI, U = CM.U, CFG = CM.CFG, D = CM.DATA, h = U.h, ic = CM.icon;
+  const UI = CM.UI, U = CM.U, h = U.h, ic = CM.icon;
   UI.ERA_COLORS = ['#2f9e8f', '#3a7bd5', '#c2410c', '#7c4dff', '#d6336c', '#0f8a5f', '#b7791f', '#5b6b8c'];
   UI.prototype.updateEraChip = function (g) {
     const E = CM.Eras, chip = this.eraChip;
@@ -37,6 +37,20 @@
     const thumb = mp && !bgOn ? CM.mapThumb(mapId, dark ? 'dark' : 'light') : null;
     if (thumb) this.stageBg(thumb);
     const L = this._ld = { goal: 0.02, disp: 0, cap: 0.08, done: false, t: performance.now(), t0: performance.now(), fill: fill, head: head, pct: pct, stage: stage, stops: track.querySelectorAll('.ld-stop'), at: stops };
+    const still = CM.Settings.reducedMotion(), T = LD_T;
+    const ease = function (x) { x = U.clamp(x, 0, 1); return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2; };   // 三次缓入缓出
+    const draw = function (e, u) { e.setAttribute('stroke-dashoffset', (1 - u).toFixed(4)); };
+    const anim = function (now) {
+      const t = still ? 0.7 : ((now - L.t0) % LD_LOOP) / LD_LOOP, at = function (s, d) { return still ? 1 : ease((t - s) / d); };
+      draw(ring, at(T.ring[0], T.ring[1]));
+      bars.forEach(function (b, i) { draw(b, at(T.bars[0] + i * T.bars[1], T.bars[2])); });
+      lines.forEach(function (l, i) { draw(l, at(T.lines[i][0], T.lines[i][1])); });
+      stations.forEach(function (c, i) { c.setAttribute('r', (LD_STATIONS[i][2] * at(T.st[i], 0.08)).toFixed(2)); });
+      const s = still ? 0 : U.clamp((t - T.shine[0]) / T.shine[1], 0, 1);
+      shine.setAttribute('x', (-260 + s * 700).toFixed(1)); shine.style.opacity = s > 0 && s < 1 ? 1 : 0;
+      mark.style.opacity = still ? 1 : (1 - ease((t - T.fade[0]) / T.fade[1])).toFixed(4);
+    };
+    anim(performance.now());
     const tick = function (now) {
       if (self._ld !== L || !fill.isConnected) return;
       const dt = Math.min(0.1, (now - L.t) / 1000); L.t = now;
@@ -119,7 +133,6 @@
 
 
 
-  UI.LAYERS.push({ id: 'dev', group: 'city', name: '城市发展', icon: 'chart', color: '#0f8a5f', desc: '本阶段以来人口、岗位与新开发用地的变化' });
   const chrome = UI.prototype.buildChrome;
   UI.prototype.buildChrome = function () {
     chrome.apply(this, arguments);
@@ -154,10 +167,10 @@
   };
   UI.settingsExtra.display.push(function () {
     const S=CM.Settings, b=h('button',{class:'switch'+(S.get('lighting')?' on':''),role:'switch','aria-label':'统一光照','aria-checked':String(S.get('lighting')!==false),onclick:function(){const on=S.get('lighting')===false;S.set('lighting',on);b.classList.toggle('on',on);b.setAttribute('aria-checked',String(on));}},h('i'));
-    return h('div',{class:'set-row'},h('span',{class:'set-ico'},ic('sun')),h('div',{class:'grow'},h('div',{class:'set-t'},'统一光照'),h('div',{class:'set-d'},'山体与建筑使用同一光向，白天与夜晚随主题切换')),b);
+    return h('div',{class:'set-row'},h('span',{class:'set-ico'},ic('sun')),h('div',{class:'grow'},h('div',{class:'set-t'},'统一光照'),h('div',{class:'set-d'},'显示建筑投影，白天与夜晚随主题切换')),b);
   });
   UI.settingsExtra.display.push(function () {
     const S=CM.Settings, b=h('button',{class:'switch'+(S.get('stationModels')?' on':''),role:'switch','aria-label':'车站模型','aria-checked':String(S.get('stationModels')!==false),onclick:function(){const on=S.get('stationModels')===false;S.set('stationModels',on);b.classList.toggle('on',on);b.setAttribute('aria-checked',String(on));}},h('i'));
-    return h('div',{class:'set-row'},h('span',{class:'set-ico'},ic('station')),h('div',{class:'grow'},h('div',{class:'set-t'},'车站模型'),h('div',{class:'set-d'},'在 2.5D 近景显示站台、出入口与车站装修')),b);
+    return h('div',{class:'set-row'},h('span',{class:'set-ico'},ic('station')),h('div',{class:'grow'},h('div',{class:'set-t'},'车站模型'),h('div',{class:'set-d'},'在三维地图上显示车站、轨道与桥梁模型')),b);
   });
 })(window.CM);

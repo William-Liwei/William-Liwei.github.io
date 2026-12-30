@@ -62,10 +62,10 @@
       { icon: 'pencil', label: '改名', fn: function (b) { popRename('station', id, b); } },
       { icon: 'route', label: '从这里绘线', fn: function (b) { popDraw(id, b); } },
     ];
+    if (!s.portal && CM.StationStudio) acts.splice(1,0,{ icon: 'hammer', label: CM.I18n?.get?.()==='en'?'Design station':'设计车站', fn: function () { CM.StationStudio.open(ui,id); } });
     const cuts = splitLines(id);
     if (cuts.length) acts.push({ icon: 'scissors', label: '在此拆开线路', fn: function (b) { popSplit(id, cuts, b); } });
     acts.push({ icon: 'passage', label: '修换乘通道', fn: function () { ui.tools.startLink(id); } });   // v3.7：车站之间不再自动步行换乘
-    acts.push({ icon: 'layers', label: '站厅与站台', fn: function () { ui.openObj('station', id, 'build'); } });
     // 运营车站的商业开发与装修主题（v2.3）：在小气泡里直接完成，不必进详情页
     if (game().net.stations[id]) {
       if (ui.todInfo(id)) acts.push({ icon: 'bag', label: '商业开发（TOD）', fn: function (b) { popTod(id, b); } });
@@ -101,6 +101,7 @@
     closePop();
     const g = game();
     if (!g || !sel || (sel.kind !== 'station' && sel.kind !== 'seg') || ui.tools.tool !== 'select') { Q.hide(); return; }
+    if (cur?.kind !== sel.kind || cur?.id !== sel.id) bar.scrollLeft=0;
     cur = { kind: sel.kind, id: sel.id };
     const T = ui.tools, n = net();
     if (sel.kind === 'station') { const s = n.stations[sel.id]; at = s ? [s.x, s.y] : null; }
@@ -154,6 +155,13 @@
     if (!at) return;
     // 跟着对象画面上的高度（高架车站、线路在 3D 中位于桥面），2D / 2.5D 下按钮条都贴着同一个对象（v2.3）
     const ob = cur.kind === 'station' ? n.stations[cur.id] : n.segments[cur.id];
+    // 建设页已经提供操作，收起浮条以免挡住并排站台和内外轨。关闭面板后自动恢复。
+    const page = ui.stack[ui.stack.length - 1];
+    if (cur.kind === 'station' && page?.kind === 'station' && page.id === cur.id &&
+        !ui.right.classList.contains('closed') && (ui._tab?.station === 'build' || !g.net.stations[cur.id]) &&
+        !pop && !menu && (ob?.xp || R._platHits?.some(h => h.id === cur.id))) {
+      bar.classList.add('hidden'); return;
+    }
     const p = R.P(at[0], at[1], ob ? R.trackH(ob.type) : 0), z = zoom();
     const w = bar.offsetWidth * z || 260, hh = bar.offsetHeight * z || 40;
     let x = p.x - w / 2, y = p.y - hh - 26;

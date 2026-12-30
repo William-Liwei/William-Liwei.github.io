@@ -41,9 +41,9 @@
     this.chain = null; this.bends = []; this.drag = null; this.hint = null; this.hover = null; this.lineLock = false; this.snapPt = null; this.lastSeg = null; this.meas = { pts: [], done: false };
     if (t === 'pan') { this.cursor = null; this.cursorOut = true; this.portalHover = null; }
     this.linkFrom = null; this.platDir = null; if (t !== 'station') this.stationMode = 'station';
-    this.ui.setTooltip(null);
-    this.ui.onToolChange(t);
-    this.R.cv.style.cursor = t === 'pan' ? 'var(--cur-grab)' : '';
+    this.ui.setTooltip?.(null);
+    this.ui.onToolChange?.(t);
+    if (this.R?.cv?.style) this.R.cv.style.cursor = t === 'pan' ? 'var(--cur-grab)' : '';
   };
   Tools.prototype.resetPan = function () { this.hoverPan = null; };
   Tools.prototype.panLocked = function () { return document.pointerLockElement === this.R.cv; };
@@ -96,15 +96,49 @@
   // ---------------- 事件绑定 ----------------
   Tools.prototype.bind = function () {
     const cv = this.R.cv, self = this;
+    // WebView 切出手势时可能没有抬起、取消或丢失捕获通知。新一轮首指落下时，
+    // 上一轮触点一定已结束。真实的第二、第三指仍交给 touchDown 处理。
+    window.addEventListener('pointerdown', function (e) {
+      if (e.pointerType === 'touch' && e.isPrimary && self.touches.size) self.cancelGesture();
+    }, true);
     cv.addEventListener('pointerdown', function (e) { if (self.touchDown(e)) return; self.onDown(e); });
     window.addEventListener('pointermove', function (e) { if (self.touchMove(e)) return; self.onMove(e); });
-    window.addEventListener('pointerup', function (e) { if (self.touchUp(e)) return; self.onUp(e); });
+    window.addEventListener('pointerup', function (e) { if (self.touchUp(e)) return; self.onUp(e); }, true);
     const cancelPointer = function (e) {
       self.touchUp(e);
       if (self.ptr && self.ptr.id === e.pointerId) self.cancelDrag();
     };
-    window.addEventListener('pointercancel', cancelPointer);
+    window.addEventListener('pointercancel', cancelPointer, true);
     cv.addEventListener('lostpointercapture', cancelPointer);
+    // 部分宿主只送达触摸事件。等本轮 pointerup 完成，避免把正常抬手当成取消。
+
+    const touchEnded = function (e) {
+
+      if (e.touches.length || !self.touches.size) return;
+
+      const last = self.touches.values().next().value;
+
+      setTimeout(() => {
+
+        if (self.touches.values().next().value === last) self.cancelGesture();
+
+      }, 0);
+
+    };
+
+    for (const name of ['touchend', 'touchcancel']) window.addEventListener(name, touchEnded, { capture: true, passive: true });
+
+    // 建设由 pointerup 完成。横屏落站后草案栏会移到指尖下方，阻止浏览器再补发一次点击。
+
+    cv.addEventListener('touchend', function (e) {
+
+      if (!e.cancelable || e.touches.length) return;
+
+      const pt = e.changedTouches[0];
+
+      if (pt && document.elementFromPoint(pt.clientX, pt.clientY) !== cv) e.preventDefault();
+
+    }, { passive: false });
     cv.addEventListener('wheel', function (e) {
       e.preventDefault(); self.resetPan(); if (!self.game() || self.ui.blocking() || self.tool === 'pan' && self.panBlocked()) return;
       const k = e.deltaMode === 1 ? 40 : 1;
@@ -142,26 +176,33 @@
       self.keyMods = { ctrl: e.ctrlKey || e.metaKey, alt: e.altKey, shift: e.shiftKey };
       previewPointInput(e);
     });
-    window.addEventListener('blur', function () { self.keys.clear(); self.keyMods = {}; });
-    window.addEventListener('blur', function () { self.keys.clear(); self.cancelDrag(); self.exitPanLock(); if (self.touches) self.touches.clear(); self.pinch = null; });
-    document.addEventListener('visibilitychange', function () { if (document.hidden) { self.cancelDrag(); self.resetTouches(); } });
+    const interrupt = function () { self.keys.clear(); self.keyMods = {}; self.cancelDrag(); self.exitPanLock(); self.cancelGesture(); };
+    for (const name of ['blur', 'pagehide', 'orientationchange']) window.addEventListener(name, interrupt);
+    document.addEventListener('visibilitychange', function () { if (document.hidden) interrupt(); });
   };
   // 双指操作期间只跟踪地图上的触点。替换任一触点时，以新触点的位置重新计算起始距离。
   const touchPair = function (points) {
     const [a, b] = points.entries(), p = a[1], q = b[1];
-    return { a: a[0], b: b[0], d: Math.hypot(p.x - q.x, p.y - q.y) || 1, x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
+    return { a: a[0], b: b[0], angle: Math.atan2(q.y - p.y, q.x - p.x), d: Math.hypot(p.x - q.x, p.y - q.y) || 1, x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
   };
   Tools.prototype.resetTouches = function () { this.touches.clear(); this.pinch = null; this.multiTouch = false; };
+  // 仅回滚被打断的那一次拖动。普通 cancelDrag 在切换延长工具或开始双指缩放时需要保留触点。
+  Tools.prototype.cancelGesture = function () {
+    this.resetTouches();
+    this.cancelDrag();
+    this.hover = this.cursor = this.snapPt = this.hint = this.portalHover = null;
+    this.ui.setTooltip?.(null);
+  };
   Tools.prototype.touchDown = function (e) {
     if (e.pointerType !== 'touch') return false;
-    if (!this.game() || this.ui.blocking()) return true;
+    if (!this.game() || this.ui.blocking(true)) return true;
     const points = this.touches || (this.touches = new Map());
     points.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (points.size < 2) return false;
     this.capturePointer(e.pointerId);
     if (points.size === 2) {
       this.cancelDrag();
-      this.ui.setTooltip(null);
+      this.ui.setTooltip?.(null);
       this.multiTouch = true;
       this.pinch = touchPair(points);
       if (CM.Follow && CM.Follow.active()) CM.Follow.stop();
@@ -171,13 +212,26 @@
   Tools.prototype.touchMove = function (e) {
     const points = this.touches;
     if (e.pointerType !== 'touch') return false;
-    if (!points.has(e.pointerId)) return true;
+    const prev = points.get(e.pointerId);
+    if (!prev) return true;
+    if (this.ui.blocking(true)) { this.cancelGesture(); return true; }
+    // 捏合后只剩一指时可以继续平移，但直到全部抬手都不响应建站、点选或拖动手柄。
+    if (this.multiTouch && points.size === 1) {
+      const dx = e.clientX - prev.x, dy = e.clientY - prev.y;
+      if (!prev.pan && Math.hypot(dx, dy) <= 10) return true;
+      points.set(e.pointerId, { x: e.clientX, y: e.clientY, pan: true });
+      this.R.panBy(dx, dy, e.clientX, e.clientY);
+      return true;
+    }
     points.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const p = this.pinch;
-    if (p && !this.ui.blocking() && (e.pointerId === p.a || e.pointerId === p.b)) {
+    if (p && (e.pointerId === p.a || e.pointerId === p.b)) {
       const next = touchPair(points);
-      this.R.panBy(next.x - p.x, next.y - p.y);
+      this.R.panBy(next.x - p.x, next.y - p.y, next.x, next.y);
       this.R.zoomAt(next.x, next.y, next.d / p.d);
+      const delta = next.angle - p.angle;
+      const turn = Math.atan2(Math.sin(delta), Math.cos(delta));
+      if (this.R.is3D() && Math.abs(turn) < 0.5 && next.d > 24) this.R.orbitBy(turn, 0);
       this.pinch = next;
     }
     return this.multiTouch;
@@ -201,27 +255,44 @@
   };
   Tools.prototype.pointInput = function (e) {
     if (this.tool !== 'line') return '';
-    if (e.shiftKey || e.altKey) return 'virtual';
-    if (e.ctrlKey || e.metaKey) return 'bend';
+    if (e.ctrlKey || e.metaKey || e.altKey) return 'virtual';
+    if (e.shiftKey) return 'bend';
     return this.pointMode;
   };
+  // 抓住地图手柄后固定当前视野，避免镜头还在向定位目标移动。
+  Tools.prototype.stopCameraMotion = function () {
+    const cam = this.R.cam;
+    cam.fly = null; cam.anchor = null; cam.tz = cam.zoom;
+    cam.tyaw = cam.yaw; cam.tpitch = cam.pitch;
+  };
+  function movedEnough(p, e) {
+    return Math.hypot(e.clientX - p.sx, e.clientY - p.sy) > (e.pointerType === 'touch' ? 10 : 4);
+  }
   Tools.prototype.onDown = function (e) {
-    const g = this.game(); if (!g || this.ui.blocking()) return;
+    const g = this.game(); if (!g || this.ui.blocking(true)) return;
     this.resetPan();
     if (this.tool === 'pan' && this.panLocked()) { this.setTool('select'); return; }
     if (this.ptr) return;
     if (!this.drag) this.drag = null;
     this.capturePointer(e.pointerId);
-    this.ptr = { id: e.pointerId, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, button: e.button, moved: false, shift: e.shiftKey, alt: e.altKey, t: performance.now() };
+    this.ptr = { id: e.pointerId, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, button: e.button, moved: false, t: performance.now() };
+    this.ptr.settling = !!g.pending;
     if (e.button === 1) { this.ptr.pan = true; e.preventDefault(); return; }
-    if (e.button === 0 && e.shiftKey && this.tool === 'demolish' && !g.jumping) { this.ptr.box = true; return; }   // 拆除工具：Shift + 拖动框选
+    if (this.R.is3D() && (e.button === 2 || (e.button === 0 && e.altKey))) { this.ptr.orbit = true; return; }
+    if (g.pending) return;
+    if (e.button === 0 && e.shiftKey && this.tool === 'demolish' && !g.jumping && !g.pending) { this.ptr.box = true; return; }   // 拆除工具：Shift + 拖动框选
     // 延长手柄：进入绘线，拖到目标位置松开即连线（只点击则从该端点开始逐站绘制）
     const point = this.pointInput(e);
-    const ext = e.button === 0 && this.tool === 'line' && !point && !this.pickingProperty() ? this.pickExtend(e.clientX, e.clientY) : null;
-    if (ext) { this.ptr.extend = ext; return; }
-    if (e.button === 0 && (this.tool === 'edit' || this.tool === 'line') && !g.jumping && !e.shiftKey && !point) {
-      const h = this.pickHandle(e.clientX, e.clientY);
-      if (h && (this.tool === 'edit' || h.kind === 'bend' || h.kind === 'mid')) { this.drag = h; this.drag.changed = false; g.beginLive(); this.ptr.handle = true; }
+    const touch = e.pointerType === 'touch';
+    const ext = e.button === 0 && !point && !this.pickingProperty() ? this.pickExtend(e.clientX, e.clientY, touch) : null;
+    if (ext) { this.stopCameraMotion(); this.ptr.extend = ext; return; }
+    if (e.button === 0 && (this.tool === 'edit' || this.tool === 'line') && !g.jumping && !point) {
+      const h = this.pickHandle(e.clientX, e.clientY, touch);
+      if (h && (!e.shiftKey || h.kind === 'plat') && (this.tool === 'edit' || h.kind === 'bend' || h.kind === 'mid')) {
+        this.stopCameraMotion();
+        if (h.kind === 'ppos' || h.kind === 'plen') { h.startX = e.clientX; h.startY = e.clientY; }
+        this.drag = h; this.drag.changed = false; g.beginLive(); this.ptr.handle = true;
+      }
     }
     // Only drawing mode can grab a route for new construction; ordinary viewing pans.
     if (!this.pickingProperty() && !this.drag && e.button === 0 && !e.shiftKey && !e.altKey && !g.jumping && !g.pending && this.tool === 'line' && this.startRouteDrag) this.startRouteDrag(e);
@@ -231,14 +302,14 @@
         !this.R.pickStation(sx, sy) && !this.R.pickSegment(sx, sy) && !this.portalPick(sx, sy)) {
       const hold = p.plat = { start: performance.now() };
       hold.timer = setTimeout(() => {
-        if (this.ptr !== p || p.moved || this.ui.blocking()) return;
-        this.ui.setTooltip({ title: '拖出站台', lines: ['朝站台走向拖动，长度按列车节数取 4 / 6 / 8 节'] }, sx, sy);
+        if (this.ptr !== p || p.moved || p.settling || this.ui.blocking()) return;
+        this.ui.setTooltip({ title: '拖出站台', lines: [platformSizeHint(platformSizes(this.tool === 'line' ? this.drawSysLine() : null))] }, sx, sy);
       }, PLAT_HOLD);
     }
   };
   Tools.prototype.onMove = function (e) {
     const g = this.game(); if (!g || (this.ptr && this.ptr.id !== e.pointerId)) return;
-    if (this.ui.blocking()) { if (this.ptr) this.cancelDrag(); return; }
+    if (this.ui.blocking(true)) { if (this.ptr) this.cancelDrag(); return; }
     const R = this.R;
     this.mouse = { x: e.clientX, y: e.clientY };
     if (this.tool === 'pan') {
@@ -253,14 +324,19 @@
       }
       this.resetPan();
     }
+    if (this.ptr && g.pending) {
+      if (this.drag || this.platDrag || this.ptr.extend || this.ptr.box) { this.cancelDrag(); return; }
+      this.ptr.settling = true;
+      if (this.ptr.plat) { clearTimeout(this.ptr.plat.timer); this.ptr.plat = null; }
+    }
     if (this.ptr) {
       const dx = e.clientX - this.ptr.x, dy = e.clientY - this.ptr.y;
-      if (!this.ptr.moved && Math.hypot(e.clientX - this.ptr.sx, e.clientY - this.ptr.sy) > (e.pointerType === 'touch' ? 10 : 4)) this.ptr.moved = true;
+      if (!this.ptr.moved && movedEnough(this.ptr, e)) this.ptr.moved = true;
       if (this.ptr.moved && this.ptr.plat) {
         const hold = this.ptr.plat;
         clearTimeout(hold.timer);
         this.ptr.plat = null;
-        this.ui.setTooltip(null);
+        this.ui.setTooltip?.(null);
         if (performance.now() - hold.start >= PLAT_HOLD) this.platStart(this.ptr.sx, this.ptr.sy);
       }
       if (this.platDrag) { this.platDragTo(e.clientX, e.clientY, e.altKey); return; }
@@ -272,18 +348,41 @@
         this.ptr = p;   // 切到绘线工具时会清理前一个工具的指针状态。
       }
       else if (this.ptr.extend) { /* 拖动延长手柄时只更新绘线预览。 */ }
-      else if (this.ptr.moved || this.ptr.pan) { if (CM.Follow && CM.Follow.active()) CM.Follow.stop(); R.panBy(dx, dy); this.ptr.pan = true; }
+      else if (this.ptr.orbit) { if (this.ptr.moved) R.orbitBy(-dx * 0.0065, dy * 0.28); }
+      else if (this.ptr.moved || this.ptr.pan) { if (CM.Follow && CM.Follow.active()) CM.Follow.stop(); R.panBy(dx, dy, e.clientX, e.clientY); this.ptr.pan = true; }
       this.ptr.x = e.clientX; this.ptr.y = e.clientY;
+      if (this.ptr.orbit && this.ptr.moved) { this.cursor = null; this.hover = null; this.ui.setTooltip(null); return; }
+    }
+    if (g.pending || this.ptr?.settling || (this.ptr?.pan && e.pointerType === 'touch')) {
+      this.hover = this.cursor = null; this.ui.setTooltip(null); return;
     }
     if (e.target !== R.cv && !this.ptr) { this.cursorOut = true; this.hover = null; this.ui.setTooltip(null); return; }
     const point = this.pointInput(e);
-    this.updateHover(e.clientX, e.clientY, e.shiftKey || e.altKey || point === 'virtual', point === 'bend');
+    this.updateHover(e.clientX, e.clientY, this.tool === 'line' ? point === 'virtual' : e.shiftKey || e.altKey, point === 'bend');
     if (e.pointerType === 'touch') this.ui.setTooltip(null);   // 触屏没有悬停：拖动地图时不显示提示
   };
   Tools.prototype.onUp = function (e) {
     const g = this.game(), p = this.ptr;
     if (!p || p.id !== e.pointerId) return;
-    if (!g || this.ui.blocking()) { this.cancelDrag(); return; }
+    if (!g || this.ui.blocking(true)) { this.cancelDrag(); return; }
+    // 月结中的手势只移动镜头或查看车站。即使松手时已经结算完毕，也不能提交操作。
+    if (p && g && (g.pending || g.jumping || p.settling)) {
+      this.cancelDrag(); this.ui.setTooltip(null);
+      if (!this.ui.blocking(true) && this.tool === 'select' && p.button === 0 && !p.moved && !p.extend && !p.handle && Math.hypot(e.clientX-p.sx,e.clientY-p.sy)<6) {
+        const id = this.R.pickStation(e.clientX,e.clientY);
+        if (id && this.net().stations[id]) this.ui.select({kind:'station', id});
+      }
+      return;
+    }
+    // 触屏可能合并最后几次移动，只在 pointerup 给出最终落点。
+    if (this.drag && !p.moved && movedEnough(p, e)) p.moved = true;
+    // 捕获指针后，拖到工具栏上松手仍会收到地图的 pointerup。放弃本次拖动，避免在按钮下落站或改线。
+    if (e.pointerType === 'touch' && p.moved && (this.platDrag || this.drag || p.extending) &&
+        document.elementFromPoint(e.clientX, e.clientY) !== this.R.cv) {
+      this.cancelDrag();
+      this.hover = null; this.cursor = null;
+      return;
+    }
     if (p.plat) { clearTimeout(p.plat.timer); this.ui.setTooltip(null); }
     this.ptr = null;
     if (this.platDrag) { this.platDragTo(e.clientX, e.clientY, e.altKey); this.platFinish(); return; }
@@ -292,6 +391,7 @@
       this.drag = null;   // 普通单击仍选中线路
     }
     if (this.drag) {
+      if (p.moved && (p.x !== e.clientX || p.y !== e.clientY)) this.dragTo(e.clientX, e.clientY, e.shiftKey);
       const drag = this.drag, ch = drag.changed && p.moved;
       this.drag = null; this.snapPt = null; g.endLive(ch);
       if (ch) { sfx('place'); if (drag.kind === 'station') this.offerMerge(drag.id); }
@@ -310,15 +410,18 @@
     if (p.button === 0 && !p.moved && this.tool === 'select' && !this.pickingProperty() && CM.Follow && !this.R.pickStation(e.clientX, e.clientY)) { const tr = CM.Follow.pick(e.clientX, e.clientY); if (tr) { CM.Follow.start(tr); return; } }
     if (p.button === 0 && !p.moved) {
       const point = this.pointInput(e);
-      this.onClick(e.clientX, e.clientY, e.shiftKey || e.altKey || point === 'virtual', e.ctrlKey || e.metaKey || e.shiftKey, point === 'bend');
+      this.onClick(e.clientX, e.clientY, this.tool === 'line' ? point === 'virtual' : e.shiftKey || e.altKey, e.ctrlKey || e.metaKey || e.shiftKey, point === 'bend', e.pointerType === 'touch');
     }
   };
 
   // ---------------- 拖动建站（v3.9 玩家建议） ----------------
   // 建站、绘线工具里在空地按住片刻（PLAT_HOLD）再拖动：从按下处朝拖动方向拉出站台，长度按列车节数取 4 / 6 / 8 节。
   // 不同线路只在同一座车站（同一个点）换乘：拖出的站台落在已有车站最小站距（100 m）内时就接到这座车站，按拖出的走向定本线在这里的站台方向；
-  // 与已有线路相差 15° 以内取平行（同台换乘）、75°–105° 取垂直（十字换乘），按住 Alt 不对齐。不等就拖仍是平移地图
+  // 与已有线路相差 15° 以内取平行、75°–105° 取垂直（十字换乘），按住 Alt 不对齐。不等就拖仍是平移地图
   const PLAT_HOLD = 220;
+  function platformSizes(line) { return M.sysOf(line)?.carsBySize || CFG.metro.carsBySize; }
+  function platformLength(cars, want) { return want < (cars.S + cars.M) / 2 ? 'S' : want < (cars.M + cars.L) / 2 ? 'M' : 'L'; }
+  function platformSizeHint(cars) { return '沿站台方向拖动改长度（' + Array.from(new Set([cars.S, cars.M, cars.L])).join(' / ') + ' 节）'; }
   Tools.prototype.platNear = function (x, y) {
     const net = this.net(); let best = null, bd = CFG.metro.minSpacingM / CFG.CELL_M;
     for (const id in net.stations) { const s = net.stations[id]; if (M.isVirt(s)) continue; const d = U.dist(s.x, s.y, x, y); if (d < bd) { bd = d; best = id; } }
@@ -346,17 +449,38 @@
     this.platDrag = { x0: w.x, y0: w.y, c: null };
     this.hover = null;
   };
+  function platformDirs(net, station) {
+    const dirs = [];
+    for (const lid of M.stationLines(net, station.id)) {
+      const angle = M.platformDir(net, station.id, lid);
+      if (angle != null) dirs.push([lid, angle]);
+    }
+    return dirs;
+  }
+  // 点选接线和拖出站台共用换乘预估。与运营计算一样，跨制式不能同台，站台错开需额外步行。
+  function transferPreview(lines, net, station, lid, line, type, angle, dirs) {
+    const v = [Math.cos(angle), Math.sin(angle)];
+    let parallel = false;
+    for (const [other, a] of dirs) {
+      const L = net.lines[other];
+      if (!L || other === lid) continue;
+      const k = M.xferKindOf(type, v, M.platType(station, other), [Math.cos(a), Math.sin(a)], M.sysId(line) === M.sysId(L));
+      const transfer = M.xferSep(k, M.platSepM(station, lid, other));
+      lines.push('与 ' + L.name + '：' + transfer.label + '，约 ' + U.fmtNum(transfer.min, 1) + ' 分钟');
+      if (transfer.kind === 'same' && M.canAlignPlatforms(angle - a, M.platSepM(station, lid, other))) parallel = true;
+    }
+    if (parallel && !station.xp && !station.portal) lines.push(CM.I18n?.get?.()==='en'?'After connecting, choose Shared in Design station.':'接线后可在「设计车站」中设置双岛同台换乘。');
+  }
   Tools.prototype.platDragTo = function (sx, sy, free) {
     const d = this.platDrag, net = this.net(), g = this.game(), cell = CFG.CELL_M, deg = Math.PI / 180;
     const w = this.world(sx, sy, this.buildH()), vx = w.x - d.x0, vy = w.y - d.y0, L = Math.hypot(vx, vy);
     let a = L > 1e-6 ? Math.atan2(vy, vx) : (d.a || 0);
-    const Ls = this.tool === 'line' ? this.drawSysLine() : null, SY = M.sysOf(Ls), CB = (SY && SY.carsBySize) || CFG.metro.carsBySize;
-    const want = L * cell / 20, pl = want < (CB.S + CB.M) / 2 ? 'S' : want < (CB.M + CB.L) / 2 ? 'M' : 'L', cars = CB[pl] || CFG.metro.carsBySize[pl], half = cars * 10 / cell;
+    const Ls = this.tool === 'line' ? this.drawSysLine() : null, CB = platformSizes(Ls);
+    const pl = platformLength(CB, L * cell / 20), cars = CB[pl], half = cars * 10 / cell;
     let cx = d.x0 + Math.cos(a) * half, cy = d.y0 + Math.sin(a) * half;
-    const snapSt = this.platNear(cx, cy), S = snapSt && net.stations[snapSt], dirs = [];
+    const snapSt = this.platNear(cx, cy), S = snapSt && net.stations[snapSt], dirs = S ? platformDirs(net, S) : [];
     if (S) {
       // 接到这座车站：站台以车站为中心；走向与已有线路对齐成同台或十字
-      for (const l of M.stationLines(net, snapSt)) { const v = M.platformDir(net, snapSt, l); if (v != null) dirs.push([l, v]); }
       if (!free) for (const e of dirs) {
         let diff = ((a - e[1]) % Math.PI + Math.PI) % Math.PI; if (diff > Math.PI / 2) diff -= Math.PI;
         if (Math.abs(diff) < 15 * deg) { a -= diff; break; }
@@ -364,18 +488,18 @@
       }
       cx = S.x; cy = S.y;
     }
-    const chk = S ? { ok: true } : M.checkSite(g.city, cx, cy, this.buildType, this.siteOpt());
+    const cross = !S && this.tool === 'line' && this.intercityPlan({ x: cx, y: cy });
+    const chk = cross ? { ok: !cross.error, msg: cross.error } : S ? { ok: true } : M.checkSite(g.city, cx, cy, this.buildType, this.siteOpt());
     Object.assign(d, { c: { x: cx, y: cy }, a: a, pl: pl, cars: cars, half: half, snapSt: snapSt || null, ok: chk.ok });
+    if (cross) {
+      this.hint = { title: '建设跨城连接', lines: [cross.error || '松开后确认市界接驳位置'], bad: !chk.ok };
+      this.ui.setTooltip(this.hint, sx, sy); return;
+    }
     const lines = [], head = Math.round(((a / deg) % 180 + 180) % 180);
     if (S && this.tool !== 'line') lines.push('这里已有车站（车站最小间距 ' + CFG.metro.minSpacingM + ' m），松开选中这座车站');
     else if (S) {
       lines.push('本线站台走向 ' + head + '°');
-      const u = [Math.cos(a), Math.sin(a)], t0 = this.buildType;
-      for (const e of dirs) {
-        const L0 = net.lines[e[0]]; if (!L0) continue;
-        const k = M.xferKindOf(t0, u, M.platType(S, e[0]), [Math.cos(e[1]), Math.sin(e[1])], M.systemKey(Ls) === M.systemKey(L0));
-        lines.push('与 ' + L0.name + '：' + k.label + '，约 ' + U.fmtNum(k.min, 1) + ' 分钟');
-      }
+      transferPreview(lines, net, S, this.lineChoice, Ls, this.buildType, a, dirs);
       lines.push(free ? '松开 Alt 自动对齐' : '按住 Alt 不对齐');
     } else {
       lines.push(cars + ' 节站台 · 约 ' + cars * 20 + ' m · 走向 ' + head + '°');
@@ -384,6 +508,12 @@
     }
     this.hint = { title: S ? (this.tool === 'line' ? '接到「' + S.name + '」' : '「' + S.name + '」') : '新车站的站台', lines: lines, bad: !chk.ok };
     this.ui.setTooltip(this.hint, sx, sy);
+  };
+  // 手机连续建站时只高亮新站。再次点站仍可查看详情，教程保留原本的引导流程。
+  Tools.prototype.selectNewStation = function (id) {
+    const ui = this.ui, compact = ui.compact() && !this.game().tutorial;
+    if (compact && ui.topIs(['station', 'line', 'road', 'zone', 'facility'])) ui.closePanel(true);
+    ui.select({ kind: 'station', id: id }, compact);
   };
   Tools.prototype.platFinish = function () {
     const d = this.platDrag; this.platDrag = null; this.ui.setTooltip(null);
@@ -397,8 +527,10 @@
       if (wasDrawing) this.platDir = null;
       return;
     }
-    const chk = this.siteCheck(w);
-    if (!chk.ok) { ui.toast('不能在此建站：' + chk.msg, 'bad'); return; }
+    if (this.tool !== 'line') {
+      const chk = this.siteCheck(w);
+      if (!chk.ok) { ui.toast('不能在此建站：' + chk.msg, 'bad'); return; }
+    }
     this.platOpts = { pl: d.pl, ax: d.a };
     try {
       if (this.tool === 'line') this.lineClick(w, null, null, false, false);
@@ -407,7 +539,7 @@
         const result = g.edit((net) => { id = M.addStation(net, w.x, w.y, this.stationOpts(w), g.city); });
         if (result.error) { ui.toast(result.error, 'bad'); return; }
         sfx(this.sysSfx('place')); this.R.addFx('ripple', w.x, w.y, { type: this.buildType });
-        ui.select({ kind: 'station', id: id });
+        this.selectNewStation(id);
       }
     } finally { this.platOpts = null; }
   };
@@ -415,7 +547,8 @@
     const d = this.platDrag; if (!d || !d.c) return;
     const S = d.snapSt && net.stations[d.snapSt];
     if (S && this.tool !== 'line') return;
-    const hb = S ? R.trackH(S.type) : R.trackH(this.buildType), ux = Math.cos(d.a), uy = Math.sin(d.a), half = S ? M.platHalf(net, S.id) : d.half;
+    const hb = R.trackH(this.buildType), ux = Math.cos(d.a), uy = Math.sin(d.a);
+    const half = S ? platformSizes(this.drawSysLine())[M.platLen(S)] * 10 / CFG.CELL_M : d.half;
     const p0 = R.P(d.c.x - ux * half, d.c.y - uy * half, hb), p1 = R.P(d.c.x + ux * half, d.c.y + uy * half, hb);
     const col = !d.ok ? '#d63031' : this.tool === 'line' ? (net.lines[this.lineChoice] ? AX.line(net.lines[this.lineChoice]) : this.nextLineColor()) : '#1e88e5', w = Math.max(8, R.lineWidthPx() * 2);
     ctx.save(); ctx.lineCap = 'butt';
@@ -427,10 +560,10 @@
     ctx.restore();
   };
   // ---------------- 悬停与提示 ----------------
-  // h：投影到该高度的水平面（v2.3）；建站与绘线按所选建设方式的高度，2D / 2.5D 下落点都在光标正下方
+  // h：投影到该高度的水平面（v2.3）；建站与绘线按所选建设方式的高度，三维视图下落点都在光标正下方
   Tools.prototype.world = function (sx, sy, h) { return this.R.unproject(sx, sy, h); };
   Tools.prototype.buildH = function () { return this.tool === 'line' || this.tool === 'station' ? this.R.trackH(this.buildType) : 0; };
-  // 经纬网格吸附：建站、绘线（含 Shift 虚拟节点）与修改工具拖动时，新落点取最近的网格交叉点；点击已有车站、在轨道上插站不吸附
+  // 经纬网格吸附：建站、绘线（含 Ctrl 虚拟节点）与修改工具拖动时，新落点取最近的网格交叉点；点击已有车站、在轨道上插站不吸附
   Tools.prototype.snapAt = function (w) {
     if (!CM.Grid || (this.tool !== 'station' && this.tool !== 'line' && this.tool !== 'edit')) return null;
     return CM.Grid.snap(this.R, w.x, w.y);
@@ -502,7 +635,7 @@
     const g = this.game(), R = this.R;
     if (this.tool === 'pan') {
       this.cursor = this.hover = this.hint = this.snapPt = this.portalHover = null; this.cursorOut = true;
-      this.ui.setTooltip(null); R.cv.style.cursor = 'var(--cur-grab)'; return;
+      this.ui.setTooltip?.(null); R.cv.style.cursor = 'var(--cur-grab)'; return;
     }
     if (this.drag && this.drag.kind === 'reroute' && this.ptr && this.ptr.moved) return;
     let w = this.world(sx, sy, this.buildH());
@@ -542,7 +675,20 @@
     if (ph && ph.kind === 'plat') {
       const L = this.net().lines[ph.line];
       this.hover = null;
-      this.hint = { title: '旋转' + (L ? ' ' + L.name + ' ' : '') + '站台方向', lines: ['拖动旋转（按 5° 吸附，按住 Shift 自由旋转）', ph.set ? '双击恢复自动方向' : '当前为自动方向：随相邻轨道取顺直方向', '确认建设前都可以调整，进入草案'] };
+      this.hint = { title: '旋转' + (L ? ' ' + L.name + ' ' : '') + '站台方向', lines: ['拖动旋转（按 5° 吸附，按住 Shift 自由旋转）', ph.line == null ? (ph.set ? '还没接线：第一条接入的线路沿这个方向进站' : '还没接线：站台先沿最近的道路摆，拖动后第一条接入的线路沿新方向进站') : ph.set ? '双击恢复自动方向' : '当前为自动方向：随相邻轨道取顺直方向', '确认建设前都可以调整，进入草案'] };
+      this.ui.setTooltip(this.hint, sx, sy); R.cv.style.cursor = 'var(--cur-grab)';
+      return;
+    }
+    if (ph && ph.kind === 'ppos') {
+      const L = this.net().lines[ph.line];
+      this.hover = null;
+      this.hint = { title: '移动' + (L ? ' ' + L.name + ' ' : '') + '站台位置', lines: [ph.set ? '站台离车站约 ' + ph.sepM + ' m，换乘多走这段距离' : '本线站台在车站点上', '拖动把本线站台挪到顺路的地方（离车站最远 ' + (CFG.metro.platOffsetMaxM || 300) + ' m），双击回到车站点', '现实中同一座换乘站的各线站台可以相隔很远'] };
+      this.ui.setTooltip(this.hint, sx, sy); R.cv.style.cursor = 'var(--cur-grab)';
+      return;
+    }
+    if (ph && ph.kind === 'plen') {
+      this.hover = null;
+      this.hint = { title: '站台长度：' + ph.cars + ' 节', lines: [platformSizeHint(ph.sizes), '加长按站台部分的差价计费，缩短不退款'] };
       this.ui.setTooltip(this.hint, sx, sy); R.cv.style.cursor = 'var(--cur-grab)';
       return;
     }
@@ -573,9 +719,9 @@
           lines: [system ? system.name + ' · ' + CFG.metro.typeName[sg.type] + '轨道 · ' + M.lineKmh(ln) + ' km/h' : CFG.metro.typeName[sg.type] + '轨道'] };
         if (this.tool === 'demolish') this.demolishTip(tip, { kind: 'seg', id: seg });
         if (this.tool === 'edit') tip.lines.push('点击选中后可拖动控制点调整线形');
-      } else if (this.tool === 'select' && R.tEase < 0.5) {
-        const L = R.pickLink(w.x, w.y, 0.22);
-        if (L && L.name) {
+      } else if (this.tool === 'select') {
+        const L = R.pickRoad(sx, sy, w);
+        if (L && L.cls >= 2 && (L.name || L.cls >= 3)) {
           const W = g.model.weights(g.clock.minute);
           const r0 = g.model.arcVolAt(2 * L.id, W) / g.model.cap(2 * L.id), r1 = g.model.arcVolAt(2 * L.id + 1, W) / g.model.cap(2 * L.id);
           tip = { title: g.city.roadNames[L.name] || ['', '支路', '次干道', '主干道', '快速路'][L.cls] || '道路', lines: ['当前饱和度（流量/通行能力）：' + U.fmtPct(Math.max(r0, r1), 0), '点击查看道路详情'] };
@@ -590,7 +736,7 @@
       if (st && net.stations[st]) { this.cursor.x = net.stations[st].x; this.cursor.y = net.stations[st].y; }   // 靠近车站时吸附
       tip = this.measureTip();
     }
-    if (this.tool === 'select' && !st) { const pin = R.pickTaskPin(sx, sy); if (pin) tip = { title: pin.title, lines: [pin.name, '点击查看任务'].filter(Boolean) }; }
+    if (this.tool === 'select' && !st) { const pin = R.pickTaskPin(sx, sy); if (pin) tip = { title: pin.title, lines: [pin.name, '点击查看城市发展'].filter(Boolean) }; }
     if (!tip && !st && !seg && this.tool === 'select') tip = CM.CityLink.hoverTip(g, w.x, w.y) || this.lockTip(w);
     this.hint = tip;
     this.ui.setTooltip(tip, sx, sy);
@@ -613,14 +759,19 @@
   Tools.prototype.clearMeasure = function () { this.meas = { pts: [], done: false }; this.ui.renderToolOpts(); };
   Tools.prototype.measureInfo = function (pts) {
     const g = this.game(), city = g.city, y = g.clock.y, kmh = this.newLineSpeed || 80;
-    let len = 0, water = 0;
+    const byCity = CM.Juris?.on();
+    let len = 0, water = 0, weightedLen = 0;
     for (let i = 1; i < pts.length; i++) {
       const a = pts[i - 1], b = pts[i], d = U.dist(a[0], a[1], b[0], b[1]), n = Math.max(1, Math.ceil(d / 0.5));
       len += d;
-      for (let k = 0; k < n; k++) { const t = (k + 0.5) / n; if (city.waterDistAt(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t) < 0) water += d / n; }
+      for (let k = 0; k < n; k++) {
+        const t = (k + 0.5) / n, x = a[0] + (b[0] - a[0]) * t, py = a[1] + (b[1] - a[1]) * t;
+        if (city.waterDistAt(x, py) < 0) water += d / n;
+        if (byCity) weightedLen += CM.Juris.costAt(city, x, py, y) * d / n;
+      }
     }
     const lenM = len * CFG.CELL_M, waterM = water * CFG.CELL_M, stations = lenM >= CFG.metro.minSpacingM ? Math.max(2, Math.round(lenM / 1000) + 1) : 0;
-    const cost = stations ? M.trackCost({ lenM: lenM, waterM: waterM, hillM: 0, protM: 0 }, this.buildType, y) + stations * M.stationCost(this.buildType, this.stationSize, y) : 0;
+    const cost = stations ? (M.trackCost({ lenM: lenM, waterM: waterM, hillM: 0, protM: 0 }, this.buildType, y) + stations * M.stationCost(this.buildType, this.stationSize, y)) * (byCity && len > 0 ? weightedLen / len : 1) : 0;
     return { lenM: lenM, waterM: waterM, stations: stations, cost: cost, kmh: kmh, walk: lenM / CFG.walk.mPerMin, ride: lenM / 1000 / kmh * 60 * 1.1 + Math.max(0, stations - 2) * (CFG.metro.dwell || 30) / 60 };
   };
   Tools.prototype.measureTip = function () {
@@ -710,8 +861,8 @@
     }
     return out;
   };
-  Tools.prototype.pickExtend = function (sx, sy) {
-    let best = null, bd = 13;
+  Tools.prototype.pickExtend = function (sx, sy, touch) {
+    let best = null, bd = touch ? 18 : 13;
     for (const hd of this.extendHandles()) { const d = Math.hypot(hd.sx - sx, hd.sy - sy); if (d < bd) { bd = d; best = hd; } }
     return best;
   };
@@ -785,20 +936,28 @@
     const q = R.P(x, y, h), w = tag(ctx, q.x, q.y + 22, name, bad ? 'rgba(214,48,49,0.92)' : 'rgba(31,42,58,0.88)');
     this.tagRect = { x0: q.x - w / 2 - 4, y0: q.y + 7, x1: q.x + w / 2 + 4, y1: q.y + 37 };   // 悬停提示避开这块（UI.placeTip）
   };
+  Tools.prototype.intercityPlan = function (w, st, seg, mod, bend) {
+    if (!CM.DATA.cityLink?.frontier || st || seg || mod || bend || w.intercity || w.portal) return null;
+    const net = this.net();
+    return CM.CityLink.plan(this.game(), net, net.stations[this.chain], this.bends, w, this.buildType, this.siteOpt(), Math.max(0.18, Math.min(1.2, 12 / (this.R.z || 12))));
+  };
   Tools.prototype.linePreviewTip = function (w, st, seg, mod, bend) {
+    const cross = this.intercityPlan(w, st, seg, mod, bend);
+    if (cross) return { title: '建设跨城连接', lines: [cross.error || ('点击在市界接驳' + CM.DATA.cityLink.name + (cross.linked ? '，已对准邻城接驳点' : ''))] };
     if (bend) return this.chain ? { title: '添加转弯点', lines: ['点击放置转弯点，再连接下一站或虚拟节点'] } : { title: '请先选择或放置起点车站，再添加转弯点', lines: [] };
     const g = this.game(), net = this.net();
     if (!this.chain) {
+      if (mod && !st) return { title: seg ? '在轨道上插入虚拟节点' : '先选起点车站，再按住 Ctrl 点击放置虚拟节点', lines: [] };
       if (st) {
         const ends = this.endLines(st);
         if (ends.length >= 2) return { title: '「' + net.stations[st].name + '」是 ' + ends.length + ' 条线路的端点', lines: [ends.map(function (l) { return net.lines[l].name; }).join('、'), '点击后选择要延长的线路（也可以改为新线路）'] };
         const lid = this.lineForStart(st);
-        return { title: (lid === 'new' ? '从「' + net.stations[st].name + '」开始新线路' : '延长 ' + net.lines[lid].name), lines: [lid === 'new' ? (M.stationLines(net, st).length ? '与已有线路在此换乘' : '依次点击车站或空地连线') : '从端点「' + net.stations[st].name + '」继续绘制', 'Ctrl+点击添加转弯点 · Shift+点击放置虚拟节点 · 右键结束'] };
+        return { title: (lid === 'new' ? '从「' + net.stations[st].name + '」开始新线路' : '延长 ' + net.lines[lid].name), lines: [lid === 'new' ? (M.stationLines(net, st).length ? '与已有线路在此换乘' : '依次点击车站或空地连线') : '从端点「' + net.stations[st].name + '」继续绘制', 'Shift+点击添加转弯点 · Ctrl+点击放置虚拟节点 · 右键结束'] };
       }
       if (seg) return { title: '在轨道上新建换乘站并开始新线路', lines: [] };
       const chk = M.checkSite(g.city, w.x, w.y, this.buildType, this.siteOpt());
       if (!chk.ok) return { title: '不能在此建站', lines: [chk.msg], bad: true };
-      const c0 = g.city.cellAt(w.x, w.y), first = ['点击线路端点车站则延长该线路'];
+      const c0 = g.city.cellAt(w.x, w.y), first = ['点击线路端点车站则延长该线路', '按住片刻再拖动：拖出站台走向和长度'];
       if (c0 >= 0 && g.city.regions[g.city.region[c0]].scenic) first.push(this.envNote(0, M.envStationFee(this.buildType, this.stationSize, g.clock.y)));
       { const hf = M.heritageStationFee(g.city, w.x, w.y, this.buildType, this.stationSize, g.clock.y); if (hf > 0) first.push((g.city.heritage[g.city.cellAt(w.x, w.y)] === 2 ? '古建保护范围：车站加收保护费约 ' : '历史城区：车站加收保护费约 ') + U.fmtMoney(hf)); }
       return { title: '点击放置第一座车站（新线路）', lines: first };
@@ -811,18 +970,23 @@
     const geo = pv.geo;
     const Ls = this.drawSysLine(), SYs = M.sysOf(Ls);   // 双制式（v3.6）：预览造价按所画线路的制式折算
     let cost = pv.host ? 0 : M.trackCost(geo, this.buildType, g.clock.y, M.sysTrackK(Ls, this.buildType));
-    if (newSt && !mod && !seg) cost += M.stationCost(this.buildType, this.stationSize, g.clock.y) * M.sysStationTypeK(SYs, this.buildType);   // 车站倍数可按建设方式分别写
+    if (newSt && !mod && !seg) cost += M.stationCost(this.buildType, this.stationSize, g.clock.y) * M.sysStationTypeK(SYs, this.buildType) * (CM.Juris?.costAt(g.city, end[0], end[1], g.clock.y) ?? 1);   // 车站倍数可按建设方式分别写
     // 风景区环境保护费（v2.2）：与施工方案同一算法计入预览造价，并单独列出
     const endC = g.city.cellAt(end[0], end[1]);
     const envT = pv.host ? 0 : M.envTrackFee(geo, this.buildType, g.clock.y);
     const envS = newSt && !mod && !seg && endC >= 0 && g.city.regions[g.city.region[endC]].scenic ? M.envStationFee(this.buildType, this.stationSize, g.clock.y) : 0;
     const herS = newSt && !mod && !seg ? M.heritageStationFee(g.city, end[0], end[1], this.buildType, this.stationSize, g.clock.y) : 0;
     cost += envT + envS + herS;
-    const lines = pv.host ? ['沿用 ' + (net.lines[pv.host.line] ? net.lines[pv.host.line].name : '') + ' 的既有轨道（共线运营），不另收建设费', '需要单独建轨道时，先 Shift+点击放一个虚拟节点']
+    const lines = pv.host ? ['沿用 ' + (net.lines[pv.host.line] ? net.lines[pv.host.line].name : '') + ' 的既有轨道（共线运营），不另收建设费', '需要单独建轨道时，先 Ctrl+点击放一个虚拟节点']
       : ['长度 ' + U.fmtKm(geo.lenM) + (geo.waterM > 1 ? '，' + (this.buildType === 'underground' ? '越江隧道 ' : '跨江桥梁 ') + U.fmtKm(geo.waterM) : '') + ' · 约 ' + U.fmtMoney(cost)];
     let bad = false;
     if (mod && !st) lines.unshift('虚拟节点：不停车、不上下客，只收轨道费；下一段可以换一种建设方式（如穿过保护区的一段改为地下）');
     const ty = pv.host ? pv.host.type : this.buildType;
+    if (st && st !== this.chain && !net.stations[st].v && !pv.host && geo.pts.length > 1) {
+      const s = net.stations[st], p = geo.pts[geo.pts.length - 2], q = geo.pts[geo.pts.length - 1];
+      const angle = s.ax != null && !s.axAuto ? s.ax : Math.atan2(q[1] - p[1], q[0] - p[0]);
+      transferPreview(lines, net, s, this.lineChoice, Ls, ty, angle, platformDirs(net, s));
+    }
     if (geo.hillM > 1 && ty !== 'underground') { lines.push('经过山地风景区：仅可地下穿越'); bad = true; }
     if (!pv.host && (geo.herM > 1 || geo.guardM > 1)) { if (ty !== 'underground') { lines.push((geo.herHit && geo.herHit[3] === 2 ? '经过「' : '经过历史城区「') + (geo.herHit ? geo.herHit[2] : '') + '」：只能走地下'); bad = true; } else lines.push((geo.herHit && geo.herHit[3] === 2 ? '穿过「' : '穿过历史城区「') + (geo.herHit ? geo.herHit[2] : '') + '」' + U.fmtKm((geo.herM || 0) + (geo.guardM || 0)) + '：隧道要避开古建基础，造价已提高'); }
     if (envT + envS > 0) lines.push(this.envNote(envT ? geo.hillM : 0, envT + envS, envS > 0));
@@ -830,10 +994,11 @@
     const toPortal = CM.Fac.isPortalStation(A) || (st && CM.Fac.isPortalStation(net.stations[st]));   // 接驳口区段可穿过尚未开放的区域
     const lockedHit = geo.locked.filter(function (l) { return !toPortal || l.open == null; });
     if (lockedHit.length) { lines.push('经过未开放区域：' + lockedHit[0].name); bad = true; }
-    const minRdraw = this.drawMinRadius(); if (isFinite(geo.minRadiusM) && geo.minRadiusM < minRdraw) { lines.push('弯道过急：半径约 ' + Math.round(geo.minRadiusM) + ' m（最小 ' + minRdraw + ' m），可在中途 Shift+点击放虚拟节点放缓弯道'); bad = true; }
+    const minRdraw = this.drawMinRadius(); if (isFinite(geo.minRadiusM) && geo.minRadiusM < minRdraw) { lines.push('弯道过急：半径约 ' + Math.round(geo.minRadiusM) + ' m（最小 ' + minRdraw + ' m），可在中途 Ctrl+点击放虚拟节点放缓弯道'); bad = true; }
     const turnMax = this.curveMode === 'smooth' ? CFG.metro.maxTurnArcDeg : CFG.metro.maxTurnAtStationDeg;
     if (!M.isVirt(A) && pv.turn > turnMax) { lines.push('在「' + A.name + '」处转向约 ' + Math.round(pv.turn) + '°（最大 ' + turnMax + '°）'); bad = true; }
     if (newSt && !mod && !st && !seg) { const chk = M.checkSite(g.city, w.x, w.y, this.buildType, this.siteOpt()); if (!chk.ok) { lines.push(chk.msg); bad = true; } }
+    if (newSt && !mod && !st && !seg && !bad) lines.push('按住片刻再拖动：拖出站台走向和长度');
     return { title: st ? '连接到「' + net.stations[st].name + '」' : (seg ? (mod ? '连接并在该轨道上插入虚拟节点' : '连接并在该轨道上新建换乘站') : (mod ? '放置虚拟节点并连接' : '新建车站并连接')), lines: lines, bad: bad };
   };
   // 预览：与正式建设相同的线形规则（站台直线段、与既有线路切线连续）
@@ -900,13 +1065,14 @@
   };
 
   // ---------------- 点击 ----------------
-  Tools.prototype.onClick = function (sx, sy, mod, multiKey, bend) {
+  Tools.prototype.onClick = function (sx, sy, mod, multiKey, bend, touch = false) {
+    if (this.game()?.pending || this.game()?.jumping) return;
     const g = this.game(), R = this.R;
     if (this.tool === 'pan') { this.requestPanLock(); return; }
     if (g.jumping) return;
     let w = this.world(sx, sy, this.buildH());
     const ui = this.ui;
-    // 选地时优先使用地面单元格（远景标记对应其真实地块），不被站点、道路或多选截获。
+    if (this._dvPick && CM.DevelopmentUI.pick(ui, g, w)) return;
     if (CM.Property && this.pickingProperty()) {
       if (!CM.Property.pick(ui, w)) {
         const hit = R.pickProperty ? R.pickProperty(sx, sy) : -1;
@@ -916,8 +1082,10 @@
       this.hover = this.hint = null; ui.setTooltip(null);
       return;
     }
-    let st = bend ? null : R.pickStation(sx, sy);
+    const building = this.tool === 'line' || this.tool === 'station';
+    let st = bend ? null : building ? R.pickBuildStation(sx, sy) : R.pickStation(sx, sy);
     let seg = st || bend ? null : R.pickSegment(sx, sy);
+    if (seg && !this.net().segments[seg]) seg = null;
     // 地图外设施的接驳口：吸附到接驳口（已有接驳口车站时连接该站）
     const portal = !mod && !bend ? this.portalPick(sx, sy, st) : null;
     if (portal) {
@@ -940,7 +1108,7 @@
         break;
       }
       case 'select': {
-        if (!st && R.pickTaskPin(sx, sy)) { ui.taskTab = 'active'; ui.openPage('tasks', 'active', { root: true }); break; }
+        if (!st) { const pin = R.pickTaskPin(sx, sy); if (pin) { CM.DevelopmentUI.open(ui, pin.tab || 'ppp', pin.itemId); break; } }
         // 设施图层中优先选中设施圆点；其余情况下道路优先，其次是重要设施的场地（v1.9），再次是片区
         const facLayer = this.ui.layer === 'fac' || this.ui.layer === 'gap';
         const fid0 = !st && !seg && facLayer ? R.pickFacility(sx, sy, w.x, w.y) : null;
@@ -948,10 +1116,15 @@
         else if (seg) ui.select({ kind: 'seg', id: seg });
         else if (fid0) ui.select({ kind: 'facility', id: fid0 });
         else {
-          const L = R.tEase < 0.5 ? R.pickLink(w.x, w.y, 0.22) : null;
+          const L = R.pickRoad(sx, sy, w, touch);
           const fid = L && L.cls >= 2 ? null : R.pickFacility(sx, sy, w.x, w.y);
-          if (L && L.cls >= 2) ui.select({ kind: 'road', id: L.id });
-          else if (fid) ui.select({ kind: 'facility', id: fid });
+          if (L && L.cls >= 2) {
+            ui.select({ kind: 'road', id: L.id });
+            this.hover = this.hint = null;
+            ui.setTooltip(null);
+            return;   // 已打开详情，避免重绘悬停提示遮住面板
+          }
+          if (fid) ui.select({ kind: 'facility', id: fid });
           else {
             const c = g.city.cellAt(w.x, w.y);
             if (CM.CityLink.at(g, w.x, w.y)) CM.CityLink.offer(ui);
@@ -966,7 +1139,7 @@
         if (st) { ui.select({ kind: 'station', id: st }); break; }
         if (seg) {
           const r = g.edit((net) => M.splitSegment(net, seg, w.x, w.y, this.stationOpts(w), g.city));
-          if (r.station) ui.select({ kind: 'station', id: r.station });
+          if (r.station) this.selectNewStation(r.station);
           break;
         }
         const chk = this.siteCheck(w);
@@ -975,13 +1148,14 @@
         g.edit((net) => { id = M.addStation(net, w.x, w.y, this.stationOpts(w), g.city); });
         sfx('place');
         this.R.addFx('ripple', w.x, w.y, { type: this.buildType });
-        ui.select({ kind: 'station', id: id });
+        this.selectNewStation(id);
         break;
       }
       case 'line': this.lineClick(w, st, seg, mod, bend); break;
       case 'edit': {
-        if (st) ui.select({ kind: 'station', id: st });
-        else if (seg) ui.select({ kind: 'seg', id: seg });
+        const handlesOnly = ui.compact() && !g.tutorial;
+        if (st) ui.select({ kind: 'station', id: st }, handlesOnly);
+        else if (seg) ui.select({ kind: 'seg', id: seg }, handlesOnly);
         else ui.select(null);
         break;
       }
@@ -1007,8 +1181,24 @@
   Tools.prototype.lineClick = function (w, st, seg, mod, bend) {
     const g = this.game(), ui = this.ui, self = this;
     this.fitSysType();   // 制式限定建设方式（v3.6）
-    const opts = this.stationOpts(w);
     this.syncDraft();
+    const cross = this.intercityPlan(w, st, seg, mod, bend);
+    if (cross) {
+      if (cross.error) { ui.toast(cross.error, 'info'); return; }
+      const name = CM.DATA.cityLink.name, chain = this.chain, platform = this.platOpts;
+      ui.confirm('建设跨城连接', (cross.linked ? '已对准' + name + '的接驳点。' : '') +
+        (cross.existing ? '沿用接驳站「' + cross.existing.name + '」。' : '在市界本侧设接驳站，按普通车站和实际轨道计费。') +
+        '确认建设并开通后可承接往返' + name + '的客流。两城独立运营。', '加入草案', function () {
+        if (self.game() !== g || self.chain !== chain || !CM.CityLink.enabled(g)) return;
+        self.bends = self.bends.slice(0, cross.n);
+        const prior = self.platOpts;
+        try { self.platOpts = platform; self.lineClick(cross.site, cross.existing?.id || null, null, false, false); }
+        finally { self.platOpts = prior; }
+      }, false, 'bridge');
+      return;
+    }
+    const opts = this.stationOpts(w);
+    if (w.intercity) opts.intercity = w.intercity;
     // 线路选择框打开时直接在地图上继续点击：按当前（默认）选择继续绘制
     if (ui.linePicker && !mod) ui.closeLinePicker();
     if (bend) {
@@ -1018,12 +1208,12 @@
       sfx('soft');
       return;
     }
-    // Shift+点击空地放置虚拟节点并连过去；
-    // 还没有起点时 Shift+点击已有轨道，在轨道上插入虚拟节点（之后可以把两侧的一段单独改为地下、地面或高架）
+    // Ctrl+点击空地放置虚拟节点并连过去；
+    // 还没有起点时 Ctrl+点击已有轨道，在轨道上插入虚拟节点（之后可以把两侧的一段单独改为地下、地面或高架）
     const virt = !!mod && !(st && !M.isVirt(this.net().stations[st]));
     if (mod && !this.chain && !st) {
       if (seg) { const r = g.edit(function (net) { return M.splitSegment(net, seg, w.x, w.y, { virtual: true }, g.city); }); if (r && r.station) { sfx('soft'); ui.toast('已在轨道上插入虚拟节点：选中两侧的一段，可以单独改为地下、地面或高架', 'info'); } return; }
-      ui.toast('先选起点车站，再按住 Shift 点击放置虚拟节点；按住 Shift 点击已有轨道可以在轨道上插入虚拟节点', 'info');
+      ui.toast('先选起点车站，再按住 Ctrl 点击放置虚拟节点；按住 Ctrl 点击已有轨道可以在轨道上插入虚拟节点', 'info');
       return;
     }
     if (!this.chain) {
@@ -1081,6 +1271,10 @@
       const served = [from, to].map(function (sid) { return M.stationLines(net, sid).indexOf(lid) >= 0; });
       const res = M.addSegment(net, lid, from, to, host ? (host.a === from ? hp : hp.reverse()) : bends, segType);
       if (res.error) return res;
+      // 各线站台位置（v4.1）：共线运营沿用对方线路在两端的站台；新线从一座已有其他线路的换乘站继续往前画时，
+      // 本线站台放到前后两段顺路经过的地方（车站点投影到前后控制点的连线上，300 m 以内），不再为了穿过车站点绕出 S 弯
+      if (host) [from, to].forEach(function (sid, i) { const s0 = net.stations[sid], o = s0 && s0.po && s0.po[host.line]; if (o && !served[i]) M.setPlatOffset(s0, lid, o[0], o[1]); });
+      else if (!M.isShared(net.stations[from], lid)) self.autoPlatOffset(net, g.net, from, lid, res.id);
       // 平滑模式的新区段用圆弧线形（v2.6.1）；共线运营沿用既有轨道的线形。已建车站的站台方向保持不变，既有线路不会被带歪
       const newCurve = host ? host.curve : (self.curveMode === 'smooth' ? 'arc' : undefined);
       if (newCurve) net.segments[res.id].curve = newCurve;
@@ -1117,6 +1311,19 @@
     ui.renderToolOpts();
   };
   // 结束本次绘线（草案保留）；下次起点重新自动选择线路
+  Tools.prototype.autoPlatOffset = function (net, off, sid, lid, segId) {
+    const S = net.stations[sid]; if (!S || M.isVirt(S)) return;
+    if (!M.stationLines(net, sid).some(function (l) { return l !== lid; })) return;   // 只有本线的车站：车站点就是站台
+    if (off.stations[sid] && M.stationLines(off, sid).indexOf(lid) >= 0) return;    // 已建成的站台不挪
+    const mine = []; for (const id in net.segments) { const s = net.segments[id]; if (s.line === lid && (s.a === sid || s.b === sid)) mine.push(s); }
+    const segNew = net.segments[segId]; if (mine.length !== 2 || !segNew) return;
+    const segOld = mine[0] === segNew ? mine[1] : mine[0];
+    if (S.po && S.po[lid]) { delete S.po[lid]; if (!Object.keys(S.po).length) delete S.po; }   // 先按车站点取两侧控制点
+    const p = M.adjCtrl(net, segOld, sid), q = M.adjCtrl(net, segNew, sid), vx = q[0] - p[0], vy = q[1] - p[1], L2 = vx * vx + vy * vy; if (L2 < 1e-6) return;
+    const tt = ((S.x - p[0]) * vx + (S.y - p[1]) * vy) / L2; if (tt < 0.1 || tt > 0.9) return;
+    const ox = p[0] + vx * tt - S.x, oy = p[1] + vy * tt - S.y;
+    if (Math.hypot(ox, oy) <= M.platOffMax()) M.setPlatOffset(S, lid, ox, oy);
+  };
   Tools.prototype.endChain = function (silent) {
     if (this.ui.closeLinePicker) this.ui.closeLinePicker();
     if (!this.chain && !this.bends.length) return false;
@@ -1139,6 +1346,7 @@
     else if (this.tool === 'select' && e && CM.Quick) CM.Quick.context(e.clientX, e.clientY);
   };
   Tools.prototype.onDbl = function (e) {
+    if (this.game()?.pending || this.game()?.jumping) return;
     const g = this.game(); if (!g) return;
     // 选择工具下双击车站：打开车站详情并直接编辑站名
     if (this.tool === 'select') {
@@ -1151,6 +1359,7 @@
     if (this.tool !== 'edit') return;
     const h = this.pickHandle(e.clientX, e.clientY);
     if (h && h.kind === 'plat' && h.line == null) return;
+    if (h && h.kind === 'ppos') { g.edit(function (net) { M.setPlatOffset(net.stations[h.id], h.line, 0, 0); }); this.ui.toast('本线站台已回到车站点', 'info'); return; }
     if (h && h.kind === 'plat') { g.edit(function (net) { M.setPlatformDir(net, h.id, h.line, null); }); this.ui.toast('已恢复自动站台方向（随相邻轨道取顺直方向）', 'info'); return; }
     if (h && h.kind === 'bend') {
       g.edit(function (net) { const s = net.segments[h.seg], co = M.coTrackSegs(net, s); s.pts.splice(h.k, 1); M.syncCoTrack(net, s, co); });
@@ -1180,34 +1389,50 @@
       const s = net.stations[sel.id], sh = R.trackH(s.type), p = R.P(s.x, s.y, sh);
       out.push({ kind: 'station', id: sel.id, sx: p.x, sy: p.y, h: sh });
       for (const id in net.segments) { const sg = net.segments[id]; if (sg.a === sel.id || sg.b === sel.id) addSeg(id); }
-      // 站台方向手柄（v2.1）：每条经过本站的线路一个，位于站台方向上，拖动旋转（5° 吸附，Shift 自由），双击恢复自动
-      for (const lid of M.stationLines(net, sel.id)) {
-        const a = M.platformDir(net, sel.id, lid); if (a == null) continue;
-        const ph = R.trackH(M.platType(s, lid)), q = R.P(s.x + Math.cos(a) * 0.2, s.y + Math.sin(a) * 0.2, ph);
-        let ux = q.x - p.x, uy = q.y - p.y; const ul = Math.hypot(ux, uy) || 1; ux /= ul; uy /= ul;
-        const L = net.lines[lid];
-        out.push({ kind: 'plat', id: sel.id, line: lid, set: !!(s.pd && s.pd[lid] != null), color: L ? AX.line(L) : '#1e88e5', ox: p.x, oy: p.y, sx: p.x + ux * 38, sy: p.y + uy * 38, h: ph });
-      }
-      // 还没接线的车站（v3.9）：转动拖动建站或点击建站定下的站台走向（ax）
-      if (!M.stationLines(net, sel.id).length && s.ax != null) {
-        const q = R.P(s.x + Math.cos(s.ax) * 0.2, s.y + Math.sin(s.ax) * 0.2, sh);
-        let ux = q.x - p.x, uy = q.y - p.y; const ul = Math.hypot(ux, uy) || 1; ux /= ul; uy /= ul;
-        out.push({ kind: 'plat', id: sel.id, line: null, set: !s.axAuto, color: '#8a93a3', ox: p.x, oy: p.y, sx: p.x + ux * 38, sy: p.y + uy * 38, h: sh });
-      }
-      // 站台长度手柄（v3.9）：站台的另一端，沿站台方向拖动，按 4 / 6 / 8 节取档
+      // 把站台手柄沿投影后的站台轴错开。先放长度方块，再给每条线放旋转圆点和位置菱形。
+      const lids = M.stationLines(net, sel.id), multi = lids.length >= 2 && !M.isVirt(s);
+      const place = function (handle, base, ux, uy, dist) {
+        // 步长大于避让半径，一个已有手柄最多挡住两个候选位置。
+        let sx = base.x + ux * dist, sy = base.y + uy * dist;
+        for (let i = 0; i < out.length * 2 && out.some(h => Math.hypot(h.sx - sx, h.sy - sy) < 23); i++) {
+          sx += ux * 24; sy += uy * 24;
+        }
+        out.push(Object.assign(handle, { sx, sy, id: sel.id }));
+      };
       if (!M.isVirt(s) && !s.portal) {
-        const l0 = M.stationLines(net, sel.id)[0], a = l0 ? M.platformDir(net, sel.id, l0) : (s.ax != null ? s.ax : 0);
+        const lid = lids[0], a = lid ? M.platformDir(net, sel.id, lid) : (s.ax ?? 0);
         if (a != null) {
-          const half = M.platHalf(net, sel.id, l0), q = R.P(s.x - Math.cos(a) * half, s.y - Math.sin(a) * half, sh);
-          let ux = q.x - p.x, uy = q.y - p.y; const ul = Math.hypot(ux, uy) || 1, k = Math.max(26, ul); ux /= ul; uy /= ul;
-          out.push({ kind: 'plen', id: sel.id, a: a, ox: p.x, oy: p.y, sx: p.x + ux * k, sy: p.y + uy * k, h: sh, cars: M.platCars(net, sel.id) });
+          const cars = M.platCars(net, sel.id, lid), half = M.platHalf(net, sel.id, lid);
+          const q = R.P(s.x - Math.cos(a) * half, s.y - Math.sin(a) * half, sh);
+          const len = Math.hypot(q.x - p.x, q.y - p.y);
+          const ux = len ? (q.x - p.x) / len : -1, uy = len ? (q.y - p.y) / len : 0;
+          place({ kind: 'plen', line:lid, ox: p.x, oy: p.y, h: sh, cars, sizes: platformSizes(net.lines[lid]),
+            ux, uy, pxPerCar: Math.max(10, len / cars) }, p, ux, uy, Math.max(26, len));
+        }
+      }
+      // 未接线车站可调整首条线路的进站方向。换乘站每条线路都有单独的方向和位置。
+      for (const lid of lids.length ? lids : [null]) {
+        const a = lid == null ? s.ax : M.platformDir(net, sel.id, lid);
+        if (a == null) continue;
+        const P0 = M.platPt(s, lid), ph = R.trackH(M.platType(s, lid)), pp = R.P(P0[0], P0[1], ph);
+        const q = R.P(P0[0] + Math.cos(a) * 0.2, P0[1] + Math.sin(a) * 0.2, ph);
+        const len = Math.hypot(q.x - pp.x, q.y - pp.y);
+        const ux = len ? (q.x - pp.x) / len : 1, uy = len ? (q.y - pp.y) / len : 0;
+        const color = net.lines[lid] ? AX.line(net.lines[lid]) : '#8a93a3';
+        place({ kind: 'plat', line: lid, set: lid == null ? !s.axAuto : s.pd?.[lid] != null,
+          color, ox: pp.x, oy: pp.y, h: ph }, pp, ux, uy, 38);
+        if (multi) {
+          const moved = !!s.po?.[lid];
+          place({ kind: 'ppos', line: lid, set: moved, color, ox: p.x, oy: p.y, h: ph,
+            px: pp.x, py: pp.y, sepM: Math.round(Math.hypot(P0[0] - s.x, P0[1] - s.y) * CFG.CELL_M) },
+            pp, -ux, -uy, moved ? 0 : 26);
         }
       }
     }
     return out;
   };
-  Tools.prototype.pickHandle = function (sx, sy) {
-    let best = null, bd = 13;   // 控制点的点选范围比画出来的大一些（v2.6.1）
+  Tools.prototype.pickHandle = function (sx, sy, touch) {
+    let best = null, bd = touch && this.tool === 'edit' ? 18 : 13;   // 控制点的点选范围比画出来的大一些（v2.6.1）
     for (const h of this.handles()) { const d = Math.hypot(h.sx - sx, h.sy - sy); if (d < bd) { bd = d; best = h; } }
     if (!best) { const st = this.R.pickStation(sx, sy); if (st && this.ui.selection && this.ui.selection.kind === 'station' && this.ui.selection.id === st) { const so = this.net().stations[st]; best = { kind: 'station', id: st, h: so ? this.R.trackH(so.type) : 0 }; } }
     return best ? Object.assign({}, best) : null;
@@ -1215,7 +1440,8 @@
   // 移动车站后与另一座车站几乎重叠（约 110 m 内）时，询问是否合并为换乘站（v3.1 玩家建议）；不合并则保留移动结果（站距冲突照常提示）
   Tools.prototype.mergeTarget = function (id) {
     const g = this.game(), net = g && g.draft ? g.draft.net : null, s = net && net.stations[id]; if (!s) return null;
-    let best = null, bd = 110 / CFG.CELL_M;
+    // 合并范围（v4.1）：站台可以离车站点一段距离，300 m 以内都可以并成一座换乘站，被并入车站的线路站台留在原处
+    let best = null, bd = M.platOffMax() + 10 / CFG.CELL_M;
     for (const o in net.stations) { if (o === id || !M.canMerge(net, id, o)) continue; const t = net.stations[o], d = Math.hypot(t.x - s.x, t.y - s.y); if (d < bd) { bd = d; best = o; } }
     return best;
   };
@@ -1234,26 +1460,38 @@
   Tools.prototype.dragTo = function (sx, sy, shiftKey) {
     const g = this.game(), d = this.drag;
     if (d.kind === 'reroute') { if (this.ptr && this.ptr.moved) this.moveRouteDrag(sx, sy); return; }
+    // 位置手柄可能在站台之外，按相对位移还原站台的实际位置。
+    if (d.kind === 'ppos') { sx += d.px - d.startX; sy += d.py - d.startY; }
     let w = this.world(sx, sy, d.h || 0);
-    const sp = this.snapAt(w); this.snapPt = sp;
+    const sp = d.kind === 'plen' ? null : this.snapAt(w); this.snapPt = sp;
     if (sp) w = { x: sp.x, y: sp.y };
     const shift = !!shiftKey;
     g.liveEdit(function (net) {
       if (d.kind === 'station') { const s = net.stations[d.id]; if (s) { s.x = w.x; s.y = w.y; } return; }
+      if (d.kind === 'ppos') {
+        const s = net.stations[d.id];
+        if (s) {
+          if (M.isShared(s, d.line)) delete s.xp;
+          M.setPlatOffset(s, d.line, w.x - s.x, w.y - s.y);
+        }
+        return;
+      }
       if (d.kind === 'plat') {
         const s = net.stations[d.id]; if (!s) return;
-        let a = Math.atan2(w.y - s.y, w.x - s.x);
+        const P0 = d.line != null ? M.platPt(s, d.line) : [s.x, s.y];
+        let a = Math.atan2(w.y - P0[1], w.x - P0[0]);
         if (!shift) a = Math.round(a / (Math.PI / 36)) * (Math.PI / 36);
+        if (M.isShared(s, d.line)) delete s.xp;
         if (d.line != null) M.setPlatformDir(net, d.id, d.line, a);
         else { s.ax = (a % Math.PI + Math.PI) % Math.PI; delete s.axAuto; }
         return;
       }
       if (d.kind === 'plen') {
         const s = net.stations[d.id]; if (!s) return;
-        const lid = M.stationLines(net, s.id)[0], sy = M.sysOf(net.lines[lid]);
-        const cars = (sy && sy.carsBySize) || CFG.metro.carsBySize;
-        const want = Math.abs((w.x - s.x) * Math.cos(d.a) + (w.y - s.y) * Math.sin(d.a)) * CFG.CELL_M / 10;
-        M.setPlatLen(s, want < (cars.S + cars.M) / 2 ? 'S' : want < (cars.M + cars.L) / 2 ? 'M' : 'L');
+        // 按下时的节数为基准。低缩放下保留足够的拖动距离，向站心拖始终缩短。
+        const delta = (sx - d.startX) * d.ux + (sy - d.startY) * d.uy;
+        const pl = platformLength(d.sizes, d.cars + delta / d.pxPerCar);
+        if (d.sizes[pl] !== d.sizes[M.platLen(s,d.line)]) M.setPlatLen(s, pl,d.line);
         return;
       }
       const s = net.segments[d.seg]; if (!s) return;
@@ -1267,6 +1505,7 @@
 
   // ---------------- 键盘 ----------------
   Tools.prototype.onKey = function (e) {
+    if(CM.StationStudio?.active?.())return;
     if (e.isComposing || e.keyCode === 229 || e.defaultPrevented) return;
     if (e.key === 'Escape' && e.repeat) { e.preventDefault(); return; }
     const g = this.game();
@@ -1304,7 +1543,8 @@
     this.keyMods = { ctrl: e.ctrlKey || e.metaKey, alt: e.altKey, shift: e.shiftKey };
     const act = CM.Keys.match(e);
     if (!act) return;
-    if (e.repeat && !/^cam\.(?:up|down|left|right|zoomIn|zoomOut)$/.test(act)) { e.preventDefault(); return; }
+    // 连续镜头操作由 tick 处理，按下时就阻止浏览器滚动页面。
+    if (/^cam\.(?:up|down|left|right|rotL|rotR|tiltUp|tiltDown)$/.test(act) || (e.repeat && !/^cam\.zoom(In|Out)$/.test(act))) { e.preventDefault(); return; }
     const ui = this.ui, R = this.R;
     if (document.body.classList.contains('cinema') && /^(?:tool\.|build\.|ui\.(?:search|tasks|help|stats)$)/.test(act)) ui.toggleImmersive(false);
     switch (act) {
@@ -1335,28 +1575,30 @@
       case 'build.confirm': if (g.draft) ui.confirmDraft(); break;
       case 'cam.zoomIn': R.zoomAt(R.w / 2, R.h / 2, 1.3); break;
       case 'cam.zoomOut': R.zoomAt(R.w / 2, R.h / 2, 1 / 1.3); break;
-      case 'cam.fit': ui.resetView(); break;
+      case 'cam.fit': R.fitAllSmooth(); break;
+      case 'cam.reset': ui.resetView(); break;
       case 'view.toggle': ui.toggleView(); break;
       case 'view.under': ui.toggleUnder(); break;
       case 'view.netmap': ui.openNetMap(); break;
-      case 'view.layer': ui.cycleLayer(e.shiftKey ? -1 : 1); break;
+      case 'view.layer': ui.cycleLayer(1); break;
+      case 'view.layerPrev': ui.cycleLayer(-1); break;
       case 'ui.help': ui.openPage('help', null, { root: true }); break;
       case 'ui.settings': this.keys.clear(); ui.showSettings(); break;
       case 'view.grid': ui.toggleGrid(); break;
       case 'view.gridSnap': ui.toggleGridSnap(); break;
-      case 'ui.search': ui.openSearch(); break;
+      case 'ui.search': this.keys.clear(); ui.openSearch(); break;
       case 'ui.tasks': ui.openTop('tasks'); break;
       case 'ui.stats': ui.openStats(); break;
       case 'ui.save': ui.quickSave(); break;
       case 'ui.theme': ui.toggleTheme(); break;
       case 'ui.sound': ui.toggleSound(); break;
       case 'ui.hideUI': ui.toggleImmersive(); break;
-      case 'cam.up': case 'cam.down': case 'cam.left': case 'cam.right': e.preventDefault(); return;
       default: return;
     }
     e.preventDefault();
   };
   Tools.prototype.escape = function () {
+    if (this.ui._dvPick && CM.DevelopmentUI.cancelPick(this.ui)) return;
     const ui = this.ui, g = this.game();
     if (this.tool === 'pan') { this.setTool('select'); return; }
     if (ui.propertyPick) { ui.propertyPick = false; ui.setTooltip(null); ui.toast('已取消地块选择', 'info'); return; }
@@ -1402,6 +1644,12 @@
     if (KS.held('cam.right', K, this.keyMods)) dx -= sp;
     if (KS.held('cam.up', K, this.keyMods)) dy += sp;
     if (KS.held('cam.down', K, this.keyMods)) dy -= sp;
+    if (this.R.is3D()) {
+      if (KS.held('cam.rotL', K, this.keyMods)) this.R.rotateBy(1.4 * dt);
+      if (KS.held('cam.rotR', K, this.keyMods)) this.R.rotateBy(-1.4 * dt);
+      if (KS.held('cam.tiltUp', K, this.keyMods)) this.R.tiltBy(-40 * dt);
+      if (KS.held('cam.tiltDown', K, this.keyMods)) this.R.tiltBy(40 * dt);
+    }
     if (dx || dy) { if (CM.Follow && CM.Follow.active()) CM.Follow.stop(); this.R.panBy(dx, dy); }
   };
 
@@ -1496,7 +1744,11 @@
       for (const run of ts.stretch) { polyPath(ctx, R, run, hh); ctx.strokeStyle = tightColor; ctx.lineWidth = R.lineWidthPx() + 3; ctx.stroke(); }
       if (isFinite(cs.g.minRadiusM) && cs.g.minRxy && cs.g.minRadiusM < M.warnRadius(L) * 1.5) {
         const bad = cs.g.minRadiusM < minR, q = R.P(cs.g.minRxy[0], cs.g.minRxy[1], hh);
-        tag(ctx, q.x, q.y - 22, (bad ? (adopted ? '弯道限速 ' : '弯道过急 ') : '最小半径 ') + Math.round(cs.g.minRadiusM) + ' m' + (bad ? ' < ' + minR : ' ✓'), bad ? tightColor : 'rgba(32,160,90,0.92)');
+        const slow = cs.g.minRadiusM < M.fullSpeedRadius(L);
+        const radius = Math.round(cs.g.minRadiusM);
+        const label = bad && !adopted ? '弯道过急 ' + radius + ' m < ' + minR + ' m'
+          : slow ? '半径 ' + radius + ' m · 限速约 ' + M.curveKmh(radius) + ' km/h' : '最小半径 ' + radius + ' m ✓';
+        tag(ctx, q.x, q.y - 22, label, bad ? tightColor : slow ? 'rgba(176,102,20,0.95)' : 'rgba(32,160,90,0.92)');
         if (bad && ts.circle) turnCircles(ctx, R, ts.circle, hh);
       }
     }
@@ -1528,7 +1780,21 @@
     }
     if (this.snapPt && CM.Grid && CM.Grid.snapOn() && (this.drag || this.tool === 'station' || this.tool === 'line')) CM.Grid.drawSnapMark(ctx, R, this.snapPt);
     // 绘线预览
-    if (this.platDrag) this.drawPlatDrag(ctx, R, net);
+    if (this.platDrag) {
+      this.drawPlatDrag(ctx, R, net);
+      const d = this.platDrag, A = this.tool === 'line' && this.chain && net.stations[this.chain];
+      if (A && d.c) {
+        const start = M.platPt(A, this.lineChoice), hb = R.trackH(this.buildType);
+        const p = R.P(start[0], start[1], R.trackH(M.platType(A, this.lineChoice)));
+        ctx.save();
+        ctx.strokeStyle = net.lines[this.lineChoice] ? AX.line(net.lines[this.lineChoice]) : this.nextLineColor();
+        ctx.lineWidth = R.lineWidthPx(); ctx.setLineDash([8, 6]);
+        ctx.beginPath(); ctx.moveTo(p.x, p.y);
+        for (const bend of this.bends) { const q = R.P(bend[0], bend[1], hb); ctx.lineTo(q.x, q.y); }
+        const q = R.P(d.c.x, d.c.y, hb);
+        ctx.lineTo(q.x, q.y); ctx.stroke(); ctx.restore();
+      }
+    }
     if (this.tool === 'line' && this.chain && net.stations[this.chain] && cur && !this.platDrag) {
       const st = this.hover && this.hover.kind === 'station' ? net.stations[this.hover.id] : null;
       const end = st ? [st.x, st.y] : [cur.x, cur.y];
@@ -1543,10 +1809,18 @@
       // 预览线形中弯道过急的部分直接标红（v2.3），与确认建设时的检查一致
       for (const run of M.tightStretch(geo, this.drawMinRadius()).stretch) { polyPath(ctx, R, run, hb); ctx.strokeStyle = 'rgba(214,48,49,0.95)'; ctx.lineWidth = R.lineWidthPx() + 2; ctx.stroke(); }
       for (const b of this.bends) { const q = R.P(b[0], b[1], hb); ctx.fillStyle = '#fff'; ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(q.x, q.y, 4, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); }
-      if (!st) { const q = R.P(end[0], end[1], hb); ctx.strokeStyle = this.hint && this.hint.bad ? AX.color('#d63031') : col; ctx.lineWidth = 2.5; ctx.fillStyle = 'rgba(255,255,255,0.85)'; ctx.beginPath(); if (cur.mod) { ctx.moveTo(q.x, q.y - 6); ctx.lineTo(q.x + 6, q.y); ctx.lineTo(q.x, q.y + 6); ctx.lineTo(q.x - 6, q.y); ctx.closePath(); } else ctx.arc(q.x, q.y, cur.bend ? 4 : 6, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); if (!cur.mod && !cur.bend) this.drawNameTag(ctx, R, end[0], end[1], hb, this.hint && this.hint.bad); }   // Shift：虚拟节点画成菱形
+      if (!st) { const q = R.P(end[0], end[1], hb); ctx.strokeStyle = this.hint && this.hint.bad ? AX.color('#d63031') : col; ctx.lineWidth = 2.5; ctx.fillStyle = 'rgba(255,255,255,0.85)'; ctx.beginPath(); if (cur.mod) { ctx.moveTo(q.x, q.y - 6); ctx.lineTo(q.x + 6, q.y); ctx.lineTo(q.x, q.y + 6); ctx.lineTo(q.x - 6, q.y); ctx.closePath(); } else ctx.arc(q.x, q.y, cur.bend ? 4 : 6, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); if (!cur.mod && !cur.bend) this.drawNameTag(ctx, R, end[0], end[1], hb, this.hint && this.hint.bad); }   // Ctrl：虚拟节点画成菱形
+    }
+    if (this.tool === 'line' && !this.chain && cur?.mod && this.hover?.kind === 'seg' && !this.drag && !this.platDrag) {
+      const seg = net.segments[this.hover.id];
+      if (seg) {
+        const q = R.P(cur.x, cur.y, R.trackH(seg.type));
+        ctx.beginPath(); ctx.moveTo(q.x, q.y - 6); ctx.lineTo(q.x + 6, q.y); ctx.lineTo(q.x, q.y + 6); ctx.lineTo(q.x - 6, q.y); ctx.closePath();
+        ctx.fillStyle = '#fff'; ctx.fill(); ctx.strokeStyle = this.nextLineColor(); ctx.lineWidth = 2; ctx.stroke();
+      }
     }
     // 绘线的第一座车站：还没有起点时，光标处即将放下的车站
-    if (this.tool === 'line' && !this.chain && cur && !cur.bend && !this.drag && !this.platDrag && !(this.hover && this.hover.kind === 'station')) {
+    if (this.tool === 'line' && !this.chain && cur && !cur.bend && !cur.mod && !this.drag && !this.platDrag && !(this.hover && this.hover.kind === 'station')) {
       const hb = R.trackH(this.buildType), q = R.P(cur.x, cur.y, hb), ok = this.portalHover || (this.hover && this.hover.kind === 'seg') ? true : M.checkSite(g.city, cur.x, cur.y, this.buildType, this.siteOpt()).ok;
       ctx.strokeStyle = ok ? this.nextLineColor() : '#d63031'; ctx.lineWidth = 2; ctx.fillStyle = 'rgba(255,255,255,0.8)';
       ctx.beginPath(); ctx.arc(q.x, q.y, 6, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
@@ -1641,15 +1915,38 @@
     }
     // 修改工具控制点（绘线工具中为刚画好的那一段）
     if (this.tool === 'edit' || this.tool === 'line') {
-      for (const h of this.handles()) {
+      const handles = this.handles(), labels = [];
+      // 先画引线和标注，避免线条或标签盖住可拖动的手柄。
+      for (const h of handles) {
+        if (h.kind !== 'plat' && h.kind !== 'plen' && !(h.kind === 'ppos' && h.set)) continue;
+        ctx.strokeStyle = h.color || '#1e88e5'; ctx.lineWidth = 2; ctx.setLineDash([3, 3]);
+        ctx.beginPath(); ctx.moveTo(h.ox, h.oy); ctx.lineTo(h.sx, h.sy); ctx.stroke(); ctx.setLineDash([]);
+        if (h.kind === 'plat') continue;
+        const label = h.kind === 'plen' ? h.cars + ' 节' : h.sepM + ' m';
+        ctx.font = CM.MAP_TYPE.place;
+        const hw = ctx.measureText(label).width / 2 + 16;
+        const spots = [[0, -21], [0, 21], [hw, 0], [-hw, 0]];
+        for (const [dx, dy] of spots) {
+          const x = h.sx + dx, y = h.sy + dy;
+          if (handles.some(o => Math.abs(o.sx - x) < hw && Math.abs(o.sy - y) < 20)) continue;
+          if (labels.some(o => Math.abs(o.x - x) < hw + o.hw - 14 && Math.abs(o.y - y) < 24)) continue;
+          labels.push({ x, y, hw, label });
+          break;
+        }
+      }
+      for (const o of labels) tag(ctx, o.x, o.y, o.label, 'rgba(40,60,90,0.82)');
+      for (const h of handles) {
         if (h.kind === 'plat') {
-          // 站台方向手柄：虚线连到车站，圆形手柄内画旋转箭头；已手动设定的方向为实心
-          ctx.strokeStyle = h.color; ctx.lineWidth = 2; ctx.setLineDash([3, 3]);
-          ctx.beginPath(); ctx.moveTo(h.ox, h.oy); ctx.lineTo(h.sx, h.sy); ctx.stroke(); ctx.setLineDash([]);
+          ctx.strokeStyle = h.color; ctx.lineWidth = 2;
           ctx.fillStyle = h.set ? h.color : '#fff'; ctx.beginPath(); ctx.arc(h.sx, h.sy, 7, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
           ctx.strokeStyle = h.set ? '#fff' : h.color; ctx.lineWidth = 1.6;
           ctx.beginPath(); ctx.arc(h.sx, h.sy, 3.6, -Math.PI * 0.9, Math.PI * 0.4); ctx.stroke();
           ctx.beginPath(); ctx.moveTo(h.sx + 3.6 * Math.cos(Math.PI * 0.4) - 2.2, h.sy + 3.6 * Math.sin(Math.PI * 0.4)); ctx.lineTo(h.sx + 3.6 * Math.cos(Math.PI * 0.4), h.sy + 3.6 * Math.sin(Math.PI * 0.4)); ctx.lineTo(h.sx + 3.6 * Math.cos(Math.PI * 0.4), h.sy + 3.6 * Math.sin(Math.PI * 0.4) - 2.2); ctx.stroke();
+          continue;
+        }
+        if (h.kind === 'ppos') {   // 站台位置手柄（v4.1）：线路色菱形；挪开后从车站连一条虚线，旁边写距离
+          ctx.strokeStyle = h.color; ctx.lineWidth = 2;
+          ctx.fillStyle = h.set ? h.color : '#fff'; ctx.beginPath(); ctx.moveTo(h.sx, h.sy - 7); ctx.lineTo(h.sx + 7, h.sy); ctx.lineTo(h.sx, h.sy + 7); ctx.lineTo(h.sx - 7, h.sy); ctx.closePath(); ctx.fill(); ctx.stroke();
           continue;
         }
         ctx.fillStyle = '#fff'; ctx.strokeStyle = '#1e88e5'; ctx.lineWidth = 2;

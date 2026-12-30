@@ -37,7 +37,14 @@
         edges.set(k, { k: k, a: a, b: b, y0: r.y0 }); adj.get(a).push(b); adj.get(b).push(a);
       }
     }
-    G = { st: st, adj: adj, edges: edges, loops: R.routes.filter(function (r) { return r.loop; }) };
+    const relocations = new Set();
+    edges.forEach(({ a, b }) => {
+      const x = st.get(a), y = st.get(b);
+      if ((x.y1 && yof(x.y1) === yof(y.y0)) || (y.y1 && yof(y.y1) === yof(x.y0))) {
+        relocations.add(a); relocations.add(b);
+      }
+    });
+    G = { st, adj, edges, relocations, loops: R.routes.filter(function (r) { return r.loop; }) };
     gCache.set(R, G); return G;
   };
 
@@ -94,7 +101,25 @@
     p = i >= 0 ? { x: G.xs[i], y: G.ys[i], node: i } : { x: s.at[0], y: s.at[1], node: -1 };
     P.set(s.id, p); return p;
   };
-  // 两站之间的线位：点列（含两端）、长度（格）、隧道与桥梁占比；没有可用的铁路数据时按直线
+  // 两条平行轨迹分段处偶有重叠。只合并前后走向一致、中间却短距离倒走或横跳的接缝。
+  function joinRails(pts) {
+    let out = pts;
+    for (let i = 1; i + 2 < out.length; i++) {
+      const a = out[i - 1], b = out[i], c = out[i + 1], d = out[i + 2];
+      const x = c[0] - b[0], y = c[1] - b[1], len = Math.hypot(x, y);
+      if (len > .25) continue;
+      const dx = d[0] - a[0], dy = d[1] - a[1], span = Math.hypot(dx, dy);
+      if (span < len * 2) continue;
+      const across = Math.abs(dx * y - dy * x) / span;
+      if (dx * x + dy * y >= 0 && (across < .05 || across < len * .5)) continue;
+      const ax = b[0] - a[0], ay = b[1] - a[1], bx = d[0] - c[0], by = d[1] - c[1];
+      if (ax * bx + ay * by < .95 * Math.hypot(ax, ay) * Math.hypot(bx, by)) continue;
+      if (out === pts) out = pts.slice();
+      out.splice(i, 2, [(b[0] + c[0]) * .5, (b[1] + c[1]) * .5]);
+    }
+    return out;
+  }
+  // 两站之间的线位含长度、隧道和桥梁占比，缺少轨迹时才按直线估算。
   const pathCache = new WeakMap();
   T.railBetween = function (R, A, B) {
     let C = pathCache.get(R); if (!C) pathCache.set(R, C = new Map());
@@ -114,7 +139,10 @@
       }
     }
     if (!pts) { pts = [[pa.x, pa.y], [pb.x, pb.y]]; len = straight * 1.08; }
-    r = { pts: pts, len: len, tun: len > 0 ? tun / len : 0, bri: len > 0 ? bri / len : 0, km: len * CM.CFG.CELL_M / 1000 };
+    const joined = joinRails(pts), original = joined === pts ? null : pts;
+    const tunRatio = len ? tun / len : 0, briRatio = len ? bri / len : 0;
+    if (original) len = U.cumLen(joined).at(-1);
+    r = { pts: joined, original, len, tun: tunRatio, bri: briRatio, km: len * CM.CFG.CELL_M / 1000 };
     C.set(k, r); return r;
   };
   // 控制点：Douglas–Peucker 简化（约 10 m），去掉站台直线段以内的点
@@ -135,6 +163,58 @@
   };
   const typeOf = function (R, r, k) { if (R.types && R.types[k]) return R.types[k]; return r.tun > 0.5 ? 'underground' : r.bri > 0.5 ? 'elevated' : 'surface'; };
 
+  // 旧站停用与新站启用同月时，站序保留两者以兼容接管凭证。未实际使用的站址不作途经点。
+  function throughRail(R, ids) {
+    const G = T.graph(R), first = G.st.get(ids[0]), last = G.st.get(ids[ids.length - 1]);
+    if (ids.length === 2) return T.railBetween(R, first, last);
+    let pts = [], km = 0, tun = 0, bri = 0, old = null;
+    for (let i = 1; i < ids.length; i++) {
+      const a = G.st.get(ids[i - 1]), b = G.st.get(ids[i]), part = T.railBetween(R, a, b);
+      if (old || part.original) old = (old || pts).concat((part.original || part.pts).slice(pts.length ? 1 : 0));
+      pts = pts.concat(part.pts.slice(pts.length ? 1 : 0));
+      km += part.km; tun += part.km * part.tun; bri += part.km * part.bri;
+    }
+    const stops = ids.filter((id, i) => i === 0 || i === ids.length - 1 || !G.relocations.has(id));
+    if (stops.length < ids.length) {
+      const direct = throughRail(R, stops);
+      if (direct.pts.length > 2 && direct.km < km) return { ...direct, original: old || pts };
+    }
+    return { pts, km, tun: tun / (km || 1), bri: bri / (km || 1), original: old };
+  }
+
+  // 只更新仍符合旧自动线位的整段。插站、手工改线、移动和旋转站台均保留。
+  T.repairAlignments = function (net) {
+    if (!T.list().length) return false;
+    let changed = false;
+    for (const s of Object.values(net.segments)) {
+      if (!s.tk || !s.tkE?.length || s.curve || s.tkSplit) continue;
+      const R = T.byId(s.tk), a = net.stations[s.a], b = net.stations[s.b];
+      if (!R || a?.tk !== s.tk || b?.tk !== s.tk) continue;
+      const G = T.graph(R);
+      const originalStop = st => {
+        const stop = G.st.get(st.tkStop);
+        if (!stop || st.pd?.[s.line] != null || st.po?.[s.line]) return false;
+        const p = T.stopPos(R, stop);
+        return Math.hypot(p.x - st.x, p.y - st.y) < .001;
+      };
+      if (!originalStop(a) || !originalStop(b)) continue;
+      const ids = T.paths(R, a.tkStop, b.tkStop).find(path => path.length === s.tkE.length + 1 &&
+        s.tkE.every((key, i) => key === ekey(path[i], path[i + 1])));
+      if (!ids) continue;
+      const rail = throughRail(R, ids);
+      if (!rail.original) continue;
+      const old = bendsOf(rail.original);
+      if (old.length !== s.pts?.length || !old.every(([x, y], i) => Math.abs(x - s.pts[i][0]) < 1e-6 && Math.abs(y - s.pts[i][1]) < 1e-6)) continue;
+      const pts = bendsOf(rail.pts);
+      if (JSON.stringify(pts) === JSON.stringify(old)) continue;
+      const shared = M().coTrackSegs(net, s);
+      s.pts = pts;
+      M().syncCoTrack(net, s, shared);
+      changed = true;
+    }
+    return changed;
+  };
+
   // ---------- 线网里的接管状态（由线网推出，按线网对象缓存） ----------
   const covCache = new WeakMap();
   T.covered = function (net, R) {
@@ -147,6 +227,25 @@
   // 已接管的铁路线位（v3.1 玩家建议：接管后的区段上不再跑背景列车）：已接管区间的线位按格分桶，
   // 背景交通的铁路折线上离线位 60 m 以内、走向大致平行的点被剔除（同一走廊的并行线位一并剔除，交叉而过的铁路不受影响）。
   // sig 随接管的区段变化，背景列车据此重排线路
+  // 小地图、背景列车和里程统计共用可用站间的线位。已分段接管时保留原边界。
+  function sectionRails(net, R, t) {
+    const G = T.graph(R), cov = T.covered(net, R), sections = [];
+    const skip = new Map();
+    for (const id of G.relocations) {
+      const s = G.st.get(id), neighbors = G.adj.get(id);
+      if (neighbors.length !== 2 || T.stationOf(net, R, id)) continue;
+      const [a, b] = neighbors, left = ekey(a, id), right = ekey(id, b);
+      if (cov.has(left) !== cov.has(right)) continue;
+      if (!cov.has(left) && (t == null || T.stopOpen(s, t))) continue;
+      skip.set(left, [a, id, b]); skip.set(right, null);
+    }
+    G.edges.forEach(e => {
+      if (skip.get(e.k) === null) return;
+      const ids = skip.get(e.k) || [e.a, e.b];
+      sections.push({ e, rail: throughRail(R, ids), count: ids.length - 1 });
+    });
+    return sections;
+  }
   const takenCache = new WeakMap();
   T.takenRail = function (net) {
     const lines = T.list(); if (!net || !lines.length) return null;
@@ -154,10 +253,9 @@
     const segs = [], bk = new Map(), sig = [];
     for (const R of lines) {
       const cov = T.covered(net, R); if (!cov.size) continue;
-      const G = T.graph(R);
-      G.edges.forEach(function (e) {
+      sectionRails(net, R).forEach(function ({ e, rail }) {
         if (!cov.has(e.k)) return;
-        const pts = T.railBetween(R, G.st.get(e.a), G.st.get(e.b)).pts;
+        const pts = rail.pts;
         for (let i = 0; i + 1 < pts.length; i++) {
           const A = pts[i], B = pts[i + 1], k = segs.length; segs.push([A[0], A[1], B[0], B[1]]);
           for (let gx = Math.floor(Math.min(A[0], B[0]) - 0.3); gx <= Math.floor(Math.max(A[0], B[0]) + 0.3); gx++) for (let gy = Math.floor(Math.min(A[1], B[1]) - 0.3); gy <= Math.floor(Math.max(A[1], B[1]) + 0.3); gy++) { const q = gx * 65536 + gy; let l = bk.get(q); if (!l) bk.set(q, l = []); l.push(k); }
@@ -178,11 +276,14 @@
     takenCache.set(net, { lines: lines, v: v }); return v;
   };
   T.stationOf = function (net, R, stopId) { for (const id in net.stations) { const s = net.stations[id]; if (s.tk === R.id && s.tkStop === stopId) return id; } return null; };
-  const edgeKm = function (R, e) { const G = T.graph(R); return T.railBetween(R, G.st.get(e.a), G.st.get(e.b)).km; };
   // 已接管、可接管的里程（当年已通车的区间）
   T.stats = function (net, R, t) {
-    const G = T.graph(R), cov = T.covered(net, R); let all = 0, taken = 0, n = 0;
-    G.edges.forEach(function (e) { if (!edgeOpen(e, t)) return; const km = edgeKm(R, e); all += km; if (cov.has(e.k)) { taken += km; n++; } });
+    const cov = T.covered(net, R); let all = 0, taken = 0, n = 0;
+    for (const { e, rail, count } of sectionRails(net, R, t)) {
+      if (!edgeOpen(e, t)) continue;
+      all += rail.km;
+      if (cov.has(e.k)) { taken += rail.km; n += count; }
+    }
     return { all: all, taken: taken, edges: n, frac: all > 0 ? taken / all : 0 };
   };
   // 背景交通里扣掉的比例（与地图数据 bgCut 相乘）：方式选择读这个值，同一批乘客不在背景铁路和地铁里重复计算
@@ -245,14 +346,13 @@
     let j = 0;
     for (let i = 0; i + 1 < stops.length; i++) {
       const SA = G.st.get(stops[i]), SB = G.st.get(stops[i + 1]), edges = [];
-      // 线位：沿路径逐个区间拼起来（经过未开站的中间站），方向按路径顺序
-      let pts = [], km = 0, tun = 0, bri = 0;
+      const start = j;
       while (j + 1 < path.length) {
-        const u = path[j], v = path[j + 1], r = T.railBetween(R, G.st.get(u), G.st.get(v));
-        edges.push(ekey(u, v)); pts = pts.length ? pts.concat(r.pts.slice(1)) : r.pts.slice(); km += r.km; tun += r.tun * r.km; bri += r.bri * r.km;
-        j++; if (path[j] === stops[i + 1]) break;
+        edges.push(ekey(path[j], path[j + 1]));
+        if (path[++j] === SB.id) break;
       }
-      const lenK = km || 1e-9, type = typeOf(R, { tun: tun / lenK, bri: bri / lenK }, edges.length === 1 ? edges[0] : '');
+      const rail = throughRail(R, path.slice(start, j + 1)), { pts, km } = rail;
+      const type = typeOf(R, rail, edges.length === 1 ? edges[0] : '');
       res.segs.push({ A: SA.id, B: SB.id, edges: edges, pts: bendsOf(pts), type: type, km: km });
       res.km += km;
     }
@@ -432,14 +532,111 @@
   // 显卡小地图（v3.1）：底图（绿地、水面、河流、道路、既有地铁）与主地图一样由显卡按矢量绘制（groundgl.js 的构件），缩放、拖动时始终清楚，
   // 不再先拉伸缓存图、停下再重画。WebGL 画布是单例，各次打开、每次刷新页面时移到新的小地图里复用；几何按地图、年份、地形与道路版本、线网版本缓存。
   // WebGL 不可用时用下面的 Canvas 矢量底图
+  const MiniGL = (function () {
+    let st = null;
+    const objectIds = new WeakMap(), contextListeners = new WeakMap();
+    let nextId = 1;
+    const objectId = function (o) {
+      if (!objectIds.has(o)) objectIds.set(o, nextId++);
+      return objectIds.get(o);
+    };
+    const disable = function (S, err) {
+      if (S.failed) return;
+      S.failed = true;
+      if (err) console.error('小地图显卡底图出错，改用 Canvas：', err);
+      S.gg.dispose();
+      S.r.dispose();
+    };
+    const init = function () {
+      if (st) return st.failed ? null : st;
+      if (!window.THREE || !CM.GroundGL || !CM.GroundGL.kit) { st = { failed: true }; return null; }
+      const THREE = window.THREE, cv = document.createElement('canvas');
+      let r;
+      try { r = new THREE.WebGLRenderer({ canvas: cv, antialias: true, alpha: false, stencil: true, powerPreference: 'low-power' }); }
+      catch (e) { st = { failed: true }; return null; }
+      r.outputColorSpace = THREE.LinearSRGBColorSpace; r.debug.checkShaderErrors = false;
+      const scene = new THREE.Scene(), cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 400), bg = new THREE.Color();
+      cam.rotation.set(-Math.PI / 2, 0, 0); scene.background = bg;
+      st = { r: r, cv: cv, scene: scene, cam: cam, bg: bg, gg: new CM.GroundGL({ gGround: scene, r: r, pr: 1, camera: { fov: 35, near: 1 } }), geoKey: '', netKey: '', colKey: '', metro: [] };
+      cv.className = 'tk-bgc';
+      cv.addEventListener('webglcontextlost', function (e) {
+        e.preventDefault();
+        disable(st);
+        const redraw = contextListeners.get(cv.parentNode);
+        if (redraw) redraw();
+      });
+      return st;
+    };
+    const use = function (g) {
+      const S = init(); if (!S) return null;
+      try {
+        const K = CM.GroundGL.kit, Geo = CM.Geo, city = g.city, net = g.net, gg = S.gg, yr = Math.floor(g.year());
+        const geoKey = objectId(city) + ':' + yr + ':' + city.terrainVer + ':' + city.roadVersion;
+        if (S.geoKey !== geoKey) {
+          S.geoKey = geoKey; S.netKey = ''; S.colKey = ''; gg.clear(); S.metro = [];
+          const fan = function (list) { const b = new K.FanBuf(); for (const f of list) b.feature(f); return b.n ? b.geometry() : null; };
+          gg.fill('green', -50, fan([].concat(Geo.view('reserves'), Geo.view('woods'), Geo.view('parks'))));
+          gg.fill('water', -49, fan([].concat(Geo.view('water'), city.reclaimWater ? city.reclaimWater() : [])));
+          const rv = new K.LineBuf(); for (const l of Geo.waterLines || []) rv.poly(l.p, 0, l.w, false); gg.lines('rivers', -48, rv, { wp: 1 });
+          const r3 = new K.LineBuf(), r4 = new K.LineBuf();
+          for (const gr of city.roadGroups || []) { if (gr.cls < 3 || (gr.year != null && gr.year > yr)) continue; for (const p of gr.ways) (gr.cls >= 4 ? r4 : r3).poly(p, 0, 0, false); }
+          gg.lines('r3', -47, r3, { wp: 0.8 }); gg.lines('r4', -46, r4, { wp: 1.5 });
+        }
+        // 既有地铁（接管来的区段由上层的铁路图画）：每条线一层，3 像素；车站为灰边圆点
+        const netKey = objectId(net) + ':' + g.netVersion;
+        if (S.netKey !== netKey) {
+          S.netKey = netKey; S.colKey = ''; for (const n of S.metro) gg.drop(n); S.metro = [];
+          const MM = M(), by = new Map(), dots = new K.LineBuf();
+          for (const id in net.segments) {
+            const sg = net.segments[id]; if (sg.tk) continue;
+            const L = net.lines[sg.line]; if (!L || !net.stations[sg.a] || !net.stations[sg.b]) continue;
+            const pts = MM.segGeom(net, sg, city).pts; if (!pts || pts.length < 2) continue;
+            let b = by.get(sg.line); if (!b) by.set(sg.line, b = new K.LineBuf());
+            const flat = []; for (const p of pts) flat.push(p[0], p[1]); b.poly(flat, 0, 0, false);
+          }
+          for (const id in net.stations) { const s0 = net.stations[id]; if (s0.v || s0.tk) continue; dots.seg(s0.x, s0.y, s0.x + 1e-4, s0.y, 0, 0, 0); }
+          let k = 0;
+          by.forEach(function (b, lid) { const n = 'm:' + lid; if (gg.lines(n, -40 + k * 0.001, b, { wp: 3 })) S.metro.push(n); k++; });
+          if (gg.lines('dotEdge', -30, dots, { wp: 6.4 })) S.metro.push('dotEdge');
+          if (gg.lines('dotFill', -29, dots, { wp: 4 })) S.metro.push('dotFill');
+        }
+        return S;
+      } catch (e) { disable(S, e); return null; }
+    };
+    const render = function (el, g, W, H, F, v, col) {
+      const S = st, rw = el.clientWidth, rh = el.clientHeight; if (!S || S.failed || !rw || !el.isConnected) return false;
+      const K = CM.GroundGL.kit, gg = S.gg, dpr = Math.min(2, window.devicePixelRatio || 1);
+      if (S.pr !== dpr || S.w !== rw || S.h !== rh) { S.pr = dpr; S.w = rw; S.h = rh; S.r.setPixelRatio(dpr); S.r.setSize(rw, rh, false); }
+      const AXc = CM.Accessibility;
+      const ck = col.land + col.water + col.green + col.road + (AXc ? AXc.flag() + document.documentElement.dataset.theme : '');
+      if (S.colKey !== ck) {
+        S.colKey = ck; S.bg.set(col.land);
+        const set = function (n, c, a) { const L = gg.layers.get(n); if (!L) return; const q = K.parseColor(c); L.mat.uniforms.uColor.value.set(q[0], q[1], q[2], q[3] * a); };
+        set('green', col.green, 0.55); set('water', col.water, 0.55); set('rivers', col.water, 0.55); set('r3', col.road, 0.55); set('r4', col.road, 0.55);
+        for (const n of S.metro) {
+          const L = n.startsWith('m:') && g.net.lines[n.slice(2)];
+          if (L) set(n, AXc ? AXc.line(L) : L.color, 0.42);
+        }
+        set('dotEdge', '#6b7280', 0.42); set('dotFill', col.land, 1);
+      }
+      // 小地图坐标：底图单位 u = (x − cell[0]) × sc，屏幕 = 底图 × k + (tx, ty)；正交相机覆盖当前视图
+      const sc = F.sc, xl = F.cell[0] + (0 - v.tx) / v.k / sc, xr = F.cell[0] + (W - v.tx) / v.k / sc, yt = F.cell[1] + (0 - v.ty) / v.k / sc, yb = F.cell[1] + (H - v.ty) / v.k / sc, c = S.cam;
+      c.left = -(xr - xl) / 2; c.right = (xr - xl) / 2; c.top = (yb - yt) / 2; c.bottom = -(yb - yt) / 2; c.updateProjectionMatrix();
+      c.position.set((xl + xr) / 2, 200, (yt + yb) / 2); c.updateMatrixWorld(true);
+      S.r.getDrawingBufferSize(gg.S.uRes.value); gg.S.uLW.value = dpr; gg.S.uPPC.value = 1; gg.S.uAlpha.value = 1;
+      S.r.render(S.scene, c);
+      return true;
+    };
+    return { use: use, render: render, disable: disable, watch: function (el, redraw) { contextListeners.set(el, redraw); } };
+  })();
   T.mapView = function (g, R, sel, plan, view, onPick) {
     const G = T.graph(R), t = g.year(), cov = T.covered(g.net, R), on = new Set(), F = frameOf(R), W = F.W, H = F.H;
     if (plan && plan.path) for (let i = 0; i + 1 < plan.path.length; i++) on.add(ekey(plan.path[i], plan.path[i + 1]));
     const f1 = function (v) { return v.toFixed(1); };
     let lines = '';
-    const L = []; G.edges.forEach(function (e) { L.push({ e: e, k: on.has(e.k) ? 'sel' : cov.has(e.k) ? 'taken' : edgeOpen(e, t) ? 'open' : 'off' }); });
+    const L = []; sectionRails(g.net, R, t).forEach(function ({ e, rail }) { L.push({ rail, k: on.has(e.k) ? 'sel' : cov.has(e.k) ? 'taken' : edgeOpen(e, t) ? 'open' : 'off' }); });
     const order = { off: 0, open: 1, taken: 2, sel: 3 }; L.sort(function (a, b) { return order[a.k] - order[b.k]; });
-    for (const x of L) { const pts = simplify(T.railBetween(R, G.st.get(x.e.a), G.st.get(x.e.b)).pts.map(function (p) { return [F.X(p[0]), F.Y(p[1])]; }), 0.25); lines += '<polyline class="tk-l ' + x.k + '" points="' + pts.map(function (p) { return f1(p[0]) + ',' + f1(p[1]); }).join(' ') + '"' + (x.k === 'taken' ? ' style="stroke:' + esc(R.color || '#1f9d63') + '"' : '') + '/>'; }
+    for (const x of L) { const pts = simplify(x.rail.pts.map(function (p) { return [F.X(p[0]), F.Y(p[1])]; }), 0.25); lines += '<polyline class="tk-l ' + x.k + '" points="' + pts.map(function (p) { return f1(p[0]) + ',' + f1(p[1]); }).join(' ') + '"' + (x.k === 'taken' ? ' style="stroke:' + esc(R.color || '#1f9d63') + '"' : '') + '/>'; }
     // 站名：环线放在圈外，其余放在线路一侧（竖向的线放右侧、横向的放上方），和已放的站名或车站重叠时换到另一侧或上下错开（按底图比例算一次，放大后只会更松）
     const ends = plan && plan.path ? [plan.path[0], plan.path[plan.path.length - 1]] : [];
     const P0 = R.stops.map(function (q) { const p = T.stopPos(R, q); return { s: q, x: F.X(p.x), y: F.Y(p.y), open: T.usable(g.net, R, q, t) }; });
@@ -474,9 +671,9 @@
     }
     const svg = '<svg class="tk-svg" viewBox="0 0 ' + W + ' ' + H + '" xmlns="' + SVGNS + '" role="group">' +
       '<g class="tk-zoom">' + lines + '</g><g class="tk-stops">' + stops + '</g></svg>';
+    let GL = MiniGL.use(g);
     const el = h('div', { class: 'tk-map', html: svg });
-    const cv = document.createElement('canvas');
-    let BG = null, MT = null;
+    let cv = GL ? GL.cv : document.createElement('canvas'), BG = null, MT = null;
     cv.className = 'tk-bgc'; el.insertBefore(cv, el.firstChild);
     const svgEl = el.querySelector('svg'), zg = svgEl.querySelector('.tk-zoom'), stG = Array.from(svgEl.querySelectorAll('.tk-st'));
     const base0 = stG.map(function (n) { return [+n.getAttribute('data-x'), +n.getAttribute('data-y')]; });
@@ -506,11 +703,17 @@
     const readCol = function () { if (!col) { const cs = getComputedStyle(el); col = { land: cs.getPropertyValue('--tk-land').trim() || '#f6f3ec', water: cs.getPropertyValue('--tk-water').trim() || '#cfe3f3', green: cs.getPropertyValue('--tk-green').trim() || '#dcebd3', road: cs.getPropertyValue('--tk-road').trim() || '#b9b2a5' }; } return col; };
     const paintBg = function (fast) {
       const rw = el.clientWidth, rh = el.clientHeight; if (!rw || !el.isConnected) return false;
+      const palette = document.documentElement.dataset.theme;
+      if (theme !== palette) { theme = palette; col = full = base = null; }
+      if (GL) {
+        try { if (MiniGL.render(el, g, W, H, F, v, readCol())) return true; }
+        catch (e) { MiniGL.disable(GL, e); }
+        const next = document.createElement('canvas'); next.className = 'tk-bgc'; cv.replaceWith(next); cv = next;
+        GL = null;
+      }
       if (!BG) { BG = bgPaths(g, R, F); MT = metroPaths(g, R, F); }
       const dpr = Math.min(2, window.devicePixelRatio || 1), pw = Math.round(rw * dpr), ph = Math.round(rh * dpr), s0 = pw / W;
       if (cv.width !== pw || cv.height !== ph) { cv.width = pw; cv.height = ph; full = base = null; }
-      const palette = document.documentElement.dataset.theme;
-      if (theme !== palette) { theme = palette; col = full = base = null; }
       readCol();
       const c = cv.getContext('2d');
       if (fast && base) {
@@ -566,6 +769,7 @@
     el.appendChild(h('div', { class: 'tk-zctl' },
       btn('+', '放大', function () { zoomAt([W / 2, H / 2], 1.6); }), btn('−', '缩小', function () { zoomAt([W / 2, H / 2], 1 / 1.6); }),
       btn('⤢', '显示整条线路', function () { goal.k = 1; goal.tx = 0; goal.ty = 0; animate(); })));
+    if (GL) MiniGL.watch(el, function () { paintBg(false); });
     paint();
     el.view = v;
     return el;

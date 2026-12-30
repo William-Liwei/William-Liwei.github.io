@@ -6,8 +6,11 @@
   CM.Geo = Geo;
 
   // 增量编码折线 → Float32Array [x0,y0,x1,y1,…]
+  // 道路解码复用小型工作区。每条折线只保留精确长度的独立数组，避免持有整幅地图的缓冲区。
+  const scratch = new Float32Array(4096);
   function dec(s, from) {
-    const out = [];
+    const out = s.length + 2 <= scratch.length ? scratch : new Float32Array(s.length + 2);
+    let n = 0;
     let i = from || 0, x = 0, y = 0;
     while (i < s.length) {
       let r = 0, sh = 0, b;
@@ -16,9 +19,9 @@
       r = 0; sh = 0;
       do { b = s.charCodeAt(i++) - 63; r |= (b & 31) << sh; sh += 5; } while (b >= 32);
       y += (r & 1) ? ~(r >> 1) : (r >> 1);
-      out.push(x / 64, y / 64);
+      out[n++] = x / 64; out[n++] = y / 64;
     }
-    return new Float32Array(out);
+    return out.slice(0, n);
   }
   Geo.dec = dec;
   Geo.bbox = function (p) { return bboxOf(p); };
@@ -52,13 +55,24 @@
   };
   // 解码结果按数据源缓存：切换地图时不必重新解码
   const cache = new Map();
-  Geo.forget = function (G) { if (Geo.src !== G) cache.delete(G); };
   const KEYS = ['names', 'water', 'waterLines', 'roads', 'streets', 'rail', 'parks', 'reserves', 'woods', 'admin', 'places', 'streetBk'];
-  Geo.init = function () {
-    if (Geo.ready && Geo.src === CM.GEO) return Geo;
+  // 菜单使用预制图片。解除当前城市的引用，让 releaseGeos 一并回收解码缓存。
+  Geo.detach = function () {
+    Geo.ready = false; Geo.src = Geo.index = null;
+    for (const key of KEYS) delete Geo[key];
+  };
+  Geo.init = function (pack) {
+    const index = pack || (CM.MapTiles && CM.MapTiles.get(CM.GEO)) || null;
+    if (Geo.ready && Geo.src === CM.GEO && Geo.index === index) return Geo;
+    Geo.index = index;
     const G = CM.GEO, names = G.names;
     const hit = cache.get(G);
-    if (hit) { for (const k of KEYS) Geo[k] = hit[k]; Geo.src = G; Geo.ready = true; return Geo; }
+    if (hit) {
+      for (const k of KEYS) Geo[k] = hit[k];
+      if (index && index.counts.streets === Geo.streets.length) hit.streetBk = Geo.streetBk = index.grids.streets;
+      else if (Geo.streetBk.offsets) Geo.streetBk = Geo.buckets(Geo.streets, 4, CM.CFG.W, CM.CFG.H);
+      Geo.src = G; Geo.ready = true; return Geo;
+    }
     Geo.names = names;
     Geo.water = []; Geo.waterLines = [];
     for (const row of G.water) {
@@ -85,7 +99,7 @@
     Geo.woods = G.woods.map(function (r) { return polyFeat(r, names); });
     Geo.admin = (G.admin || []).map(function (r) { const f = polyFeat(r.slice(1), names); f.level = r[0]; return f; });
     Geo.places = G.places || [];
-    Geo.streetBk = Geo.buckets(Geo.streets, 4, CM.CFG.W, CM.CFG.H);
+    Geo.streetBk = index && index.counts.streets === Geo.streets.length ? index.grids.streets : Geo.buckets(Geo.streets, 4, CM.CFG.W, CM.CFG.H);
     const saved = {}; for (const k of KEYS) saved[k] = Geo[k];
     cache.set(G, saved);
     Geo.src = G; Geo.ready = true;
@@ -196,7 +210,9 @@
     }
   };
   // 粗线栅格化（半宽 hw，单位格）
-  Geo.stroke = function (mask, FW, FH, S, p, hw, val, onlyIf) {
+  Geo.stroke = function (mask, FW, FH, S, p, hw, val, onlyIf, origin) {
+    // 扩图后按旧原点计算窄河道到采样点的距离，避免恰好落在半宽上的点因浮点舍入改变水陆。
+    const ox = origin ? origin[0] * S : 0, oy = origin ? origin[1] * S : 0;
     const r = hw * S, r2 = r * r;
     for (let k = 0; k + 3 < p.length; k += 2) {
       const ax = p[k] * S, ay = p[k + 1] * S, bx = p[k + 2] * S, by = p[k + 3] * S;
@@ -207,7 +223,7 @@
         for (let x = x0; x <= x1; x++) {
           const px = x + 0.5, py = y + 0.5;
           let t = L > 0 ? ((px - ax) * dx + (py - ay) * dy) / L : 0; t = t < 0 ? 0 : (t > 1 ? 1 : t);
-          const qx = ax + dx * t - px, qy = ay + dy * t - py;
+          const qx = (ax - ox) + dx * t - (px - ox), qy = (ay - oy) + dy * t - (py - oy);
           if (qx * qx + qy * qy <= r2) { const i = y * FW + x; if (!onlyIf || onlyIf(mask[i])) mask[i] = val; }
         }
       }
@@ -277,8 +293,24 @@
     const i0 = U.clamp(Math.floor(x0 / t), 0, bk.TW - 1), i1 = U.clamp(Math.floor(x1 / t), 0, bk.TW - 1);
     const j0 = U.clamp(Math.floor(y0 / t), 0, bk.TH - 1), j1 = U.clamp(Math.floor(y1 / t), 0, bk.TH - 1);
     seen = seen || new Set();
-    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) for (const k of bk.b[j * bk.TW + i]) if (!seen.has(k)) { seen.add(k); out.push(k); }
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const cell = j * bk.TW + i;
+      const ids = bk.offsets ? bk.ids : bk.b[cell];
+      const start = bk.offsets ? bk.offsets[cell] : 0, end = bk.offsets ? bk.offsets[cell + 1] : ids.length;
+      for (let n = start; n < end; n++) {
+        const k = ids[n];
+        if (!seen.has(k)) { seen.add(k); out.push(k); }
+      }
+    }
     return out;
+  };
+  // 位图和后台绘制只取范围内的静态要素。保留原始顺序和整条环线，全图预览直接遍历。
+  Geo.visible = function (key, items, x0, y0, x1, y1) {
+    const index = Geo.index, grid = index && index.grids[key];
+    if (!grid || index.counts[key] !== items.length || (x1 - x0 >= CM.CFG.W && y1 - y0 >= CM.CFG.H)) return items;
+    const ids = Geo.query(grid, x0, y0, x1, y1);
+    ids.sort((a, b) => a - b);
+    return ids.map(i => items[i]);
   };
   // ---------- 铁路的显示规则与连续性（v2.9） ----------
   // 地铁线、主要走隧道的线路（规划中的城际等）不算地图上的铁路，地面图只有这些线路的地面段

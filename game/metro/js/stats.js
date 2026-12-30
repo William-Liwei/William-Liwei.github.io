@@ -40,8 +40,8 @@
       metricScope: local ? 'player' : 'world', scopeKey: local && local.scopeKey, scopeLabel: local && local.scopeLabel, ready: ready,
     };
   }
-  function timeline(g) {
-    const local = homeMetrics(g);
+  function timeline(g, whole) {
+    const local = whole ? null : homeMetrics(g);
     // Retain real money history at every date. Incompatible geographic records
     // become gaps in assessment charts; they must not be relabelled or rebased.
     let H = (g.history || []).map(function (row) {
@@ -55,7 +55,7 @@
       return r;
     });
     H.push(liveRec(g));
-    if (range !== 'all') H = H.slice(-(+range) - 1);
+    if (!whole && range !== 'all') H = H.slice(-(+range) - 1);
     return H;
   }
   function recLabel(r) { return r.live ? '当前 · ' + r.y + '年' + r.m + '月' + r.d + '日' : r.y + '年' + r.m + '月'; }
@@ -353,7 +353,7 @@
 
   function pageFinance(g, el) {
     const P = pal(), E = g.econ;
-    const H = timeline(g);
+    const H = timeline(g, true);
     let rows = E.ledger.map(function (r) { return { lab: r.y + '年' + r.m + '月', x: (r.y % 100 < 10 ? '0' : '') + r.y % 100 + '.' + r.m, r: r }; });
     if (E.ledger.length > 36) {
       const by = new Map();
@@ -377,8 +377,8 @@
       const T = CM.TOD, mn = g.model.net, sd = g.model.dailyStale ? null : g.model.stDaily, C = mn ? mn.C : null, dev = [];
       if (C && sd) C.stations.forEach(function (s, k) {
         const st = g.net.stations[s.id]; if (!owned(st) || !st.tod || k >= sd.inn.length) return;
-        const flow = sd.inn[k] + sd.out[k] + sd.xfer[k], hub = C.stationLines[k].size >= 2;
-        dev.push({ name: st.name, lv: st.tod, flow: flow, hub: hub, month: (T.stationDaily(st.tod, flow, hub, g.clock.y, g) - T.stationCost(st.tod, g.clock.y, st.size, hub)) * 30.4 });
+        const flow = sd.inn[k] + sd.out[k] + sd.xfer[k], hub = CM.Metro.isXfer(C, k);
+        dev.push({ name: st.name, lv: st.tod, flow: flow, hub: hub, month: (T.stationDaily(st.tod, flow, hub, g.clock.y, g, st) - T.stationCost(st.tod, g.clock.y, st.size, hub)) * 30.4 });
       });
       dev.sort(function (a, b) { return b.month - a.month; });
       const L12 = E.ledger.slice(-12), sum = function (k) { return L12.reduce(function (a, r) { return a + (r[k] || 0); }, 0); };
@@ -404,7 +404,7 @@
   }
   // ---------- 城市经济：GDP、增长率（游戏结果 / 预测 / 史实参考分开）、地方财政与地铁拨款、交通与周期 ----------
   function pageEcon(g, el) {
-    if (CM.Development) el.appendChild(CM.Development.panel(g));
+    if (CM.RegionalDevelopment) el.appendChild(CM.RegionalDevelopment.panel(g));
     const P = pal(), mv = CM.Macro && g.macro ? CM.Macro.view(g) : null;
     if (!mv) { el.appendChild(h('div', { class: 'empty-chart' }, '本地图没有启用城市经济模拟。')); return; }
     const st = mv.st, c = mv.cfg, recs = st.rec, L = mv.last, fc = mv.fc, free = g.econ.isFree();
@@ -613,6 +613,29 @@
     requestAnimationFrame(function () { syncTl(false); });
   }
   // ---------- 城市特色：招牌大卡 → 特色线（小列车停在当前年份）→ 其余机制的图鉴。内容都由机制库生成 ----------
+  let activeFind = null;
+  function closeFind() {
+    if (!activeFind) return;
+    const {button, thumb} = activeFind;
+    activeFind = null;
+    button.classList.remove('live');
+    button.setAttribute('aria-expanded', 'false');
+    button.replaceChildren(thumb);
+  }
+  function findPreview(q, url) {
+    const thumb = h('img', { src: url, alt: '' });
+    const button = h('button', { class: 'tr-artifact', 'data-tip': '查看出土文物（示意模型）', 'aria-label': '查看出土文物', 'aria-expanded': 'false', onclick: function () {
+      if (activeFind?.button === button) { closeFind(); return; }
+      // 同时只展开一件文物，避免在移动端占用多个 WebGL 上下文。
+      closeFind();
+      button.replaceChildren();
+      if (!CM.Artifact.mount(button, q.kind, q.id)) { button.appendChild(thumb); return; }
+      activeFind = {button, thumb};
+      button.classList.add('live');
+      button.setAttribute('aria-expanded', 'true');
+    } }, thumb);
+    return button;
+  }
   function pageTraits(g, el) {
     const T = CM.Traits, groups = T.view(g), seed = g.mapId, D = CM.DATA, mp = CM.curMap();
     const all = []; groups.forEach(function (m) { m.items.forEach(function (x) { x.mod = m; all.push(x); }); });
@@ -675,9 +698,12 @@
       if (!F.length) box.appendChild(h('div', { class: 'tr-find-empty' }, '还没有发现。保护区内的地下车站和隧道在确认建设时判定，草案栏会提示概率。'));
       for (const q of F) {
         const st = !q.fac ? { cls: '', text: '已入藏' } : now < q.from ? { cls: 'info', text: Math.floor(q.from) + ' 年展出' } : now < q.to + 2 ? { cls: 'good', text: '展示中' } : { cls: '', text: '已结束' };
-        const art = CM.Sketch ? CM.Sketch.traitArt('archaeo', q.id) : '';
-        const pic = art ? h('div', { class: 'tr-artifact still', html: art }) : h('span', { class: 'badge b-violet' }, CM.icon('search', 14));
-        box.appendChild(h('article', { class: 'tr-find' + (art ? ' has-art' : '') }, pic,
+        // 文物缩略图（v3.0）：点开在原处转动查看
+        const url = CM.Artifact ? CM.Artifact.thumb(q.kind, q.id, 64) : null;
+        const drawing = !url && CM.Sketch ? CM.Sketch.traitArt('archaeo', q.id) : '';
+        const pic = url ? findPreview(q, url)
+          : drawing ? h('div', { class: 'tr-artifact still', html: drawing }) : h('span', { class: 'badge b-violet' }, CM.icon('search', 14));
+        box.appendChild(h('article', { class: 'tr-find' + (url || drawing ? ' has-art' : '') }, pic,
           h('h4', null, h('span', null, q.site), ' · ', h('span', null, q.kind)),
           h('span', { class: 'tr-stamp ' + (st.cls || 'off') }, st.text),
           h('p', null, q.y + ' 年 ' + q.m + ' 月发现，调查与保护费 ' + U.fmtMoney(q.fee) + '。' + (q.fac ? '在' + q.facName + '展示：' + Math.floor(q.from) + '–' + Math.floor(q.to) + ' 年游客约多 ' + Math.round((q.k - 1) * 100) + '%，之后两年回落。' : '附近没有对外开放的景点，文物移交博物馆收藏。')),
@@ -751,17 +777,32 @@
     }
     const b = tabBtns[tab];
     if (!b || !b.offsetWidth) return;
+    b.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     if (instant) tabInd.style.transition = 'none';
     tabInd.style.width = b.offsetWidth + 'px'; tabInd.style.transform = 'translateX(' + b.offsetLeft + 'px)';
     tabInd.classList.add('ready');
     if (instant) { void tabInd.offsetWidth; tabInd.style.transition = ''; }
   }
   function renderBody(g, swap, keepScroll) {
+    closeFind();
     charts = [];
     if (!PAGES[tab]) tab = 'overview';
     const page = h('div', { class: 'stats-page' + (swap ? ' swap-in' : '') });
     const local = homeMetrics(g);
     if (local && (tab === 'overview' || tab === 'traffic' || tab === 'milestones')) page.appendChild(h('div', { class: 'note' }, local.scopeLabel + '；历史图表只连接相同范围的记录，旧全图记录保留为空档。财政、票务和自营线路客流按实际运营计算。'));
+    // 只改变历史趋势图。当前线站排行和年度收支保持原来的统计口径。
+    if (tab === 'overview' || tab === 'traffic') {
+      const en = CM.I18n?.get() === 'en';
+      const period = h('div', { class: 'seg-ctl sm', role: 'group', 'aria-label': en ? 'Trend period' : '趋势范围' });
+      for (const [k, title] of [['12', en ? '1 year' : '近 1 年'], ['36', en ? '3 years' : '近 3 年'], ['60', en ? '5 years' : '近 5 年'], ['all', en ? 'All' : '全部']]) {
+        period.appendChild(h('button', { class: k === range ? 'on' : '', 'aria-pressed': String(k === range), onclick: () => {
+          if (range === k) return;
+          range = k; renderBody(g, false, true);
+          body.querySelector('.ws-period .on')?.focus({ preventScroll: true });
+        } }, title));
+      }
+      page.appendChild(h('div', { class: 'ws-period' }, h('b', null, CM.icon('trend', 16), en ? 'Trend' : '历史趋势'), period));
+    }
     PAGES[tab](g, page);
     if ((tab === 'overview' || tab === 'regional') && CM.CityDynamics) page.appendChild(CM.CityDynamics.panel(ui, g));
     page.appendChild(h('div', { class: 'tiny muted stats-note' }, NOTES[tab] || NOTES._));
@@ -815,7 +856,7 @@
 
   const Stats = {
     open: function (u, t) { ui = u; if (t) { tab = t; if (t === 'milestones') msAt = null; } isOpen = true; ui.statsEl.classList.remove('hidden'); build(); render(); },
-    close: function () { if (!isOpen) return; isOpen = false; if (ui) { ui.statsEl.classList.add('hidden'); CM.Sound && CM.Sound.play('close'); } },
+    close: function () { if (!isOpen) return; closeFind(); isOpen = false; if (ui) { ui.statsEl.classList.add('hidden'); CM.Sound && CM.Sound.play('close'); } },
     isOpen: function () { return isOpen; },
     redraw: function () { if (isOpen) render(); },
     tick: function () { const g = game(); if (!isOpen || !g) return; if (signature(g) !== sig) renderBody(g, false, true); },

@@ -17,7 +17,7 @@
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="轨道纪元 Rail Epoch · 以轨道连接城市，让城市生长。">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="description" content="轨道纪元（Rail Epoch）：单人城市与区域轨道经营游戏。规划地铁、轻轨和市域铁路，连接城市、发展枢纽与TOD商业，支持中文和英语。">
+  <meta name="description" content="轨道纪元（Rail Epoch）v1.7：基于城市与地铁 v3.7 引擎，含 3D 地图、设计车站、澳门—珠海、首尔、苏州、青岛与六城扩图，保留社区上海全市与沪苏区域地图、独立公司经营与 TOD 商业。">
   <meta name="theme-color" content="#eaf1f7">
   <link rel="icon" type="image/png" sizes="32x32" href="img/rail-epoch-favicon.png">
   <link rel="icon" type="image/svg+xml" href="img/rail-epoch-icon.svg">
@@ -30,51 +30,91 @@
       if (t !== 'light' && t !== 'dark') t = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
       document.documentElement.setAttribute('data-theme', t);
       var z = s && Number(s.uiScale) > 0 && isFinite(Number(s.uiScale)) ? Number(s.uiScale) : 1;
-      if (window.matchMedia && window.matchMedia('(max-width: 760px), (max-width: 1024px) and (max-height: 520px) and (pointer: coarse)').matches) z = Math.max(0.85, z * 0.9);
+      if (window.matchMedia && window.matchMedia('(max-width: 760px), (max-width: 1024px) and (max-height: 520px) and (pointer: coarse)').matches) z = Math.max(0.75, z * 0.8);
       document.documentElement.style.setProperty('--uiz', String(z));
     })();
   </script>
-  <link rel="stylesheet" href="css/style.css">
-  <link rel="stylesheet" href="css/brand.css">
-  <link rel="stylesheet" href="css/line-edit.css">
-  <link rel="stylesheet" href="css/property.css">
-  <link rel="stylesheet" href="css/statistics.css">
-  <link rel="stylesheet" href="css/zoom-controls.css">
-  <link rel="stylesheet" href="css/minimap.css">
-  <link rel="stylesheet" href="css/company-roles.css">
-  <link rel="stylesheet" href="css/operators.css">
+  <style>
+    #boot { position:fixed; inset:0; z-index:2147483646; display:grid; place-items:center; overflow:auto; isolation:isolate; font:14px system-ui,"Microsoft YaHei",sans-serif; color:#f4fbff; background:radial-gradient(ellipse at 50% 44%,#173655,#08192f 68%,#061325); transition:opacity .28s; }
+    #boot::before { content:""; position:absolute; inset:0; z-index:-1; background:linear-gradient(90deg,#6dbcf409 1px,transparent 1px),linear-gradient(#6dbcf409 1px,transparent 1px); background-size:42px 42px; mask-image:radial-gradient(ellipse,#000,transparent 85%); }
+    #boot .boot-center { box-sizing:border-box; padding:24px 0; text-align:center; width:min(78vw,410px); }
+    #boot img { width:clamp(60px,14vh,104px); height:auto; filter:drop-shadow(0 5px 24px #3ca7ec55); animation:boot-arrive .6s ease-out both; }
+    #boot h1 { font-size:clamp(24px,6vw,38px); margin:8px auto 0; font-weight:800; line-height:1.35; color:white; letter-spacing:.09em; }
+    #boot small { display:block; font:600 11px/2.3 system-ui; color:#a8caeb; letter-spacing:.31em; }
+    #boot .boot-line { position:relative; height:5px; margin:clamp(32px,7vh,66px) 5px 19px; background:#39516d; border-radius:6px; }
+    #boot .boot-line::after { content:""; position:absolute; inset:-5px -7px; background:radial-gradient(circle at center,#0c2038 0 3px,#daeeff 3.5px 5.5px,transparent 6px) center/20% 100% repeat-x; }
+    #boot .boot-done { position:relative; width:var(--loaded,0%); height:100%; border-radius:6px; background:linear-gradient(90deg,#2ca3fe,#68ffe7); transition:width .22s ease; box-shadow:0 0 12px #63f5ea66; }
+    #boot .boot-train { position:absolute; right:-13px; bottom:7px; width:36px; height:13px; border-radius:3px 10px 3px 3px; background:#effaff; border-bottom:3px solid #42cbbc; animation:boot-ride .64s ease-in-out infinite alternate; }
+    #boot .boot-train::before { content:""; position:absolute; inset:3px 2px 3px 3px; border-radius:1px 5px 1px 1px; background:repeating-linear-gradient(90deg,#203e5b 0 6px,transparent 6px 8px); }
+    #boot .boot-train::after { content:""; position:absolute; top:8px; right:0; width:4px; height:2px; background:#fff; box-shadow:4px 0 8px 2px #fff9; }
+    #boot .boot-label { display:flex; gap:10px; justify-content:space-between; align-items:baseline; line-height:1.6; text-align:left; color:#bfd8f2; }
+    #boot output { color:#72ede0; font-variant-numeric:tabular-nums; }
+    #boot button { margin:18px auto 0; padding:10px 24px; border:0; border-radius:12px; background:#74e7e0; color:#091f36; cursor:pointer; font-weight:700; }
+    #boot [hidden] { display:none; }
+    #boot.ready { opacity:0; pointer-events:none; }
+    @keyframes boot-ride { to { transform:translateY(-1.5px) } }
+    @keyframes boot-arrive { from { opacity:0; transform:translateY(9px) } }
+    @media (prefers-reduced-motion:reduce) { #boot,#boot * { animation:none!important; transition:none!important; } }
+  </style>
 </head>
 <body>
   <canvas id="map" aria-label="城市地图"></canvas>
+  <div id="maplight" aria-hidden="true"></div>
   <div id="menubg" aria-hidden="true"><div class="mbg-cam"><i class="mbg-l"></i><i class="mbg-d"></i></div></div>
-  <div id="app"></div>
-  <noscript>本游戏需要启用 JavaScript。</noscript>
-  <script src="js/util.js?v=19f0bffa69121d1c"></script>
+  <div id="app" inert></div>
+  <noscript><style>#boot,#map,#menubg { display:none }</style>本游戏需要启用 JavaScript。</noscript>
+  <div id="boot">
+    <div class="boot-center">
+      <img src="img/rail-epoch-mark-white.svg" alt="" width="104" height="104">
+      <h1>轨道纪元</h1><small>RAIL EPOCH</small>
+      <div class="boot-line" role="progressbar" aria-label="加载进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="boot-done"><i class="boot-train"></i></div></div>
+      <div class="boot-label"><span role="status">正在加载游戏资源…</span><output>0%</output></div>
+      <button type="button" hidden>重新加载</button>
+    </div>
+  </div>
+  <template id="startup">
+  <link rel="stylesheet" href="css/style.css?v=e41d9c6b55bee5c8">
+  <link rel="stylesheet" href="css/brand.css?v=479b9dd313fd189b">
+  <link rel="stylesheet" href="css/line-edit.css?v=f4ddd9df319c4bba">
+  <link rel="stylesheet" href="css/property.css?v=d93ecf55d900cc1a">
+  <link rel="stylesheet" href="css/statistics.css?v=9cbc88c8a5695d12">
+  <link rel="stylesheet" href="css/zoom-controls.css?v=6c9f3278e744bb87">
+  <link rel="stylesheet" href="css/minimap.css?v=a455154a886ee194">
+  <link rel="stylesheet" href="css/company-roles.css?v=b92af9228a80c6f0">
+  <link rel="stylesheet" href="css/operators.css?v=27e87e3e5666c836">
+  <link rel="stylesheet" href="css/development.css?v=9eacbbaa1e2b2769">
+  <link rel="stylesheet" href="css/mobility.css?v=d3e5d25fb19070dc">
+  <link rel="stylesheet" href="css/screens.css?v=d79c35430fddf21d">
+  <link rel="stylesheet" href="css/map-shell.css?v=f07709e1f64d50e8">
+  <link rel="stylesheet" href="css/layers.css?v=7aa114b2fdfed989">
+  <link rel="stylesheet" href="css/station-studio.css?v=14df08d1c2ececb3">
+  <script src="js/util.js?v=0c40af6c91140f67"></script>
   <script src="js/vendor/opencc/cn2t.js?v=d66d920069ab526d"></script>
   <script src="js/vendor/pinyin/pinyin-pro.js?v=a488173470768ace"></script>
-  <script src="js/locales/en.js?v=978c2ac3bff41aaa"></script>
-  <script src="js/i18n.js?v=b6cf4eed7086fd1e"></script>
-  <script src="js/config.js?v=5af4fadd95e61826"></script>
+  <script src="js/locales/en.js?v=683448e1955e5129"></script>
+  <script src="js/i18n.js?v=22b4693703d0f817"></script>
+  <script src="js/config.js?v=0142c4b100397aa0"></script>
   <script src="js/accessibility.js?v=c650e9c32c81a28b"></script>
-  <script src="js/news.js?v=e53212cd7cdd1026"></script>
-  <script src="js/legal.js?v=cbdfa40d65c8920e"></script>
-  <script src="js/geo_gz.js?v=c8a384cf76fee1bd"></script>
-  <script src="js/geo.js?v=3d09daa9951ae0a7"></script>
-  <script src="js/data_gz.js?v=29936a8b36e70817"></script>
-  <script src="js/data_tutorial.js?v=f2b985f43d2ff8b7"></script>
+  <script src="js/news.js?v=fa889f6e16938c54"></script>
+  <script src="js/legal.js?v=8d3f3d6c90db954c"></script>
+  <script src="js/geo_gz.js" type="application/city-metro-geo"></script>
+  <script src="js/geo-index.js?v=1196098b7b472dcc"></script>
+  <script src="js/geo.js?v=e6ca6be905e44145"></script>
+  <script src="js/data_gz.js?v=4a2015aad948b17c"></script>
+  <script src="js/data_tutorial.js?v=1f4ea9c1fdb3d617"></script>
   <script src="js/geo_hz.js" type="application/city-metro-geo"></script>
-  <script src="js/geo-index.js?v=c92c942592b74317"></script>
-  <script src="js/data_hz.js?v=bff0dffd1c7bfb8f"></script>
+  <script src="js/map-tiles.js?v=125ea9e04664dc40"></script>
+  <script src="js/data_hz.js?v=bc4d5be021e74ffc"></script>
   <script src="js/geo_hk.js" type="application/city-metro-geo"></script>
-  <script src="js/data_hk.js?v=c47dcdf845fcf0d8"></script>
+  <script src="js/data_hk.js?v=41cbce5554e11db7"></script>
   <script src="js/geo_tk.js" type="application/city-metro-geo"></script>
-  <script src="js/data_tk.js?v=4630c825dd184a93"></script>
+  <script src="js/data_tk.js?v=a51cece5ad609255"></script>
   <script src="js/geo_tp.js" type="application/city-metro-geo"></script>
-  <script src="js/data_tp.js?v=22a224a8a71961a2"></script>
+  <script src="js/data_tp.js?v=9a699250a99e26f3"></script>
   <script src="js/geo_pa.js" type="application/city-metro-geo"></script>
-  <script src="js/data_pa.js?v=b43de2796e5832ad"></script>
+  <script src="js/data_pa.js?v=67af13c5f4ce4ada"></script>
   <script src="js/geo_wh.js" type="application/city-metro-geo"></script>
-  <script src="js/data_wh.js?v=61bbf93e070fcaed"></script>
+  <script src="js/data_wh.js?v=6a363dc4fbf8ed31"></script>
   <script src="js/geo_sh.js?v=06301dca3aaf9365"></script>
   <script src="js/geo_sh_region.js?v=ebb7bd4d9266de09"></script>
   <script src="js/data_sh.js?v=f0355d04a7bca58d"></script>
@@ -83,112 +123,308 @@
   <script src="js/geo_sh_city.js?v=8106b034be5b4a49"></script>
   <script src="js/data_sh_city.js?v=f62e84a7b4b90293"></script>
   <script src="js/geo_sh_official.js" type="application/city-metro-geo"></script>
-  <script src="js/data_sh_official.js?v=89f8d88be54fd74c"></script>
-  <script src="js/geo_bj.js?v=f9bb80d0d19689f2"></script>
-  <script src="js/data_bj.js?v=e5c3b4a56ab6c5a6"></script>
+  <script src="js/data_sh_official.js?v=7a0638f7d1bcaddb"></script>
+  <script src="js/geo_bj.js" type="application/city-metro-geo"></script>
+  <script src="js/data_bj.js?v=1754e7512afbbb57"></script>
   <script src="js/geo_ld.js" type="application/city-metro-geo"></script>
-  <script src="js/data_ld.js?v=45ea23ccbe9a6288"></script>
+  <script src="js/data_ld.js?v=90ba9ce99905ec68"></script>
   <script src="js/geo_sz.js" type="application/city-metro-geo"></script>
-  <script src="js/data_sz.js?v=7fa9ab82624ebae2"></script>
+  <script src="js/data_sz.js?v=bb23b1b1d8391b7b"></script>
   <script src="js/geo_sg.js" type="application/city-metro-geo"></script>
-  <script src="js/data_sg.js?v=650b4202aca8b794"></script>
+  <script src="js/data_sg.js?v=77fe075345e6cccd"></script>
   <script src="js/geo_ny.js" type="application/city-metro-geo"></script>
-  <script src="js/data_ny.js?v=d08d0f6f0fe7fb0d"></script>
+  <script src="js/data_ny.js?v=a0570e71c0660703"></script>
   <script src="js/geo_sy.js" type="application/city-metro-geo"></script>
-  <script src="js/data_sy.js?v=21c886c4d24645bb"></script>
+  <script src="js/data_sy.js?v=add4d4e8d5a34901"></script>
   <script src="js/geo_nj.js" type="application/city-metro-geo"></script>
-  <script src="js/data_nj.js?v=c4aa20bd7729f5f3"></script>
+  <script src="js/data_nj.js?v=21bc466df802b7e9"></script>
   <script src="js/geo_mi.js" type="application/city-metro-geo"></script>
-  <script src="js/data_mi.js?v=84aeefe14864671b"></script>
+  <script src="js/data_mi.js?v=adc4584c4c01a735"></script>
   <script src="js/geo_tj.js" type="application/city-metro-geo"></script>
-  <script src="js/data_tj.js?v=e596a74d9a3223a0"></script>
+  <script src="js/data_tj.js?v=999c1b1c17a8d598"></script>
   <script src="js/geo_cq.js" type="application/city-metro-geo"></script>
-  <script src="js/data_cq.js?v=8e67345c02df4a75"></script>
+  <script src="js/data_cq.js?v=937297788696f28b"></script>
   <script src="js/geo_cd.js" type="application/city-metro-geo"></script>
-  <script src="js/data_cd.js?v=4371999d25c089a5"></script>
-  <script src="js/terminals.js?v=f7fee3ab04758c1a"></script>
-  <script src="js/traits.js?v=0cfcc15144806457"></script>
-  <script src="js/maps.js?v=a83830aaa93a1d42"></script>
+  <script src="js/data_cd.js?v=19af0d6ad34455ed"></script>
+  <script src="js/geo_qd.js" type="application/city-metro-geo"></script>
+  <script src="js/data_qd.js?v=6c22539b51c9df21"></script>
+  <script src="js/geo_mz.js" type="application/city-metro-geo"></script>
+  <script src="js/data_mz.js?v=99c5147123c96f8d"></script>
+  <script src="js/geo_se.js" type="application/city-metro-geo"></script>
+  <script src="js/data_se.js?v=18210479d749165d"></script>
+  <script src="js/geo_su.js" type="application/city-metro-geo"></script>
+  <script src="js/data_su.js?v=f22c4f06c379c8c8"></script>
+  <script src="js/terminals.js?v=5fae7857b7e92b3d"></script>
+  <script src="js/traits.js?v=284757ff0608bfc5"></script>
+  <script src="js/maps.js?v=0a5c7bd5eddf3b99"></script>
   <script src="js/company-roles.js?v=739559515c84685e"></script>
-  <script src="js/juris.js?v=54e53980fd3f8c60"></script>
-  <script src="js/eventfx.js?v=84e95359b1abe913"></script>
-  <script src="js/data_eras.js?v=bf8d6797ed756496"></script>
-  <script src="js/facility.js?v=9c159b386833f397"></script>
+  <script src="js/juris.js?v=6fdd7ff337da266b"></script>
+  <script src="js/eventfx.js?v=b26350cf37598ebf"></script>
+  <script src="js/data_eras.js?v=8b751c857525e79e"></script>
+  <script src="js/facility.js?v=1d1c3efa964b8959"></script>
+  <script src="js/lifemap-cn.js?v=1f63e60be319eccb"></script>
+  <script src="js/lifemap-east.js?v=461d800992ecc735"></script>
+  <script src="js/lifemap-west.js?v=afac88b91854fee1"></script>
+  <script src="js/life.js?v=15b33edf184b0173"></script>
   <script src="js/eras.js?v=df864a41fe5ba26a"></script>
-  <script src="js/city.js?v=0626c26ba61cba8a"></script>
+  <script src="js/city.js?v=b6e9a2becae46938"></script>
   <script src="js/rail-systems.js?v=d2ee33b5a08e3ccb"></script>
-  <script src="js/metro.js?v=a2466b026fd23ffb"></script>
+  <script src="js/metro.js?v=e8da64d8e0c38643"></script>
+  <script src="js/station-design.js?v=81f58eac57fe166e"></script>
+  <script src="js/station-flow.js?v=3471eb6ca93a0256"></script>
   <script src="js/road-kernel.js?v=6a8550f05ce80d4f"></script>
-  <script src="js/sim.js?v=88889dd2bceacaf3"></script>
-  <script src="js/bgnet.js?v=5c6f778ff31ebe9b"></script>
-  <script src="js/economy.js?v=6afa538c60ab50b8"></script>
+  <script src="js/mobility.js?v=797b9de90ab1f44e"></script>
+  <script src="js/sim.js?v=e759e7c0f60cc853"></script>
+  <script src="js/bgnet.js?v=5222bd9bf43efe53"></script>
+  <script src="js/economy.js?v=07f0fe11e76a0c69"></script>
   <script src="js/property.js?v=15c2d8a7966b0f41"></script>
   <script src="js/future.js?v=2546e1f267a018ca"></script>
-  <script src="js/development.js?v=d7b5903749a5da23"></script>
-  <script src="js/guangfo.js?v=975f77edc9de6c61"></script>
-  <script src="js/taskplans.js?v=037eca1e82899caf"></script>
-  <script src="js/macro.js?v=338159218313d82b"></script>
+  <script src="js/regional-development.js?v=63d85b6f5f6469c8"></script>
+  <script src="js/guangfo.js?v=e93e888292f61114"></script>
+  <script src="js/taskplans.js?v=92df9074e8570198"></script>
+  <script src="js/macro.js?v=bedd38a8144a7f1a"></script>
   <script src="js/npc-progression.js?v=d520ba28133dd28d"></script>
   <script src="js/operators.js?v=10f662edfca752d0"></script>
   <script src="js/regional-metrics.js?v=3b6508b39356f6b0"></script>
   <script src="js/player-metrics.js?v=027c1a34d9ae02d5"></script>
   <script src="js/city-dynamics.js?v=492bec60f47025fb"></script>
-  <script src="js/citylink.js?v=67185f44ade679f6"></script>
-  <script src="js/simplan.js?v=cdfb504d077ddcc3"></script>
-  <script src="js/game.js?v=7d14f496b895eceb"></script>
-  <script src="js/milestones.js?v=904a00c13825db06"></script>
-  <script src="js/sim-stamp.js?v=335ae02e6d4cc9d1"></script>
-  <script src="js/traffic-cache.js?v=2de53f78055e75ed"></script>
-  <script src="js/save.js?v=31c48065649527e5"></script>
-  <script src="js/render.js?v=e5236cce04b0c54e"></script>
-  <script src="js/sites.js?v=ae777e84b9b7a6ee"></script>
-  <script src="js/scenery.js?v=3e34e0760c20b329"></script>
-  <script src="js/agents.js?v=a6e36f4013203598"></script>
-  <script src="js/bgtransit.js?v=babb4c5e51d25728"></script>
-  <script src="js/icons.js?v=852b8cd108bd516b"></script>
-  <script src="js/settings.js?v=32fd056957ad38d9"></script>
-  <script src="js/keys.js?v=6a3f3c467d08e5eb"></script>
+  <script src="js/citylink.js?v=12ca7147b555d6a2"></script>
+  <script src="js/simplan.js?v=2faee6371a21e2ca"></script>
+  <script src="js/game.js?v=6ca4a9c72973e854"></script>
+  <script src="js/urban.js?v=389f5bc69bfa4354"></script>
+  <script src="js/development-needs.js?v=a5711e1968c0c9a7"></script>
+  <script src="js/development-stories.js?v=6618ea8e944c4fc0"></script>
+  <script src="js/development.js?v=d120daa63a1f2d9b"></script>
+  <script src="js/milestones.js?v=c12b61088e9bf059"></script>
+  <script src="js/sim-stamp.js?v=7a543300c0b36bac"></script>
+  <script src="js/traffic-cache.js?v=f631eae6fc702b93"></script>
+  <script src="js/save.js?v=54190e3fb68e1d35"></script>
+  <script src="js/road-plan.js?v=0b41738fbceeb179"></script>
+  <script src="js/native-mesh.js?v=929bfc7be39e0a04"></script>
+  <script src="js/native-parcels.js?v=5b06a26ef87e4d26"></script>
+  <script src="js/native-trains.js?v=16d76045638699dc"></script>
+  <script src="js/native-buildings.js?v=bf05d40a2a1dfacc"></script>
+  <script src="js/native-architecture.js?v=43f228c4d6ff4656"></script>
+  <script src="js/native-estates.js?v=bb1f3514d8927d8d"></script>
+  <script src="js/native-sites.js?v=8bc17f5b3e6df2fa"></script>
+  <script src="js/vendor/three/three.min.js?v=8d19ec2cf0629574"></script>
+  <script src="js/models3d.js?v=05ce68f3d3f9ed90"></script>
+  <script src="js/models3d-landmarks.js?v=2fcf131628db7306"></script>
+  <script src="js/rail-view.js?v=6cbdcfa2589393db"></script>
+  <script src="js/actors3d.js?v=3c03328e142c9893"></script>
+  <script src="js/artifact3d.js?v=018a3edb2d62cfad"></script>
+  <script src="js/render-core.js?v=1f0b3af77222193f"></script>
+  <script src="js/site-walks.js?v=63b7710a8303b918"></script>
+  <script src="js/sites.js?v=cc835d7537b41a3a"></script>
+  <script src="js/game-gpu.js?v=977abd284b30f4ab"></script>
+<script src="js/view3d.js?v=7f4a0e846ce5095d"></script>
+  <script src="js/festivals.js?v=037e55f8f291baf7"></script>
+  <script src="js/flights3d.js?v=733b973d8ffd72d0"></script>
+  <script src="js/metro3d.js?v=fc6f0d40fed4920d"></script>
+  <script src="js/groundgl.js?v=3bd33f90bfd169ba"></script>
+  <script src="js/buildings.js?v=dce06d43b8573dc1"></script>
+  <script src="js/render.js?v=0fb072bb7c7d79ed"></script>
+  <script src="js/analysis.js?v=050dafcaf9f577fa"></script>
+  <script src="js/scenery.js?v=695a5ff9036aba21"></script>
+  <script src="js/agents.js?v=53a74c9e2d0f8032"></script>
+  <script src="js/ferry-model.js?v=7184d689982f493c"></script>
+<script src="js/bgtransit.js?v=0e5c7c7aea833634"></script>
+  <script src="js/icons.js?v=6f9e6054568616fc"></script>
+  <script src="js/settings.js?v=4228f0ad23771349"></script>
+  <script src="js/keys.js?v=2603064bfde006b2"></script>
   <script src="js/grid.js?v=8f4c0a1506361f3e"></script>
-  <script src="js/sound.js?v=b7b299fe4b19c4dd"></script>
-  <script src="js/soundscape.js?v=225db38009184db2"></script>
-  <script src="js/tools.js?v=5099f45a77cdc032"></script>
+  <script src="js/sound.js?v=45ecfb8b569e6648"></script>
+  <script src="js/soundscape.js?v=3a82c938944dc426"></script>
+  <script src="js/tools.js?v=265688684a9f661a"></script>
   <script src="js/zoom-controls.js?v=4fe3437d676fe460"></script>
-  <script src="js/ui.js?v=6436c888522db08d"></script>
-  <script src="js/screens.js?v=63c86f803b99a255"></script>
-  <script src="js/sketch.js?v=1ba883772cc0e987"></script>
-  <script src="js/pages.js?v=99c486dc59b7426c"></script>
+  <script src="js/ui.js?v=9c9ec241328c2a08"></script>
+  <script src="js/screens.js?v=b557c2486910b578"></script>
+  <script src="js/sketch.js?v=2deb0624eaa5401b"></script>
+  <script src="js/pages.js?v=ed877895ec643de0"></script>
+  <script src="js/development-ui.js?v=2022e1b1eee101d1"></script>
+  <script src="js/mobility-ui.js?v=dfb107e7bd594a12"></script>
   <script src="js/corp.js?v=6ae0b7e25e6295c6"></script>
-  <script src="js/fleet.js?v=2eb330100f8b5b66"></script>
+  <script src="js/fleet.js?v=76c60877c94ee90a"></script>
   <script src="js/automation.js?v=ae6a4c4858ec06ea"></script>
   <script src="js/auto-tod.js?v=2a550cb35f6b34fa"></script>
   <script src="js/auto-land.js?v=51a11ba233d48bc7"></script>
-  <script src="js/impact.js?v=7c25430dfc6dd1fb"></script>
+  <script src="js/impact.js?v=c23b7e24b2486277"></script>
   <script src="js/reports.js?v=8c7a69b9718bc23b"></script>
-  <script src="js/journey.js?v=881dde5d6246faec"></script>
-  <script src="js/folks.js?v=d52add65812bc67e"></script>
-  <script src="js/voices.js?v=2547bd120f0dd902"></script>
+  <script src="js/journey.js?v=a105ebe4edcc2e2d"></script>
+  <script src="js/folks.js?v=40db6d029cc90dae"></script>
+  <script src="js/voices.js?v=5342633db84a5f41"></script>
   <script src="js/ops-data.js?v=219d4c389716896c"></script>
-  <script src="js/takeover.js?v=93cebabb4dbe63e9"></script>
-  <script src="js/opsapp.js?v=97bbb7b51f0b6dd0"></script>
+  <script src="js/takeover.js?v=27e38f0cc89ad401"></script>
+  <script src="js/opsapp.js?v=524f5b8d8ab44eb4"></script>
   <script src="js/auto-alerts.js?v=b1a2e455ded1c781"></script>
   <script src="js/line-edit.js?v=10b3d3088b180ae9"></script>
   <script src="js/hubs.js?v=476e1186ce75c2c2"></script>
   <script src="js/statistics.js?v=0b8cb8e0cf8e8bed"></script>
-  <script src="js/todo.js?v=15fd2dc251e06ece"></script>
-  <script src="js/stats.js?v=19dc636e6e6eb570"></script>
+  <script src="js/todo.js?v=4d5c891488648ac7"></script>
+  <script src="js/stats.js?v=18fbcf83d53d8a3d"></script>
   <script src="js/netlayout.js?v=4c31b255f928a754"></script>
-  <script src="js/netmap.js?v=60eba08b234d18f6"></script>
-  <script src="js/netreplay.js?v=0b86f6026185823c"></script>
-  <script src="js/review.js?v=2fe80b6feae93edc"></script>
-  <script src="js/follow.js?v=9d402792972cad41"></script>
-  <script src="js/tutorial.js?v=ca5d8766fb2bcf94"></script>
-  <script src="js/quick.js?v=8fa48ae43da27fde"></script>
-  <script src="js/v22-ui.js?v=51209dda10b585b3"></script>
+  <script src="js/netmap.js?v=e8227f27d8b0bb96"></script>
+  <script src="js/netreplay.js?v=835b29d355810eda"></script>
+  <script src="js/review.js?v=1d415cc6f11eb70f"></script>
+  <script src="js/follow.js?v=1cb324ec4559e3a6"></script>
+  <script src="js/tutorial.js?v=b435b51a0d3af3e0"></script>
+  <script src="js/quick.js?v=d992adf06c953959"></script>
+  <script src="js/v22-ui.js?v=2d429a21abc09064"></script>
   <script src="js/operator-controls.js?v=4452066aac4a853e"></script>
   <script src="js/edge-pan.js?v=568f3ca806f43135"></script>
   <script src="js/minimap.js?v=a3b6edc78f9800f9"></script>
-  <script src="js/menubg-data.js?v=b04946cfe8c57f9b"></script>
+  <script src="js/menubg-data.js?v=1aeb1ade1f48614f"></script>
   <script src="js/menubg.js?v=d2e3b814e36ebea5"></script>
-  <script src="js/main.js?v=e57f405e664ffbaa"></script>
+  <script src="js/workspace-ui.js?v=de937e5b0842dcf2"></script>
+  <script src="js/layers.js?v=36e78ba1a6517c76"></script>
+  <script src="js/map-shell.js?v=a205cf8fb38c5bd8"></script>
+  <script src="js/station-context.js?v=ea00ae72c12c7898"></script>
+  <script src="js/station-cut.js?v=c2e132af53d621d0"></script>
+  <script src="js/station-approaches.js?v=92aba2350aeb2688"></script>
+  <script src="js/station-scene.js?v=9633675bf466f9f4"></script>
+  <script src="js/station-preview.js?v=1a2caf7c4bf2930b"></script>
+  <script src="js/station-studio.js?v=616712df7ad54adb"></script>
+  <script src="js/main.js?v=5b28a00ae41523a3"></script>
+  </template>
+  <script>
+  // 启动期间加载通用资源与当前主题的预览。完整地图由开局和读档按需加载。
+  (() => {
+    const boot = document.getElementById('boot'), track = boot.querySelector('.boot-line');
+    const label = boot.querySelector('[role=status]'), percent = boot.querySelector('output'), retry = boot.querySelector('button');
+    const source = document.getElementById('startup').content;
+    const styles = [...source.querySelectorAll('link[rel=stylesheet]')];
+    const files = [...source.querySelectorAll('script[src]:not([type])')];
+    let lang;
+    try { lang = JSON.parse(localStorage.getItem('cm1.settings') || '{}').language; } catch (_) {}
+    const en = lang === 'en', tw = lang === 'zh-TW';
+    const msg = (cn, trad, english) => en ? english : tw ? trad : cn;
+    if (tw) boot.querySelector('h1').textContent = '軌道紀元';
+    if (en) { boot.querySelector('h1').textContent = 'Rail Epoch'; boot.querySelector('small').hidden = true; }
+    track.setAttribute('aria-label', msg('加载进度','載入進度','Loading progress'));
+    label.textContent = msg('正在加载游戏资源…','正在載入遊戲資源…','Loading game resources…');
+    retry.textContent = msg('重新加载','重新載入','Reload');
+    retry.onclick = () => location.reload();
+    const theme = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+    const images = ['img/logo-white.png', 'img/logo-navy.png', 'img/menu-bg-light.webp?v=d02e80db4e24f49d', 'img/menu-bg-dark.webp?v=fc4fcf2fa22dd1c2'];
+    const previews = source.querySelectorAll('script[type="application/city-metro-geo"]').length + 1;
+    let total = files.length + images.length + previews + 1 + styles.length; // 每份样式表及菜单就绪各计一次
+    let count = 0, stopped = false, timer, imageTimer;
+    let remaining = images.length + previews, ready = false;
+    const phase = (cn, trad, english) => { if (!stopped) label.textContent = msg(cn, trad, english); };
+    function fail(name) {
+      if (stopped) return;
+      stopped = true; clearTimeout(timer); clearTimeout(imageTimer);
+      label.textContent = msg('加载失败，请检查网络后重试。','載入失敗，請檢查網路後重試。','Loading failed. Check your connection and try again.') + (name ? ' ' + name.split('/').pop().split('?')[0] : '');
+      retry.hidden = false;
+    }
+    function guard() { clearTimeout(timer); timer = setTimeout(() => fail(''),60000); }
+    function loaded(increment = 1) {
+      if (stopped) return;
+      guard();
+      count += increment;
+      const n = Math.floor(count * 100 / total);
+      percent.textContent = n + '%';
+      track.setAttribute('aria-valuenow', n);
+      boot.style.setProperty('--loaded', n + '%');
+      if (count === total) {
+        stopped = true; clearTimeout(timer); clearTimeout(imageTimer);
+        window.removeEventListener('error', onError);
+        label.textContent = msg('加载完成','載入完成','Ready');
+        document.getElementById('app').inert = false;
+        requestAnimationFrame(() => {
+          boot.classList.add('ready');
+          setTimeout(() => boot.remove(), 300);
+          setTimeout(() => {
+            if (window.requestIdleCallback) window.requestIdleCallback(CM.prewarmLastMap, {timeout: 2500});
+            else CM.prewarmLastMap();
+          }, 1500);
+        });
+      }
+    }
+    function onError(e) { if (e.filename && e.filename.includes('/js/')) fail(e.filename); }
+    window.addEventListener('error', onError);
+    window.addEventListener('metro-ready', () => {
+      ready = true;
+      loaded();
+      if (!remaining) return;
+      phase('正在准备地图预览…','正在準備地圖預覽…','Preparing map previews…');
+      // 可选图片在弱网下继续后台下载，不能让一张慢图阻止开局。
+      imageTimer = setTimeout(() => {
+        total -= remaining;
+        remaining = 0;
+        loaded(0);
+      }, 1600);
+    }, {once:true});
+    window.addEventListener('metro-failed', () => fail(''), {once:true});
+    guard();
+    function imageDone() {
+      if (remaining && !stopped) { remaining--; loaded(); }
+    }
+    function warmImage(url, low) {
+      const image = new Image();
+      if (low) image.fetchPriority = 'low';
+      image.onload = image.onerror = imageDone;
+      image.src = url;
+    }
+    function fresh(url) { return url + (url.includes('?') ? '&' : '?') + 'retry=' + Date.now().toString(36); }
+    function style(url, second) {
+      const sheet = document.createElement('link');
+      sheet.rel = 'stylesheet'; sheet.href = url;
+      sheet.onerror = () => {
+        sheet.remove();
+        if (second) fail(url); else style(fresh(url), true);
+      };
+      sheet.onload = () => { loaded(); styled++; start(); };
+      document.head.appendChild(sheet);
+    }
+    // 先并发下载，再按依赖顺序执行。网络错误只重试缺失的文件，避免后续模块在依赖缺失时运行。
+    const urls = files.map(node => node.getAttribute('src'));
+    const main = urls.pop();
+    let styled = 0, next = 0;
+    function start() {
+      if (!stopped && styled === styles.length && next === urls.length) {
+        phase('正在读取本机存档…','正在讀取本機存檔…','Reading local saves…');
+        load(main, true);
+      }
+    }
+    function load(url, last, second) {
+      if (stopped) return;
+      const script = document.createElement('script');
+      script.async = false;
+      script.src = url;
+      script.onerror = () => {
+        script.remove();
+        if (second) fail(url); else load(fresh(url), last, true);
+      };
+      script.onload = () => {
+        if (stopped) return;
+        loaded();
+        if (last) {
+          if (!ready) phase('正在准备主菜单…','正在準備主選單…','Preparing the main menu…');
+          return;
+        }
+        const name = url.split('?')[0];
+        if (name === 'js/geo-index.js') {
+          phase('正在加载城市资料和预览…','正在載入城市資料和預覽…','Loading cities and previews…');
+          for (const pair of Object.values(CM.MAP_PREVIEWS)) warmImage(pair[theme], true);
+        } else if (name === 'js/maps.js') {
+          phase('正在加载模拟和渲染引擎…','正在載入模擬和繪圖引擎…','Loading simulation and graphics…');
+        } else if (name === 'js/ui.js') {
+          phase('正在加载游戏界面…','正在載入遊戲介面…','Loading interface…');
+        }
+        if (++next === urls.length) start(); else load(urls[next], false);
+      };
+      document.head.appendChild(script);
+    }
+    for (const link of styles) style(link.getAttribute('href'), false);
+    for (const url of [...urls, main]) {
+      const link = document.createElement('link');
+      link.rel = 'preload'; link.as = 'script'; link.href = url;
+      document.head.appendChild(link);
+    }
+    for (const url of images) warmImage(url, false);
+    load(urls[0], false);
+  })();
+  </script>
 </body>
 </html>

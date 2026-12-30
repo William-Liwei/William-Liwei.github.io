@@ -37,8 +37,14 @@
   Game.restore = function (s) { return drain(Game.restoreGen(s, true)); };
   // 片区提前开放的人口门槛按哪份人口比较：一图两城各按自己的人口曲线增长时（v3.9 广州—佛山），比较片区所属城市的人口；否则比较全图人口
   Game.regionPopFn = function (city, tot) {
-    const SP = CM.Juris && CM.Juris.sidePop ? CM.Juris.sidePop(city) : null;
-    return SP ? function (rg) { return SP[CM.Juris.regionOf(rg)] || 0; } : function () { return tot.pop; };
+    // 只有片区进入提前开放窗口时才需要人口，本月所有候选片区共用一次汇总。
+    let sides;
+    return function (rg) {
+      if (sides === undefined) sides = CM.Juris?.sidePop?.(city) || null;
+      if (sides) return sides[CM.Juris.regionOf(rg)] || 0;
+      tot ||= city.totals();
+      return tot.pop;
+    };
   };
   Game.createGen = function* (opts, sync) {
     const g = new Game();
@@ -52,6 +58,7 @@
       g.mode = opts.mode;
       g.seed = opts.seed || (CFG.START.y * 10000 + 101);
       if (opts.tutorial) g.tutorial = { step: 0, done: [], started: Date.now() };
+      g.noTasks = opts.mode === 'free' && !opts.tutorial && !!opts.noTasks;   // 自由建造关闭任务（v4.1）：不发布任何任务
       g.createdAt = Date.now();
       if (CM.Traits) CM.Traits.Arch.attach(g);   // 考古发现（v3.0）：新局没有发现，清掉同一地图上一局的展示加成
       g.clock = Object.assign({}, CFG.START);
@@ -110,6 +117,7 @@
       if (CM.BgNet) CM.BgNet.noteBase(g);
       if (CM.Eras) CM.Eras.ensureBases(g);   // 城市发展对比基准：本局开始规划时（v2.2 阶段可视化）
       if (CM.Milestones) CM.Milestones.onStart(g);
+      CM.Urban?.init(g);
       if (CM.CityDynamics) yield* CM.CityDynamics.primeGen(g);
       complete=true;
       return g;
@@ -197,13 +205,13 @@
           let byYear, early;
         if (city.regionOpen[k] || rg.open == null) continue;
         if (rg.id === 'airport' && D.airport && D.airport.closeYear < 9999 && yr < D.airport.closeYear + ((D.airport.closeM || 8) - 1) / 12) continue;
-        byYear = U.ymIndex(y, m) >= rg.openYm; early = rg.pop && popOf(rg) >= rg.pop * (ef && ef.dev < -0.03 ? 1.03 : 1) && U.ymIndex(y, m) >= rg.openYm - 12 * (ef && ef.dev > 0.02 ? 4 : 3);
-                  unlock = byYear || early ? { byYear } : null;
+        byYear = U.ymIndex(y, m) >= rg.openYm; early = !byYear && rg.pop && popOf(rg) >= rg.pop * (ef && ef.dev < -0.03 ? 1.03 : 1) && U.ymIndex(y, m) >= rg.openYm - 12 * (ef && ef.dev > 0.02 ? 4 : 3);
+        unlock = byYear || early ? { byYear } : null;
         }
         if (unlock) { city.openRegion(k, y, m); this.logEvent({ tag: unlock.byYear ? '史实' : '模拟', title: '新区域开放：' + rg.name, desc: (unlock.byYear ? '参考 ' + rg.open + ' 年开放' : '城市人口增长，提前开放（参考 ' + rg.open + ' 年）') + (rg.note ? '。' + rg.note : '') + city.openNote(k) }); roads = true; }
       }
       const econF = this.macro && CM.Macro ? CM.Macro.applyFactors(this) : null;
-      city.growMonth({ year: yr, monthIndex: this.ym(), zoneAccess: model.zoneAccessNorm, cellWalk: null, coverage: 0, econ: econF });
+      yield* city.growMonthGen({ year: yr, monthIndex: this.ym(), zoneAccess: model.zoneAccessNorm, cellWalk: null, coverage: 0, econ: econF });
       city.captureUnlockPopulation(y, m, this.history);
       if (roads) city.updateStreets();
       if (this.macro && CM.Macro) CM.Macro.sample(this);
@@ -273,12 +281,13 @@
   };
   Game.prototype.logTask = function (o) {
     const t = o.task;
+    if(o.type==='development')return CM.Development.completed(this,t);
+    if(o.type==='expired'){this.logEvent({tag:'任务',title:'挑战结束 · '+t.title,desc:'未获得奖励，拨款和满意度不受影响。'});return;}
     if (o.type === 'issued') { this.logEvent({ tag: '任务', title: '新任务：' + t.title, desc: t.desc }); this.emit('toast', { kind: 'info', text: '新任务：' + t.title }); }
-    else if (o.type === 'done' && t.partial) { this.logEvent({ tag: '任务', title: '任务部分完成：' + t.title, desc: (t.desc ? t.desc + ' ' : '') + (this.econ.mode === 'challenge' ? '主体目标已达成，获得奖励拨款 ' + U.fmtMoney(t.reward) + '，拨款不受影响。' : '') }); this.emit('toast', { kind: 'good', text: '任务部分完成：' + t.title + '（任务 → 已完成 可查看详情）' }); }
-    else if (o.type === 'done') { this.logEvent({ tag: '任务', title: '任务完成：' + t.title, desc: (t.desc ? t.desc + ' ' : '') + (this.econ.mode === 'challenge' ? '获得奖励拨款 ' + U.fmtMoney(t.reward) + '。' : '') }); this.emit('toast', { kind: 'good', text: '任务完成：' + t.title + '（任务 → 已完成 可查看详情）' }); }
-    else if (o.type === 'failed') { this.logEvent({ tag: '任务', title: '任务未完成：' + t.title, desc: (t.fareWhy ? t.fareWhy + '。' : '') + (this.econ.mode !== 'challenge' ? '自由建造模式下无后果' : (t.kind === 'opt' ? '可选挑战：未来 6 个月满意度 −2，拨款不受影响' : (function () { const P = CM.Tasks.failPenalty(t); return '后果：未来 ' + P.months + ' 个月（含本月）拨款 ×' + P.factor + '，满意度 ' + P.sat; })())) }); this.emit('toast', { kind: 'bad', text: '任务未完成：' + t.title }); }
+    else if (o.type === 'done' && t.partial) { this.logEvent({ tag: '任务', title: '任务部分完成：' + t.title, desc: (t.desc ? t.desc + ' ' : '') + (this.econ.mode === 'challenge' ? '主体目标已达成，获得奖励拨款 ' + U.fmtMoney(t.reward) + '，拨款不受影响。' : '') }); this.emit('toast', { kind: 'good', text: '任务部分完成：' + t.title + '（城市发展 → 发展历程 可查看详情）' }); }
+    else if (o.type === 'done') { this.logEvent({ tag: '任务', title: '任务完成：' + t.title, desc: (t.desc ? t.desc + ' ' : '') + (this.econ.mode === 'challenge' ? '获得奖励拨款 ' + U.fmtMoney(t.reward) + '。' : '') }); this.emit('toast', { kind: 'good', text: '任务完成：' + t.title + '（城市发展 → 发展历程 可查看详情）' }); }
     else if (o.type === 'lapsed') { this.logEvent({ tag: '任务', title: '可选任务到期：' + t.title, desc: '这项任务要把地铁修进风景区，是可选的，未完成没有惩罚。' }); this.emit('toast', { kind: 'info', text: '可选任务到期：' + t.title }); }
-    else if (o.type === 'withdrawn') { this.logEvent({ tag: '任务', title: '任务撤销：' + t.title, desc: '设施已停用或当前无法接驳，任务取消，没有奖惩。' }); this.emit('toast', { kind: 'info', text: '任务撤销：' + t.title }); }
+    else if (o.type === 'withdrawn') { this.logEvent({ tag: '任务', title: '任务撤销：' + t.title, desc: (t.why || '设施已停用或当前无法接驳') + '，任务取消，没有奖惩。' }); this.emit('toast', { kind: 'info', text: '任务撤销：' + t.title }); }
     // 可选挑战（v2.3）：只提示，玩家在任务面板中决定是否接受
     else if (o.type === 'offer') { this.logEvent({ tag: '任务', title: '可选挑战：' + t.title, desc: (t.theme ? t.theme + '。' : '') + t.desc }); this.emit('toast', { kind: 'info', text: '新的可选挑战：' + t.title, offer: t.id }); }
   };
@@ -323,6 +332,7 @@
       }]));
       lastDay.operators = { ...state, companies, indexHistory: state.indexHistory?.slice() };
     }
+    econ.captureBalances(lastDay);
     if (!monthEnd) return lastDay;
 
     const { ledger, flow, ...accounts } = econ;
@@ -331,7 +341,7 @@
     lastDay.trafficYear = this.model.year;
     if (this.jumping) lastDay.jumpTraffic = { lastRefresh: this.jumping.lastRefresh, deferred: this.jumping.deferred };
     const state = lastDay.state = {
-      net: this.net, netVersion: this.netVersion, opsVersion: this.opsVersion, compiled: this.compiled, events: this.events.slice(), history: this.history.slice(),
+      net: this.net, netVersion: this.netVersion, opsVersion: this.opsVersion, compiled: this.compiled, events: this.events.slice(), history: this.history.slice(), urbanState: this.urbanState,
       congRef: this.congRef && { ...this.congRef }, eraBase: this.eraBase, xlNoted: this.xlNoted,
       _graphsDirty: this._graphsDirty, _compKey: this._compKey, _demandRef: this._demandRef,
       _seenNet: this._seenNet, _seenFare: this._seenFare, _seenFleet: this._seenFleet,
@@ -345,6 +355,7 @@
     return lastDay;
   };
   Game.prototype.restoreSettlementCheckpoint = function* (lastDay) {
+    this.econ.recoverBalances(lastDay);
     this.clock = lastDay.clock;
     this.rev = lastDay.rev;
     // 只撤销经营失败带来的自动暂停，保留结算期间玩家主动暂停的操作。
@@ -454,8 +465,15 @@
   };
   Game.prototype.updateTrafficImpact = function () {
     const plan = this._impactPlan, m = this.model;
-    if (!plan || this.draft || this.pending || this.jumping || m.predJob || !m.trafficReady() || m.hasReviewWork()) return;
-    if (plan.version !== this.opsVersion) { this._impactPlan = null; return; }
+    if (!plan) return;
+    // 未接线的车站只改变编辑版本。报告从启动到回收都以运营线网版本为准。
+    if (plan.version !== this.opsVersion) {
+      this._impactPlan = null;
+      if (this.impactReport?.status !== 'done') this.impactReport = null;
+      return;
+    }
+    // 先完成正式客流和任务复核，再让对比预测占用求解器。
+    if (this.draft || this.pending || this.jumping || m.predJob || !m.settled || m.dailyStale || !m.trafficReady() || m.hasReviewWork()) return;
     const cityVersion = this.city.version, roadVersion = this.city.roadVersion, year = m.year, fare = CM.Model.fareKey(m.fare);
     this.impactReport = { status: 'calculating', at: [this.clock.y, this.clock.m] };
     const beforeC = M.compile(plan.before, this.city);
@@ -473,14 +491,54 @@
       this.touch(); this.emit('trafficImpact');
     }, beforeC, this);
   };
+  // 有结果才追加短时间片。切图、跳月、手势和旧任务都交回正常帧循环。
+  Game.prototype.resumeTraffic = function () {
+    const model = this.model, pending = this.pending;
+    if (this._trafficQueued || !model || model.retired || this.jumping || this.settlementError ||
+        CM.frameBudget?.active || CM.R?.interacting || CM.isLoading?.() || (!pending && !model.waitingForWorker)) return;
+    const epoch = model.epoch, prediction = model.predJob;
+    this._trafficQueued = true;
+    setTimeout(() => {
+      this._trafficQueued = false;
+      if (this !== CM.game || model !== this.model || model.retired || epoch !== model.epoch ||
+          pending !== this.pending || prediction !== model.predJob || this.jumping || this.settlementError ||
+          CM.frameBudget?.active || CM.R?.interacting || CM.isLoading?.() || globalThis.document?.hidden) return;
+      if (pending) { this.stepPending(3); return; }
+      if (!model.waitingForWorker || model.solving || model.refreshing) return;
+      try { model.step(2); }
+      catch (error) {
+        if (prediction) { model.cancelPredict(); this.invalidatePrediction(); }
+        else this.pending = this.rebuildSettlementTraffic(model.year);
+      }
+    }, 0);
+  };
+  // 使用正式线网。交通求解完成后即使暂停也能领奖，同一批结果只检查一次。
+  Game.prototype.checkTaskResults = function () {
+    const model = this.model, tasks = this.tasks;
+    if (this.tutorial || this.noTasks || this.jumping || this.pending || (!tasks.active.length && !tasks.development) ||
+        !model.settled || model.dailyStale) return;
+    if (this._taskResult === model.daily && this._taskList === tasks.active &&
+        this._taskCount === tasks.active.length && this._taskYM === this.ym()) return;
+    if (!model.trafficReady() || model.hasReviewWork()) return;
+    this._taskResult = model.daily;
+    this._taskList = tasks.active;
+    this._taskYM = this.ym();
+    const done = tasks.quickCheck(this);
+    this._taskCount = tasks.active.length;
+    if (done.length) {
+      done.forEach(o => this.logTask(o));
+      this.touch();
+      this.emit('tasksUpdated');
+    }
+  };
   Game.prototype.update = function (dt) {
     if (this.jumpError || this.settlementError) return;
     // 交通求解的每帧预算（v2.3 高密度线网）：上一帧除求解外的主线程耗时较少时，把余量让给求解（最多 solverBudgetMaxMs），
     // 大线网改线后更快收敛；画面吃紧时回到基础预算，不降低帧率
     // 镜头移动、拖动时（v2.5 性能）优先保证画面与输入：求解和月结只拿最低预算。只改调度，计算轮次与结果不变
     const P = CFG.perf, moving = !!(CM.R && CM.R.interacting), other = Math.max(0, ((CM.R && CM.R.lastFrameMs) || 0) - (this._solveMs || 0));
-    const budget = moving ? P.solverInputMs : U.clamp((P.frameTargetMs || 13) - other, P.solverBudgetMs, P.solverBudgetMaxMs || P.solverBudgetMs);
-    if (this.jumping) { this.stepJump(); return; }
+    const budget = CM.frameBudget ? CM.frameBudget.solver(P) : moving ? P.solverInputMs : U.clamp((P.frameTargetMs || 13) - other, P.solverBudgetMs, P.solverBudgetMaxMs || P.solverBudgetMs);
+    if (this.jumping) { if (!this.jumping.next) this.stepJump(); return; }
     if (this.pending) { this.stepPending(); return; }
     if (this._settlementTrafficNeedsRebuild) {
       if (this.speed > 0) this.pending = this.ensureSettlementTraffic();
@@ -509,6 +567,7 @@
     if(this.model.trafficReady()&&!this.model.hasReviewWork()&&this.taskRecheckYM===this.ym()){
       this.taskRecheckYM=null;this.tasks.monthly(this).forEach(o=>this.logTask(o));this.touch();this.emit('tasksUpdated');
     }
+    this.checkTaskResults();
     this.updateTrafficImpact();
     if (CM.Automation) CM.Automation.poll(this);
   };
@@ -537,7 +596,7 @@
     this.emit('day');
     return false;
   };
-  // 交通模型升级过渡期（旧存档升级当月，至该月月末结算）：满意度不因统计口径变化而下降，任务不判失败、连续进度不清零
+  // 交通模型升级过渡期（旧存档升级后的三次月末结算）：满意度不因统计口径变化而下降，任务不判失败、连续进度不清零
   Game.prototype.inTransition = function (ym) { const t = this.traffic; return !!(t && t.until != null && ym <= t.until); };
   Game.prototype.onFailure = function (f) {
     this.setSpeed(0);
@@ -566,15 +625,19 @@
     const age = ym - this.trafficChangedYm, every = long ? (age < 6 ? 6 : 12) : (age < 6 ? 1 : age < 24 ? 3 : 6);
     if (ym % every === 0) return true;
     // 重要设施开放或停用：设施表一变，客流去向就变
-    if (CM.Fac && model.fn) { const city = this.city, key = CM.Fac.list(city).filter(function (f) { return CM.Fac.active(f, yr, city); }).map(function (f) { return f.id; }).join(','); if (key !== model.fn.key) return true; }
+    if (CM.Fac && model.fn) {
+      const city = this.city, list = CM.Fac.list(city).filter(f => CM.Fac.active(f, yr, city));
+      if (CM.DATA.cityLink?.frontier) list.push(...CM.CityLink.nodes(city, this.compiled, yr));
+      if (list.map(f => f.id).join(',') !== model.fn.key) return true; }
     // 事件与阶段引起的出行强度变化（大型活动、战争、疫情）
     if (CM.Eras && this._demandRef) {
       const now = CM.Eras.demand(yr), ref = this._demandRef;
       const shift = long ? DEMAND_SHIFT_LONG : DEMAND_SHIFT;
       if (Math.abs(now.hub / ref.hub - 1) > shift || now.rate.some(function (v, i) { return Math.abs(v / ref.rate[i] - 1) > shift; })) return true;
     }
+    if (!long && D.tourSeason && Math.abs(CM.Fac.seasonK(yr) / CM.Fac.seasonK(model.year) - 1) > 0.1) return true;
     // 当月到期的任务要用新结果判定
-    return this.tasks.active.some(function (t) { return t.deadline && U.ymIndex(t.deadline[0], t.deadline[1]) <= ym; });
+    return !!CM.Development?.due(this,ym) || this.tasks.active.some(function (t) { return t.deadline && U.ymIndex(t.deadline[0], t.deadline[1]) <= ym; });
   };
   Game.prototype.recordHistoryIfNeeded = function () {};
   Game.prototype.monthGen = function* () {
@@ -675,9 +738,11 @@
     const acc = model.net ? model.net.acc : null;
     const econF = this.macro && CM.Macro ? CM.Macro.applyFactors(this) : null;
     if (CM.Future) CM.Future.month(this, y, m);
-    const development = CM.Development ? CM.Development.month(this, yr) : null;
+    const development = CM.RegionalDevelopment ? CM.RegionalDevelopment.month(this, yr) : null;
     if (CM.CityDynamics) yield* CM.CityDynamics.beforeMonthGen(this);
-    const gr = city.growMonth({ year: yr, monthIndex: this.ym(), zoneAccess: model.zoneAccessNorm, cellWalk: acc ? acc.cellWalk : null, coverage: acc ? acc.coverage : 0, econ: econF, pull: this.metroPull(), development: development, developmentRegions: CM.Operators ? CM.Operators.developmentRegions(this) : null });
+    const urban = CM.Urban?.begin(this), pull = urban ? urban.pull : this.metroPull();
+    const gr = yield* city.growMonthGen({ year: yr, monthIndex: this.ym(), zoneAccess: model.zoneAccessNorm, cellWalk: urban ? urban.walk : acc?.cellWalk, coverage: urban ? urban.coverage : acc?.coverage, econ: econF, pull, development, developmentRegions: CM.Operators ? CM.Operators.developmentRegions(this) : null });
+    if (urban) CM.Urban.finish(this, urban, gr);
     if (CM.CityDynamics) yield* CM.CityDynamics.afterMonthGen(this);
     yield;
     // 交通刷新节奏（v2.6）：见 trafficDue。不刷新的月份沿用上次的出行结果（模型年份也不变，结果仍算有效），城市发展与经营照常按月结算
@@ -686,11 +751,12 @@
     const bgChanged = !!(CM.BgNet && CM.BgNet.lines() && CM.BgNet.keyAt(yr) !== CM.BgNet.keyAt(model.year));
     // 长跳（半年以上）时新城区只随节奏刷新，不再单独触发求解（v2.9 性能：后期大城市几乎每月都有成片新城区）
     const longJump = this.jumping && this.jumping.months >= 6;
-    const bigChange = roadsChanged || regionOpened || bgChanged || (!longJump && gr.newUrban >= Math.max(32, Math.ceil(city.N * .005)));
+    const portsChanged = !!CM.DATA.juris?.ports?.length && CM.Juris.ports(model.year).map(p => p.id).join() !== CM.Juris.ports(yr).map(p => p.id).join();
+    const bigChange = roadsChanged || regionOpened || bgChanged || portsChanged || (!longJump && gr.newUrban >= Math.max(32, Math.ceil(city.N * .005)));
     // 快进仍逐日结算。连续的小幅客流刷新可以合并，重要变化和任务到期月保留完整求解。
     const jump = this.jumping?.months >= 3 ? this.jumping : null, ym = this.ym();
-    const structural = roadsChanged || regionOpened || bgChanged;
-    const deadline = this.tasks.active.some(t => t.deadline && U.ymIndex(...t.deadline) <= ym);
+    const structural = roadsChanged || regionOpened || bgChanged || portsChanged;
+    const deadline = !!CM.Development?.due(this,ym) || this.tasks.active.some(t => t.deadline && U.ymIndex(...t.deadline) <= ym);
     const last = jump && ym >= U.ymIndex(jump.target[0], jump.target[1]);
     const activeContract = this.corp?.contracts?.some(c => c.status === 'active');
     const ready = model.trafficReady(jump?.weekendModel === model);
@@ -847,9 +913,10 @@
   // 细粒度时间片（v2.5 性能）：每片约 10 ms，片与片之间让出主线程（输入与卡片动画照常），不等下一帧就接着算，总耗时不增加
   const nextTask = (function () {
     if (typeof MessageChannel === 'undefined') return function (f) { setTimeout(f, 0); };
-    const ch = new MessageChannel(); let fn = null;
-    ch.port1.onmessage = function () { const f = fn; fn = null; if (f) f(); };
-    return function (f) { fn = f; ch.port2.postMessage(0); };
+    // 月结与快进可能在相邻事件中分别排队，不能共用一个回调槽。
+    const ch = new MessageChannel(), queue = [];
+    ch.port1.onmessage = function () { const f = queue.shift(); if (f) f(); };
+    return function (f) { queue.push(f); ch.port2.postMessage(0); };
   })();
   Game.prototype.failJump = function (j, error) {
     if (!j || this.jumping !== j) return;
@@ -862,11 +929,11 @@
     this.emit('jumpError', report);
   };
   // 普通月结也用短任务主动让出主线程，无需等下一帧才继续。等待工作线程时由帧循环检查。
-  Game.prototype.stepPending = function () {
+  Game.prototype.stepPending = function (limit = CFG.perf.jumpSliceMs) {
     const pending = this.pending;
     if (!pending || this.model.retired) return;
-    const moving = !!CM.R?.interacting;
-    const start = performance.now(), slice = moving ? 3 : CFG.perf.jumpSliceMs;
+    const moving = !!(CM.frameBudget?.active || CM.R?.interacting);
+    const start = performance.now(), slice = Math.min(limit,CM.frameBudget?.settle() ?? (moving ? 3 : limit));
     while (performance.now() - start < slice) {
       let result;
       try { result = pending.next(); }
@@ -878,7 +945,7 @@
       this._queuedPending = pending;
       nextTask(() => {
         if (this._queuedPending === pending) this._queuedPending = null;
-        if (this === CM.game && this.pending === pending && !CM.isLoading()) this.stepPending();
+        if (this === CM.game && this.pending === pending && !CM.isLoading?.() && !globalThis.document?.hidden && !CM.frameBudget?.active) this.stepPending();
       });
     }
   };
@@ -887,7 +954,8 @@
     if (!j || this.model.retired) return;
     clearTimeout(j.waitTimer);
     j.waiting = false;
-    while (performance.now() - t0 < CFG.perf.jumpSliceMs) {
+    const slice = CM.frameBudget?.jump() ?? CFG.perf.jumpSliceMs;
+    while (performance.now() - t0 < slice) {
       let r;
       try { r = j.gen.next(); } catch (error) {
         if (this._settlementRetryable && !this._settlementRollbackFailed) this.failSettlement(error);
@@ -897,7 +965,7 @@
       if (!r.done && r.value === CM.SIM_WAIT) {
         j.waiting = true;
         const self = this;
-        if (!j.resume) j.resume = function () { if (self.jumping === j && j.waiting && !self.model.retired) self.stepJump(); };
+        if (!j.resume) j.resume = function () { if (self.jumping === j && j.waiting && !self.model.retired && !CM.isLoading?.() && !globalThis.document?.hidden) self.stepJump(); };
         if (CM.CarPool) CM.CarPool.onReq = j.resume;
         j.waitTimer = setTimeout(j.resume, 250);
         break;
@@ -927,7 +995,7 @@
     if (now - (j.shownAt || 0) > 33) { j.shownAt = now; this.emit('jumpProgress', j.progress); }
     if (!j.waiting && !j.next) {
       const self = this; j.next = true;
-      nextTask(function () { j.next = false; if (self.jumping === j && !j.waiting && !self.model.retired) self.stepJump(); });
+      nextTask(function () { j.next = false; if (self.jumping === j && !j.waiting && !self.model.retired && !CM.isLoading?.() && !globalThis.document?.hidden) self.stepJump(); });
     }
   };
   Game.prototype.snapshotMetrics = function () {
@@ -935,11 +1003,92 @@
     const tot = this.city.totals();
     let open = 0; for (let k = 0; k < this.city.regions.length; k++) open += this.city.regionOpen[k];
     const dw = this.model.dailyWk || {}, de = this.model.dailyWe || {};
-    return { pop: tot.pop, jobs: tot.jobs, funds: this.econ.funds, capex: this.econ.capex, debt: this.econ.debtTotal(), share: d.metroShare || 0, cong: d.cong || 1, commute: dw.commute || d.commute || 0, riders: d.metro || 0, sat: this.econ.sat, regions: open, events: this.events.length, tasksDone: this.tasks.done.length, tasksFailed: this.tasks.failed.length,
+    return { pop: tot.pop, jobs: tot.jobs, funds: this.econ.funds, capex: this.econ.capex, debt: this.econ.debtTotal(), share: d.metroShare || 0, cong: d.cong || 1, commute: dw.commute || d.commute || 0, riders: d.metro || 0, sat: this.econ.sat, regions: open, events: this.events.length, tasksDone: CM.Development?.count(this) ?? this.tasks.done.length, tasksFailed: this.tasks.failed.length,
       coverage: d.coverage || 0, stations: this.compiled.stations.length, fiscF: this.econ.fiscalFactor(), macroRecs: this.macro ? this.macro.rec.length : 0, ridersWk: dw.metro || 0, ridersWe: de.metro || 0 };
   };
 
   // ---------------- 建设草案 ----------------
+  // 每步按表存差异，车站和区段同时变化时不用保留两者之间的整段文本。
+  // 每张表使用与存档一致的 JSON 编码，完整保留嵌套控制点、缺省字段和删除前的键顺序。
+  const HISTORY_KEYS = ['stations', 'segments', 'lines', 'links'];
+  function draftSnapshot(net) {
+    const header = {}, data = [];
+    for (const k of Object.keys(net)) {
+      const i = HISTORY_KEYS.indexOf(k);
+      if (i < 0 || net[k] === undefined) header[k] = net[k];
+      else { header[k] = null; data[i] = JSON.stringify(net[k]); }
+    }
+    return { header: JSON.stringify(header), data };
+  }
+  function readSnapshot(snapshot) {
+    const net = JSON.parse(snapshot.header);
+    snapshot.data.forEach((text, i) => { if (text != null) net[HISTORY_KEYS[i]] = JSON.parse(text); });
+    return net;
+  }
+  function historyDelta(old, next) {
+    if (old === next) return null;
+    if (!next || old.length < 512) return old;
+    const end = Math.min(old.length, next.length);
+    let left = 0, right = 0;
+    // 分块定位前后相同部分，仅拷贝中间差异。避免 slice 引用完整旧字符串。
+    for (let size = 16384; size >= 64; size >>= 2) {
+      while (left + size <= end && next.startsWith(old.slice(left, left + size), left)) left += size;
+      while (left + right + size <= end && next.endsWith(old.slice(old.length - right - size, old.length - right), next.length - right)) right += size;
+    }
+    if (left + right < old.length / 2) return old;
+    const middle = old.slice(left, old.length - right);
+    return { left, right, middle: middle.split('').join('') };
+  }
+  function expandHistory(entry, next) {
+    if (!entry.delta) return entry;
+    const data = entry.data.map(function (part, i) {
+      if (typeof part === 'string') return part;
+      const ref = next.data[i];
+      return part === null ? ref : ref.slice(0, part.left) + part.middle + ref.slice(ref.length - part.right);
+    });
+    return { header: entry.header, data };
+  }
+  function compressHistory(entry, next) {
+    return { header: entry.header, data: entry.data.map((text, i) => historyDelta(text, next.data[i])), delta: true };
+  }
+  // 栈顶始终完整，每 32 步再留一个独立快照，旧记录只依赖较新记录，截断时无需重建。
+  function pushHistory(stack, snapshot) {
+    const top = stack.length - 1;
+    if (top >= 0 && stack.serial % 32 !== 0) stack[top] = compressHistory(stack[top], snapshot);
+    stack.serial = (stack.serial || 0) + 1;
+    stack.push(snapshot);
+    if (stack.length > 120) stack.shift();
+  }
+  function popHistory(stack) {
+    const snapshot = stack.pop(), top = stack.length - 1;
+    stack.serial--;
+    if (top >= 0) stack[top] = expandHistory(stack[top], snapshot);
+    return readSnapshot(snapshot);
+  }
+  // 补回正式线网或立即生效的改名、改色时，从栈顶逐步还原并替换，避免一次展开整条历史。
+  function mapHistory(stack, update) {
+    let next, changed;
+    for (let i = stack.length - 1; i >= 0; --i) {
+      const entry = stack[i], full = expandHistory(entry, next), value = update(full);
+      stack[i] = entry.delta ? compressHistory(value, changed) : value;
+      next = full; changed = value;
+    }
+  }
+  Game.patchDraftHistory = function (d, kind, id, patch) {
+    const i = HISTORY_KEYS.indexOf(kind);
+    const update = function (snap) {
+      if (!snap.data[i]) return snap;
+      const table = JSON.parse(snap.data[i]);
+      if (!table[id]) return snap;
+      Object.assign(table[id], patch);
+      const data = snap.data.slice();
+      data[i] = JSON.stringify(table);
+      return { header: snap.header, data };
+    };
+    mapHistory(d.undo, update); mapHistory(d.redo, update);
+    if (d.liveSnap) d.liveSnap = update(d.liveSnap);
+  };
+
   Game.prototype.ensureDraft = function () {
     if (!this.draft) {
       this.draft = { net: M.clone(this.net), base: M.netBase(this.net), undo: [], redo: [], ver: 1, evalVer: -1, eval: null, compiled: null, compVer: -1, pred: { state: 'idle' } };
@@ -958,8 +1107,8 @@
     if (!d.base) { d.base = M.netBase(this.net); return false; }   // 没有基准的旧草案：从现在开始记
     const base0 = JSON.stringify(d.base), remap = {}, n = M.rebase(d.net, this.net, d.base, remap);
     if (!n) return false;
-    const off = this.net, fix = function (s) { const o = JSON.parse(s); M.rebase(o, off, JSON.parse(base0)); return JSON.stringify(o); };
-    d.undo = d.undo.map(fix); d.redo = d.redo.map(fix);
+    const fix = snap => { const net = readSnapshot(snap); M.rebase(net, this.net, JSON.parse(base0)); return draftSnapshot(net); };
+    mapHistory(d.undo, fix); mapHistory(d.redo, fix);
     d.ver++;
     this.invalidatePrediction();
     // 草案里改了编号的车站、线路：正在画的线跟着换
@@ -972,22 +1121,28 @@
   // 草案编辑：出错、抛出异常或产生不完整网络时整体回滚，不留下失效轨道
   Game.prototype.edit = function (fn) {
     const d = this.ensureDraft();
-    const snap = JSON.stringify(d.net);
+    if (d.liveSnap) return { error: '请先松开鼠标或结束当前拖动，再确认建设' };
+    const snap = draftSnapshot(d.net);
     let r;
-    try { r = fn(d.net); } catch (e) { console.error(e); r = { error: '操作未能完成，已撤回（' + e.message + '）' }; }
-    if (!(r && r.error)) { const bad = M.validate(d.net); if (bad) r = { error: '操作已撤回：' + bad }; }
-    if (!(r && r.error)) { const bad = M.playerOwnershipError(this.net, d.net, this); if (bad) r = { error: bad }; }
-    if (!(r && r.error)) {
-      const conflict = CM.Operators?.constructionConflict?.(this, d.net, this.net);
-      if (conflict) r = { error: conflict.msg + '。' + conflict.how };
-    }
+    try {
+      r = fn(d.net);
+      if (!(r && r.error)) {
+        const bad = M.validate(d.net);
+        if (bad) r = { error: '操作已撤回：' + bad };
+        else { M.pruneShared(d.net); const own = M.playerOwnershipError(this.net, d.net, this); if (own) r = { error: own }; }
+      }
+      if (!(r && r.error)) {
+        const conflict = CM.Operators?.constructionConflict?.(this, d.net, this.net);
+        if (conflict) r = { error: conflict.msg + '。' + conflict.how };
+      }
+    } catch (e) { console.error(e); r = { error: '操作未能完成，已撤回（' + e.message + '）' }; }
     if (r && r.error) {
-      d.net = JSON.parse(snap); d.ver++;
+      d.net = readSnapshot(snap); d.ver++;
       // 编译和运行中的预测可能仍引用编辑期间被改过的对象，回滚数据后一起作废。
       this.invalidatePrediction(); this.emit('draft');
       return r;
     }
-    d.undo.push(snap); if (d.undo.length > 120) d.undo.shift();
+    pushHistory(d.undo, snap);
     d.redo = [];
     d.ver++;
     this.invalidatePrediction();
@@ -995,34 +1150,34 @@
     return r || {};
   };
   // 拖动等连续编辑：开始时记一次撤销点
-  Game.prototype.beginLive = function () { const d = this.ensureDraft(); d.liveSnap = JSON.stringify(d.net); };
+  Game.prototype.beginLive = function () { const d = this.ensureDraft(); if (!d.liveSnap) d.liveSnap = draftSnapshot(d.net); };
   Game.prototype.liveEdit = function (fn) {
-    const d = this.ensureDraft(), snap = JSON.stringify(d.net);
+    const d = this.ensureDraft(), snap = draftSnapshot(d.net);
     let error;
     try { fn(d.net); error = M.validate(d.net) || M.playerOwnershipError(this.net, d.net, this) || CM.Operators?.constructionConflict?.(this, d.net, this.net)?.msg; }
     catch (e) { error = e.message || '操作未能完成'; }
-    if (error) { d.net = JSON.parse(snap); d.ver++; this.invalidatePrediction(); return { error: error }; }
+    if (error) { d.net = readSnapshot(snap); d.ver++; this.invalidatePrediction(); return { error }; }
     d.ver++; this.invalidatePrediction(); this.emit('draftLive'); return { ok: true };
   };
   Game.prototype.endLive = function (changed) {
     const d = this.draft; if (!d || !d.liveSnap) return;
     if (M.playerOwnershipError(this.net, d.net, this)) changed = false;
-    if (changed) { d.undo.push(d.liveSnap); if (d.undo.length > 120) d.undo.shift(); d.redo = []; }
-    else d.net = JSON.parse(d.liveSnap);
+    if (changed) { M.pruneShared(d.net); pushHistory(d.undo, d.liveSnap); d.redo = []; }
+    else d.net = readSnapshot(d.liveSnap);
     d.liveSnap = null; d.ver++; this.invalidatePrediction(); this.emit('draft');
   };
   Game.prototype.undo = function () {
-    const d = this.draft; if (!d || !d.undo.length) return false;
-    const next = JSON.parse(d.undo.at(-1));
-    if (CM.Operators?.constructionConflict?.(this, next, this.net)) return false;
-    d.redo.push(JSON.stringify(d.net)); d.undo.pop(); d.net = next; d.ver++;
+    const d = this.draft; if (!d || d.liveSnap || !d.undo.length) return false;
+    const next = popHistory(d.undo);
+    if (CM.Operators?.constructionConflict?.(this, next, this.net)) { pushHistory(d.undo, next ? draftSnapshot(next) : d.liveSnap); return false; }
+    pushHistory(d.redo, draftSnapshot(d.net)); d.net = next; d.ver++;
     this.invalidatePrediction(); this.emit('draft'); return true;
   };
   Game.prototype.redo = function () {
-    const d = this.draft; if (!d || !d.redo.length) return false;
-    const next = JSON.parse(d.redo.at(-1));
-    if (CM.Operators?.constructionConflict?.(this, next, this.net)) return false;
-    d.undo.push(JSON.stringify(d.net)); d.redo.pop(); d.net = next; d.ver++;
+    const d = this.draft; if (!d || d.liveSnap || !d.redo.length) return false;
+    const next = popHistory(d.redo);
+    if (CM.Operators?.constructionConflict?.(this, next, this.net)) { pushHistory(d.redo, next ? draftSnapshot(next) : d.liveSnap); return false; }
+    pushHistory(d.undo, draftSnapshot(d.net)); d.net = next; d.ver++;
     this.invalidatePrediction(); this.emit('draft'); return true;
   };
   Game.prototype.cancelDraft = function () {
@@ -1160,10 +1315,13 @@
     Game.recordNetworkHistory(this, d.net, [this.clock.y, this.clock.m]);
     const netBefore = this.net;
     delete d.net.stationMerges;
+    const prevService=this.compiled;
+    CM.Urban?.beforeBuild(this,d.net);
     this.net = d.net;
     this.netVersion++;
     this.rev++;
     this.compiled = M.compile(this.net, this.city);
+    CM.Mobility?.opened(this,prevService);
     const opsSame = M.opsKey(this.compiled) === opsBefore;
     if (CM.Fleet && this.fleet && (!opsSame || ev.fleetAdd?.length)) { CM.Fleet.applyAdd(this, ev.fleetAdd); CM.Fleet.sync(this, merges); this.fleet.ver++; }   // 随线配车落实；拆除线路的列车回到车辆段
     if (CM.OpsAlerts) { try { CM.OpsAlerts.restructure(this, netBefore); } catch (e) { console.error(e); } }   // 贯通、拆开后地铁芯的历史记录跟着调整（只影响显示）
@@ -1200,7 +1358,7 @@
       for (const dt of ['wd', 'we']) {
         const per = m.ctxs[dt].per, wt = dt === 'we' ? W.we : W.wd;
         for (let p = 0; p < per.length; p++) {
-          const P = per[p], h = m.pHours[p] * (p === 3 ? 0.9 : 1) * wt; if (!P.load || P.load.length !== net.nE) continue;
+          const P = per[p], h = m.pHours[p] * wt; if (!P.load || P.load.length !== net.nE) continue;
           for (let e = 0; e < net.nE; e++) {
             if (net.eType[e] !== 3 || net.eAux[e] < 0 || !(P.load[e] > 0)) continue;
             const tr = net.acc.transfers[net.eAux[e]]; if (!tr || !tr.legacy) continue;
@@ -1229,10 +1387,16 @@
   // 运营组织变化（运行交路，v2.5）：不改动轨道、不收费，立即重新编译并按新的路线求解；草案随之重新检查
   Game.prototype.refreshOperations = function () {
     this.netVersion++; this.opsVersion++; this.rev++;
+    // 交路已变，刷新面板前撤销旧评估。已完成的历史报告仍可查阅。
+    if (this._impactPlan) {
+      this._impactPlan = null;
+      if (this.impactReport?.status !== 'done') this.impactReport = null;
+    }
     this.compiled = M.compile(this.net, this.city);
     if (CM.Fleet && this.fleet) { CM.Fleet.sync(this); this.fleet.ver++; }
     this.model.cancelPredict();
     this.model.setNetwork(this.compiled);
+    this.tasks.quickCheck(this).forEach(o => this.logTask(o));
     const d = this.draft; if (d) { d.compVer = -1; d.evalVer = -1; this.invalidatePrediction(); }
     this.emit('network');
     this.emit('autosave', 'build');
@@ -1252,6 +1416,7 @@
       return;
     }
     const ev = this.draftEval();
+    if (d.pred.state === 'running' && d.pred.ver === d.ver) return;
     const C = this.draftCompiled();
     const ver = d.ver;
     if (M.opsKey(C) === M.opsKey(this.compiled)) {
@@ -1305,8 +1470,10 @@
   Game.prototype.zoneCong = function (z, dt) {
     const model = this.model, P = model.resultsFor(dt === 'we' ? 'we' : 'wd').per[0], road = model.road;
     let num = 0, den = 0;
-    for (let a = 0; a < road.nA; a++) {
-      if (model.arcZone[a] !== z) continue;
+    if (!Number.isInteger(z) || z < 0 || z >= model.Z) return 1;
+    const { start, arcs } = model.zoneArcs;
+    for (let i = start[z]; i < start[z + 1]; i++) {
+      const a = arcs[i];
       const v = P.arcVol[a]; if (v <= 0) continue;
       num += v * road.arcLen[a] * (P.arcTime[a] / road.arcT0[a]); den += v * road.arcLen[a];
     }
@@ -1326,6 +1493,7 @@
   // 只影响已由道路步行接驳到本站的格子，不隔河凭直线距离造热点。
   // 格网结果按城市/月/站点服务缓存；显示或月结不会再次求解交通。
   Game.prototype.metroPull = function () {
+    if (CM.Urban) return CM.Urban.pull(this);
     const m = this.model, net = m.net, C = net && net.C, acc = net && net.acc, city = this.city, W = city.W, H = city.H, G = CFG.metroLed;
     if (!C || C !== this.compiled || !C.stations.length || !acc || !acc.cellStation || !acc.cellWalk || !G || !CM.Property) return null;
     const R = G.radius, effects = [], stamp = [this.clock.y, this.clock.m, city.version, city.geoVer, city.terrainVer, acc.coverage || 0];
@@ -1359,7 +1527,7 @@
     return value;
   };
   // 地铁出行习惯（v2.3）：编译线网中车站 s 已开通的年数（按开通月份与当前日期；草案中的新站为 0）
-  Game.habitAge = function (g) { return function (C, s) { const st = g.net.stations[C.stations[s].id], c = g.clock; return st && st.built ? c.y + (c.m - 1) / 12 - st.built[0] - (st.built[1] - 1) / 12 : 0; }; };
+  Game.habitAge = g => (C,s) => CM.Mobility ? CM.Mobility.age(g,C,s) : 0;
 
   // 拥堵变化的对比基准（v2.3）：工作日早高峰各路段的拥堵比（行驶时间 ÷ 自由流时间）按 0.01 一档存成字节（255 为未知）。
   // build：最近一次新增车站的建设确认前；year / yearPrev：每年 1 月。随存档保存；道路网络变化时按路段键重新对应
@@ -1387,8 +1555,7 @@
     }
     return ref;
   };
-  const b64 = function (u8) { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
-  const unb64 = function (s) { const b = atob(s), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; };
+  const b64 = U.bytesToB64, unb64 = U.b64ToBytes;
   Game.packCong = function (R) {
     const out = {}; let any = false;
     for (const k of ['build', 'year', 'yearPrev']) { const r = R && R[k]; if (r && r.q) { out[k] = { ym: r.ym, label: r.label || '', q: b64(r.q) }; any = true; } }
@@ -1401,6 +1568,19 @@
   };
 
   // ---------------- 存档 ----------------
+  // 交通状态随存档导出。浏览器缓存仍优先，缺少或失效时可以独立恢复。
+  Game.prototype.trafficWarmState = function () {
+    if (!CM.TrafficCache?.guard || !CM.SIM_STAMP || !this.model || this._settlementTrafficNeedsRebuild) return;
+    try {
+      const state = this.model.warmPack();
+      if (!state) return;
+      state.stamp = CM.SIM_STAMP;
+      state.zones = this.model.zonePack();
+      state.zoneHash = U.fnv(JSON.stringify(state.zones));
+      state.guard = U.fnv(CM.TrafficCache.guard(this));
+      return state;
+    } catch (e) { console.warn('交通状态将在读档时重算', e); }
+  };
   Game.prototype.serialize = function () {
     if (this.jumpError) throw new Error('时间推进发生错误，请重新读取存档后再保存');
     if (this._settlementRollbackFailed) throw new Error('结算未能恢复，请重新读取存档后再保存');
@@ -1409,13 +1589,16 @@
       meta: { playerCity: this.playerCity || 'sh', gameId: this.id, name: this.name, mode: this.mode, seed: this.seed, createdAt: this.createdAt, gameVersion: CFG.GAME_VERSION, map: this.mapId || 'gz', mapVersion: (CM.MAPS[this.mapId || 'gz'] || {}).mapVersion || 1, scenario: (CM.MAPS[this.mapId || 'gz'] || {}).scenario || '', mapFp: (CM.MAPS[this.mapId || 'gz'] || {}).fp || '' },
       clock: Object.assign({}, this.clock),
       city: this.city.serialize(),
+      trafficWarm: this.trafficWarmState(),
       net: this.net,
+      // 叠图只标出保存时正在运营的接驳站，避免停运或仅接了虚拟节点的车站引导邻城误接。
+      intercityStops: CM.DATA.cityLink?.frontier ? CM.CityLink.nodes(this.city, this.compiled, this.year()).map(f => f.stationId) : undefined,
       econ: this.econ.serialize(),
       operators: CM.Operators ? CM.Operators.serialize(this) : undefined,
       tasks: this.tasks.serialize(),
       corp: this.corp || undefined,   // 地铁公司的政府合同：招标、履约中与已结束的合同、履约信誉（v2.5）
       property: CM.Property ? CM.Property.serialize(this) : undefined,
-      development: CM.Development ? CM.Development.serialize(this) : undefined,
+      development: CM.RegionalDevelopment ? CM.RegionalDevelopment.serialize(this) : undefined,
       future: CM.Future ? CM.Future.serialize(this) : undefined,
       fleet: this.fleet || undefined,   // 车队：列车（车型、编组、购置年月与价格、配属线路与交路）与各线运营模式（v2.5）
       automation: CM.Automation ? CM.Automation.serialize(this) : undefined,
@@ -1423,11 +1606,12 @@
       events: this.events.slice(-300),
       history: this.history.slice(-1200),
       statistics: CM.Statistics ? CM.Statistics.serialize(this) : undefined,
+      urban: CM.Urban?.save(this),
       netGone: this.netGone || undefined,   // 成长回放：拆除与线路改归的历史，旧档可缺省
       xlNoted: this.xlNoted || undefined, cityReview: this.cityReview || undefined, foresight: this.foresight || undefined,
       digs: this.digs || undefined, finds: this.finds || undefined,
       bgBase: this.bgBase || undefined,
-      firedEvents: this.firedEvents, trafficYear: this.model.year, trafficChangedYm: this.trafficChangedYm,
+      firedEvents: this.firedEvents, noTasks: this.noTasks || undefined, trafficYear: this.model.year, trafficChangedYm: this.trafficChangedYm,
       unlockAll: this.unlockAll || undefined, startYear: this.startYear || undefined, eraLog: this.eraLog || undefined,
       eraBase: this.eraBase || undefined, startBase: this.startBase || undefined,
       favs: this.favs,
@@ -1484,10 +1668,13 @@
       if (g.plan && CM.SimPlan) CM.SimPlan.attach(g);
       // 全图解锁要在编译线网之前恢复：线路几何带有可建设范围的判断（玩家反馈：读档后已建线路在未开放区段报冲突）
       g.unlockAll = !!s.unlockAll && g.mode === 'free'; g.city.unlockAll = g.unlockAll;
+      g.noTasks = !!s.noTasks && g.mode === 'free';
       dateLegacyLinks(s);
       // 先保留已有资产所在片区，再编译线路或验证物业；旧版泛用外围解锁状态不继承到所有新增片区。
       g.net = s.net;
+      const repairedRail = CM.Takeover?.repairAlignments?.(g.net);
       M.pruneLinks(g.net);
+      M.pruneShared(g.net);
       if (CM.Operators) CM.Operators.restore(g, s.operators);
       g.tasks = CM.Tasks.restore(s.tasks);
       const kept = g.city.keepLegacyOpen(CM.Operators ? CM.Operators.playerNetwork(g.net) : g.net, g.tasks, g.clock.y, g.clock.m, s.property).map(k => g.city.regions[k].name).join('、');
@@ -1506,20 +1693,26 @@
       g.econ = CM.Economy.restore(s.econ, g.clock);
       const repairedLedger = g.econ.cur !== s.econ.cur;
       if (s.mapUpgrade?.guangfoSource) g.econ.restoreOpeningGrant(g.clock);
-      if (CM.Guangfo) CM.Guangfo.seed(g.econ, s.econ.cityAccounts, s.mapUpgrade?.guangfoSource);
-      g.model = new CM.Model(g.city, {deferDemand:true});
-      g.model.habitAge = Game.habitAge(g);
-      g.model.fare = g.econ.fare; g.model.crossFee = g.econ.cross;
-      g.model.setYear(s.trafficYear != null ? s.trafficYear : g.clock.y + (g.clock.m - 1) / 12);   // 不刷新的月份里，交通结果对应的年份早于当前日期（v2.6）
-      g.model.setDayType(CM.Model.dayType(g.clock.y, g.clock.m, g.clock.d));
-      g.model.buildZones();
-      yield* g.model.buildDemandGen(sync);
+      if (CM.Guangfo) g.econ.restoreCityAccounts(s.econ.cityAccounts, s.mapUpgrade?.guangfoSource);
+      const reuseTraffic = !repairedRail && !upgrade && !rulesUpgrade && !airportOpened && !s.__mapMigratedFrom && !s.mapUpgrade;
+      const warm = reuseTraffic && CM.TrafficCache?.guard && CM.SIM_STAMP && s.trafficWarm?.stamp === CM.SIM_STAMP ? s.trafficWarm : null;
+      // 建城和上一次交通刷新之间可能已有拆迁，先恢复求解使用的小区输入。
+      function* initModel(state) {
+        g.model = new CM.Model(g.city, {deferDemand:true});
+        g.model.habitAge = Game.habitAge(g);
+        g.model.fare = g.econ.fare; g.model.crossFee = g.econ.cross;
+        g.model.setYear(s.trafficYear != null ? s.trafficYear : g.clock.y + (g.clock.m - 1) / 12);   // 不刷新的月份里，交通结果对应的年份早于当前日期（v2.6）
+        g.model.setDayType(CM.Model.dayType(g.clock.y, g.clock.m, g.clock.d));
+        g.model.buildZones();
+        const restored = state && state.v === 1 && state.zones && state.zoneHash === U.fnv(JSON.stringify(state.zones)) && g.model.zoneRestore(state.zones);
+        yield* g.model.buildDemandGen(sync);
+        return !!restored;
+      }
+      const zonesRestored = yield* initModel(warm);
       M.repairStationNames(g.net, g.city);
-      // 扩图后旧接驳站保留在线网中。接驳口迁移或机场进入图内时，原站按普通车站运营。
-      if (s.mapUpgrade && !s.mapUpgrade.displayOnly && !s.mapUpgrade.zoneOnly && CM.Fac) {
-        for (const st of Object.values(g.net.stations)) {
-          if (st.portal && !CM.Fac.isPortalStation(st)) delete st.portal;
-        }
+      // 扩图后原接驳口可能移位或已成为图内机场。兼容已经转存过的旧档，只取消失效的接驳标记。
+      if (CM.Fac) for (const st of Object.values(g.net.stations)) {
+        if (st.portal && !CM.Fac.isPortalStation(st)) delete st.portal;
       }
       g.compiled = M.compile(g.net, g.city);
       g.xferV = s.xferV === 1 || !g.compiled.routes.length ? 1 : 0;
@@ -1547,8 +1740,26 @@
       g.milestones = s.milestones || null;
       lp(0.42, '恢复交通模型');
       const repairedTakeoverFleet = CM.Fleet && CM.Fleet.repairTakeoverFleet(g);
-      const cacheHit = !g.model.legacyXfer && !repairedTakeoverFleet && !upgrade && !rulesUpgrade && !airportOpened && !s.__mapMigratedFrom && !s.mapUpgrade && CM.TrafficCache && CM.TrafficCache.restore(g, s.__trafficState);
-      if (!cacheHit) {
+      const reusable = reuseTraffic && !g.model.legacyXfer && !repairedTakeoverFleet;
+      const cacheHit = reusable && CM.TrafficCache && CM.TrafficCache.restore(g, s.__trafficState);
+      let warmHit = false;
+      if (!cacheHit && zonesRestored && reusable) {
+        try {
+          if (warm.guard === U.fnv(CM.TrafficCache.guard(g))) {
+            lp(0.45, '恢复交通模型');
+            warmHit = yield* g.model.warmRestoreGen(warm, sync);
+          }
+        } catch (e) { console.warn('重算存档中的交通状态', e); }
+      }
+      if (!cacheHit && !warmHit) {
+        if (zonesRestored) {
+          // 任何数据不匹配都丢弃整个候选模型，不能让已恢复的部分流量或旧小区数据参与冷启动。
+          g.model.retired = true;
+          yield* initModel(null);
+          g.model.legacyXfer = !g.xferV;
+          g.model.setNetwork(g.compiled);
+          if (g.fleet && CM.Fleet) g.model.fleetSource = net => CM.Fleet.plan(g, net);
+        }
         g.model.onSolveProgress = f => lp(0.42 + 0.53 * f, '恢复居民出行');
         try { if (sync) g.model.solveNow(4); else { yield* g.model.solveGen(2); g.model.wake(4); } } finally { g.model.onSolveProgress = null; }
         if (g.model.legacyXfer) {
@@ -1583,7 +1794,7 @@
         if (g.macro && !s.macro) g.macroNote = '城市经济自 ' + g.clock.y + ' 年 ' + g.clock.m + ' 月起接入：此前的经济数据未记录，不作补造';
       }
       // 地图版本升级（范围扩展）：新增范围已按存档年份生成；城市经济按新范围调整统计口径。其余进度不变
-      if (CM.Development) CM.Development.restore(g, s.development);
+      if (CM.RegionalDevelopment) CM.RegionalDevelopment.restore(g, s.development);
       if (CM.Future) CM.Future.restore(g, s.future);
       // mapUpgrade 由迁移函数写入解析出的副本（导入时随副本保存一次）；正常保存不再包含它，因此只执行一次
       if (s.mapUpgrade) {
@@ -1623,17 +1834,20 @@
           (mu.imported ? '导入的进度已接入大地图，原导入文件保持不变；新增区域按存档年份生成' : '地图范围已扩展：新增区域按 ' + g.clock.y + ' 年生成（升级前的原存档已另存为「升级前备份」，可在存档列表中载入或导出）');
         }
       }
-      // 交通模型升级：保留原有建设、资金、债务、历史结算与任务进度；已结算的历史不重算。升级当月设过渡保护（见 inTransition）
+      // 交通模型升级：保留原有建设、资金、债务、历史结算与任务进度；已结算的历史不重算。升级后三次结算设过渡保护（见 inTransition）
       if (upgrade) {
-        g.traffic = { v: CFG.TRAFFIC_MODEL, from: m.gameVersion || '1.8.0', at: [g.clock.y, g.clock.m, g.clock.d], until: g.ym() + 1 };
+        g.traffic = { v: CFG.TRAFFIC_MODEL, from: m.gameVersion || '1.8.0', at: [g.clock.y, g.clock.m, g.clock.d], until: g.ym() + 3 };
+        for(const t of g.tasks.active) if(t.type==='zoneCong' && t.metric==='carShare')delete t.metric;
         if (g.model.trafficReady()) g.tasks.rebaseCongestion(g);
         for (const t of g.tasks.active) if (t.type === 'ridership' && !t.basis) t.basis = 'wd';   // 进行中的客流任务沿用发布时的口径（典型工作日）
         if (g.macro && CM.Macro && CM.Macro.rebaseTE) { try { CM.Macro.rebaseTE(g); } catch (e) { console.error(e); } }
-        g.logEvent({ tag: '版本', title: '交通模型升级（v' + CFG.GAME_VERSION + '）', desc: '存档来自 v' + g.traffic.from + '。已按新的背景交通与运营规则重算客流。原有线网、资金、债务和已结算历史保留，升级当月保护满意度与任务。' });
+        g.logEvent({ tag: '版本', title: '交通模型升级（v' + CFG.GAME_VERSION + '）', desc: '存档来自 v' + g.traffic.from + '。已按职住分布和多种交通方式重算客流。线网、资金、债务与历史记录保留。前三次月末结算保护满意度、任务和经营，实际收支照常结算。' });
         g.backupFailed = s.__backupFailed || null;
         g.upgradeNote = (s.__backupFailed ? '存档已在内存中升级到 v' + CFG.GAME_VERSION + ' 交通模型；升级前备份未能建立（' + s.__backupFailed + '），不会自动保存，原存档保持不变' :
           '存档已升级到 v' + CFG.GAME_VERSION + ' 交通模型（升级前的原存档已另存为「升级前备份」，可在存档列表中载入或导出）') + (s.__mapMigratedFrom && s.mapUpgrade && !s.mapUpgrade.regionOnly && !s.mapUpgrade.zoneOnly && !s.mapUpgrade.displayOnly ? '；地图范围同时扩展' : '');
       } else g.traffic = Object.assign({ v: CFG.TRAFFIC_MODEL }, s.traffic);
+      g.tasks.upgradeGoals(g);
+      if(CM.Development) CM.Development.restore(g,upgrade);
       if (s.mapUpgrade && !s.mapUpgrade.displayOnly) g.traffic.until = Math.max(g.traffic.until || 0, g.ym() + 1);
       if (rulesUpgrade) {
         g.backupFailed = s.__backupFailed || null;
@@ -1683,6 +1897,7 @@
         if (g.backupFailed) notes.push('原存档备份未能写入，本次不会自动保存');
         g.upgradeNote = [g.upgradeNote, ...notes].filter(Boolean).join('；');
       }
+      CM.Urban?.init(g,s.urban);
       complete = true;
       return g;
     } finally {
