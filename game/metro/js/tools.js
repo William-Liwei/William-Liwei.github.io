@@ -1558,7 +1558,6 @@
       case 'jumpQuarter': ui.jump(3); break;
       case 'jumpYear': ui.jump(12); break;
       case 'tool.select': this.setTool('select'); break;
-      case 'tool.pan': this.setTool(this.tool === 'pan' ? 'select' : 'pan'); break;
       case 'tool.station': this.setTool('station'); break;
       case 'tool.line': this.setTool('line'); break;
       case 'tool.edit': this.setTool('edit'); break;
