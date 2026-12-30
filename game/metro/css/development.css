@@ -20,7 +20,7 @@
 .dv-head { margin: 12px 0 7px; }
 .dv-head small, .dv-note { color: var(--muted); font-size: 12px; line-height: 1.6; white-space: pre-line; }
 .dv-card, .dv-areas { background: var(--surface-solid); border-radius: 15px; box-shadow: var(--shadow-sm); border: 1px solid var(--line); margin-bottom: 10px; }
-.dv-card { --dv-tone: var(--accent); display: grid; grid-template-columns: minmax(0,1fr); gap: 8px; position: relative; padding: 13px; overflow: hidden; }
+.dv-card { --dv-tone: var(--accent); display: grid; grid-template-columns: minmax(0,1fr); gap: 9px; position: relative; padding: 13px; overflow: hidden; }
 .dv-need, .dv-legacy { --dv-tone: var(--good); }
 .dv-story { --dv-tone: var(--gold); }
 .dv-card::before { content: ""; position: absolute; height: 3px; inset: 0 0 auto; background: linear-gradient(90deg, var(--dv-tone), transparent); }
@@ -29,7 +29,7 @@
 .dv-info b { color: var(--accent); }
 .dv-reward { font-size: 12px; font-weight: 600; color: var(--good); flex-wrap: wrap; }
 .dv-info .dv-reward { margin-left: auto; }
-.dv-goal { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 6px; line-height: 1.55; font-weight: 550; padding: 8px; background: var(--surface-2); border-radius: 9px; }
+.dv-goal { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 7px; line-height: 1.55; font-weight: 550; padding: 9px 10px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px; }
 .dv-goal .ico { color: var(--accent); margin-top: 3px; }
 .dv-progress { gap: 10px; font-variant-numeric: tabular-nums; color: var(--accent); font-size: 12px; }
 .dv-meter { flex: 1; height: 7px; border-radius: 8px; background: var(--surface-3); overflow: hidden; }
@@ -44,8 +44,9 @@
 .dv-select[aria-pressed=true] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
 .dv-area .dv-select { flex: 1; text-align: left; }
 .dv-group .dv-add-area { color: var(--accent); grid-column: 1 / -1; }
-.dv-directions { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 6px; margin-bottom: 12px; }
+.dv-directions { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 7px; margin-bottom: 12px; }
 .dv-directions button { justify-content: center; }
+.dv-directions > :last-child:nth-child(odd) { grid-column: 1 / -1; }
 .dv-filters { flex-wrap: wrap; margin-bottom: 14px; }
 .dv-filters .dv-select { padding: 5px 9px; min-height: 30px; }
 .dv-empty { display: grid; justify-items: center; text-align: center; padding: 24px 14px; background: var(--surface-2); border-radius: 14px; gap: 9px; }
