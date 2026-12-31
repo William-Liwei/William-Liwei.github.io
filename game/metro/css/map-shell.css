@@ -27,7 +27,7 @@
 :root.map-shell #app #dock > .layers:is(.open,.on) :is(.ico,.lb),
 :root.map-shell.cm-layer-active #app #dock > .layers :is(.ico,.lb),
 :root.map-shell #app #toolbar > .tbtn:is(.on,.open,[aria-expanded=true]) :is(.ico,.lb) { color:white; }
-:root.map-shell .br-dock .sd-dot { right:0; top:0; }
+:root.map-shell .br-dock .sd-dot { right:-2px; top:-5px; }
 :root.map-shell #toolbar > .tbtn .ico { width:21px; height:21px; color:inherit; }
 :root.map-shell #toolbar > .tbtn .lb { display:block; font:inherit; white-space:nowrap; }
 :root.map-shell #toolbar > .tbtn .tb-short { display:none; }

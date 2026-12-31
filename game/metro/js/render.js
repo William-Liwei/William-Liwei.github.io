@@ -4904,7 +4904,7 @@
   Renderer.prototype.blitMetroLayer = function (ctx, C, ix, rs, lw, hlLine, lyrDim) {
     const w = this.w, h = this.h, dpr = this.dpr, mx = Math.round(w * 0.18), my = Math.round(h * 0.18), z = this.z, ox = this.ox, oy = this.oy, cam = this.cam, now = performance.now();
     const key = ix.seq + '|' + rs.sig + '|' + (hlLine || '') + '|' + Math.round(lyrDim * 40) + '|' + this.detail.tier + '|' + this.game.netVersion + '|' + (this.game.city.terrainVer || 0) + '|' + w + '|' + h + '|' + (rs.mnet ? rs.xLinks.length : -1);
-    let L = this._mLayer, redo = !L || L.key !== key;
+    let L = this._mLayer, redo = !L || L.key !== key || L.rotation !== (this.cam.yaw || 0) || L.dpr !== dpr;
     if (!redo) {
       const k = z / L.z;
       if (Math.abs(k - 1) < 1e-6) redo = Math.abs(ox - L.ox) > mx || Math.abs(oy - L.oy) > my;
@@ -4920,11 +4920,11 @@
       const x = L.ctx || (L.ctx = L.cv.getContext('2d')), v = this.view;
       x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, cw, ch); x.setTransform(dpr, 0, 0, dpr, mx * dpr, my * dpr);
       this._paintMg = Math.max(mx, my);
-      const mxWorld = (Math.abs(this.rotCos) * mx + Math.abs(this.rotSin) * my) / z;
-      const myWorld = (Math.abs(this.rotSin) * mx + Math.abs(this.rotCos) * my) / z;
+      const mxWorld = (Math.abs(this.M[0]) * mx + Math.abs(this.M[2]) * my) / z;
+      const myWorld = (Math.abs(this.M[1]) * mx + Math.abs(this.M[3]) * my) / z;
       this.paintMetro(x, C, ix, rs, { x0: v.x0 - mxWorld, y0: v.y0 - myWorld, x1: v.x1 + mxWorld, y1: v.y1 + myWorld }, 0, 0, lw, hlLine, lyrDim, null);
       this._paintMg = 0;
-      L.key = key; L.z = z; L.ox = ox; L.oy = oy; L.at = now; L.rotation = this.rotation; L.dpr = dpr;
+      L.key = key; L.z = z; L.ox = ox; L.oy = oy; L.at = now; L.rotation = this.cam.yaw || 0; L.dpr = dpr;
     }
     const k = z / L.z;
     if (Math.abs(k - 1) < 1e-6) ctx.drawImage(L.cv, Math.round((ox - L.ox - mx) * dpr) / dpr, Math.round((oy - L.oy - my) * dpr) / dpr, w + 2 * mx, h + 2 * my);
