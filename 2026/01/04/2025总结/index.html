@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
-<head><meta charset="UTF-8"><script id="site-asset-versions" type="application/json">{"/assets/blog-search.js":"1e700bdfddab","/assets/fonts/fonts.css":"192edc81ba05","/assets/gateway.css":"5f6a615b4f77","/assets/journal.css":"ac291d776d73","/assets/journal.js":"6801f16d19e6","/assets/profile.css":"9b958b318af2","/assets/profile.js":"5e0578360521","/assets/reading-progress.js":"933e2527048a","/assets/site-language.js":"4392f59b1055","/assets/site-motion.js":"3a0ed70e3cf0","/assets/site-search.css":"e988e92234fd","/assets/site-theme.js":"0e53b0908c1a","/assets/site.css":"0e697c0700b9"}</script><script id="site-asset-runtime">(function(){'use strict';var versions=JSON.parse(document.getElementById('site-asset-versions').textContent);window.siteAssetUrl=function(value){try{var url=new URL(value,document.baseURI);if(url.origin!==location.origin||!versions[url.pathname])return value;url.searchParams.set('v',versions[url.pathname]);return url.href;}catch(error){return value;}};})();</script>
+<head><meta charset="UTF-8"><script id="site-asset-versions" type="application/json">{"/assets/blog-search.js":"b44b84f950f7","/assets/fonts/fonts.css":"192edc81ba05","/assets/gateway.css":"5f6a615b4f77","/assets/journal.css":"ac291d776d73","/assets/journal.js":"6801f16d19e6","/assets/profile.css":"9b958b318af2","/assets/profile.js":"5e0578360521","/assets/reading-progress.js":"933e2527048a","/assets/site-language.js":"4392f59b1055","/assets/site-motion.js":"3a0ed70e3cf0","/assets/site-search.css":"e988e92234fd","/assets/site-theme.js":"0e53b0908c1a","/assets/site.css":"0e697c0700b9"}</script><script id="site-asset-runtime">(function(){'use strict';var versions=JSON.parse(document.getElementById('site-asset-versions').textContent);window.siteAssetUrl=function(value){try{var url=new URL(value,document.baseURI);if(url.origin!==location.origin||!versions[url.pathname])return value;url.searchParams.set('v',versions[url.pathname]);return url.href;}catch(error){return value;}};})();</script>
   
   <meta name="viewport" content="width=device-width, initial-scale=1">
   
@@ -34,7 +34,46 @@
   <script src="/assets/journal.js?v=6801f16d19e6" defer></script>
   <script src="/assets/reading-progress.js?v=933e2527048a" defer></script>
   
-<link rel="stylesheet" href="/assets/site-search.css?v=e988e92234fd"></head>
+<style data-scheduled-style>[data-publish-at]:not(.is-published){display:none!important}article.journal-post[data-publish-at]:not(.is-published){display:block!important}article.journal-post[data-publish-at]:not(.is-published) .post-reading,article.journal-post[data-publish-at]:not(.is-published) .related-posts,article.journal-post[data-publish-at]:not(.is-published) .post-neighbors{display:none!important}article.journal-post[data-publish-at]:not(.is-published) .scheduled-notice{display:block!important}.scheduled-notice{margin:2.5rem 0;padding:1.75rem 1.5rem;border:1px solid var(--border,rgba(127,127,127,.25));border-radius:12px;text-align:center;line-height:1.8;color:var(--muted,inherit)}.scheduled-notice strong{display:block;font-size:1.1rem;margin-bottom:.35rem;color:var(--text,inherit)}.scheduled-countdown{margin-top:.6rem;font-variant-numeric:tabular-nums;font-size:1.25rem;font-weight:600;letter-spacing:.04em;color:var(--accent,inherit)}</style><script data-scheduled-script>(function(){
+var timers=[],MAX=2147483647;
+function pad(n){return n<10?'0'+n:''+n;}
+function fmt(ms){
+  var s=Math.max(0,Math.ceil(ms/1000)),d=Math.floor(s/86400);s%=86400;
+  var h=Math.floor(s/3600);s%=3600;var m=Math.floor(s/60);s%=60;
+  return(d>0?d+' 天 ':'')+pad(h)+':'+pad(m)+':'+pad(s);
+}
+function fmtDate(ms){
+  var t=new Date(ms);
+  return t.getFullYear()+'.'+pad(t.getMonth()+1)+'.'+pad(t.getDate())+' '+pad(t.getHours())+':'+pad(t.getMinutes())+':'+pad(t.getSeconds());
+}
+function reveal(el){
+  el.classList.add('is-published');
+  var n=el.querySelector('.scheduled-notice');if(n)n.hidden=true;
+}
+function apply(){
+  timers.forEach(clearTimeout);timers=[];
+  var nodes=document.querySelectorAll('[data-publish-at]:not(.is-published)'),now=Date.now(),soonest=Infinity;
+  for(var i=0;i<nodes.length;i++){
+    var el=nodes[i],at=Date.parse(el.getAttribute('data-publish-at'));
+    if(!isFinite(at)||at<=now){reveal(el);continue;}
+    var diff=at-now;if(diff<soonest)soonest=diff;
+    var notice=el.querySelector('.scheduled-notice');
+    if(notice){
+      notice.hidden=false;
+      var ds=notice.querySelector('.scheduled-date'),cd=notice.querySelector('.scheduled-countdown');
+      if(ds)ds.textContent=fmtDate(at);
+      if(cd)cd.textContent=fmt(diff);
+    }
+  }
+  if(soonest<Infinity){
+    var hasCountdown=!!document.querySelector('article.journal-post[data-publish-at]:not(.is-published)');
+    var wait=hasCountdown?Math.min(soonest,1000):Math.min(soonest+50,MAX);
+    timers.push(setTimeout(apply,wait));
+  }
+}
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',apply,{once:true});
+else apply();
+})();</script><link rel="stylesheet" href="/assets/site-search.css?v=e988e92234fd"></head>
 
 <body class="journal">
   <a class="skip-link" href="#main">跳至正文</a>
@@ -66,7 +105,7 @@
 </div>
   </div>
   
-  <section class="related-posts" aria-labelledby="related-heading"><h2 id="related-heading">继续阅读</h2><ul><li><a href="/2026/12/13/NeurIPS2026-Sydney/"><span>随笔</span><strong>NeurIPS 2026 悉尼参会记：站完 Poster、走过歌剧院，也留点时间给自己</strong><span aria-hidden="true">→</span></a></li><li><a href="/2026/08/26/%E5%9C%A8AI%E6%97%B6%E4%BB%A3%E6%89%BE%E5%88%B0%E8%87%AA%E5%B7%B1%E7%9A%84vibe/"><span>随笔</span><strong>在AI时代找到自己的vibe</strong><span aria-hidden="true">→</span></a></li><li><a href="/2025/09/17/2025-09-17%E9%9A%8F%E7%AC%94/"><span>随笔</span><strong>2025.09.17随笔</strong><span aria-hidden="true">→</span></a></li></ul></section>
+  <section class="related-posts" aria-labelledby="related-heading"><h2 id="related-heading">继续阅读</h2><ul><li data-publish-at="2026-12-31T16:00:00.000Z"><a href="/2027/01/01/2026%E6%80%BB%E7%BB%93/"><span>随笔</span><strong>2026 总结：元旦快乐</strong><span aria-hidden="true">→</span></a></li><li><a href="/2026/12/13/NeurIPS2026-Sydney/"><span>随笔</span><strong>NeurIPS 2026 悉尼参会记：站完 Poster、走过歌剧院，也留点时间给自己</strong><span aria-hidden="true">→</span></a></li><li><a href="/2026/08/26/%E5%9C%A8AI%E6%97%B6%E4%BB%A3%E6%89%BE%E5%88%B0%E8%87%AA%E5%B7%B1%E7%9A%84vibe/"><span>随笔</span><strong>在AI时代找到自己的vibe</strong><span aria-hidden="true">→</span></a></li></ul></section>
   
   <nav class="post-neighbors" aria-label="Adjacent posts">
     <div><span class="muted">上一篇</span><a href="/2026/01/24/ICASSP2026Accepted/">两篇时间序列预测工作（AWGformer &amp; ScatterFusion）被 ICASSP 2026 录用</a></div>

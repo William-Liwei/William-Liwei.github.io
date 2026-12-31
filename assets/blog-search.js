@@ -37,11 +37,16 @@
     return (start ? '…' : '') + source.slice(start, end) + (end < source.length ? '…' : '');
   }
 
-  function search(posts, query) {
+  function search(posts, query, now) {
+    const cutoff = typeof now === 'number' ? now : Date.now();
     const terms = tokenize(query);
     const weight = terms.length + 1;
     return (Array.isArray(posts) ? posts : []).map((post, index) => {
       if (!post || typeof post !== 'object') return null;
+      if (post.publishAt) {
+        const at = Date.parse(post.publishAt);
+        if (Number.isFinite(at) && at > cutoff) return null;
+      }
       if (!terms.length) return { post, score: 0, excerpt: '', bodyMatch: false, index };
       const fields = [
         normalize(post.title),
